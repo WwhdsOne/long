@@ -14,7 +14,7 @@
 
 ## 项目概述
 
-Redis Vote Wall 是一个 `Vue 3 + Vite + Go(Hertz) + Redis + SSE` 的实时按钮计数墙项目，已扩展出装备、英雄、Boss、天赋、任务、留言墙、后台管理和 Mongo 冷数据链路。
+Hai-world 是以 Boss 战斗为核心的实时点击游戏，包含房间分线、装备、天赋、任务、留言墙、商店与后台管理。前端使用 Vue 3、Vite 和 Bun，后端使用 Go 1.27.5、Hertz、Redis 和 MongoDB。工具链版本以 `backend/go.mod` 和 `frontend/package.json` 为准。
 
 ## 仓库导航
 
@@ -26,10 +26,10 @@ Redis Vote Wall 是一个 `Vue 3 + Vite + Go(Hertz) + Redis + SSE` 的实时按�
   - 当前有效的项目入口文档。
 - `Makefile`
   - 本地开发、构建、测试、hook 安装入口。
-- `Dockerfile`
-  - 当前容器镜像入口，基于 `long-basic:latest` 构建发布镜像。
-- `deploy/`
-  - 容器入口脚本和 nginx 配置。
+- `lefthook.yml`
+  - 本地提交前检查。
+- `Dockerfile`、`docker-compose.yml`、`.github/workflows/build.yml`
+  - 发布镜像、容器配置和自动部署流程。
 - `docs/`
   - 一次性任务文档、设计、计划、总结、归档。
 
@@ -38,33 +38,33 @@ Redis Vote Wall 是一个 `Vue 3 + Vite + Go(Hertz) + Redis + SSE` 的实时按�
 - 模块路径：`long`
 - 启动入口：`cmd/server/main.go`
 - 配置打印工具：`cmd/printcfg/main.go`
-- 核心业务：`internal/vote/`
+- 核心业务：`internal/core/`
 - HTTP 路由层：`internal/httpapi/`
-- 实时推送：`internal/events/`
+- 实时推送：`internal/events/`，协议定义在 `internal/realtimepb/realtime.proto`。
 - Consul 配置：`internal/config/`
 - 管理后台鉴权：`internal/admin/`
 - 玩家登录鉴权：`internal/playerauth/`
 - OSS 签名：`internal/oss/`
-- 冷数据与日志存储：`internal/mongostore/`
-- 前端构建产物目录：`public/`
+- 冷数据与日志存储：`internal/mongostore/`，异步归档在 `internal/archive/`。
+- 静态资源嵌入入口：`embed_public.go`，读取前端构建产物 `public/`。
 
 ### 前端 `frontend/`
 
 - 应用入口：`src/main.js`
 - 根组件：`src/App.vue`
-- 页面目录：`src/pages/`
+- 页面目录：`src/pages/`，公共页面状态在 `src/pages/publicPageState.js`。
 - 后台组件：`src/components/admin/`
+- 实时连接与协议：`src/utils/realtimeTransport.js`、`src/utils/realtimeProto.js`、`src/proto/realtime.js`
 - 工具模块：`src/utils/`
 - 静态资源：`src/assets/`、`public/`
 
 ## 当前架构事实
 
 - 前端不引入路由库，通过 `window.location.pathname` 区分页面。
-- 公共状态通过 `SSE /api/events` 推送，个人状态通过 `SSE /api/events/me` 推送。
-- Redis 负责热数据；Mongo 已启用，用于冷数据、任务、日志和归档。
-- 运行时配置通过 Consul KV 拉取 YAML；配置变更后服务会主动退出，由外部拉起新进程。
-- 前端构建产物输出到 `backend/public/`，由容器内 nginx + Go 服务统一承载。
-- GitHub Actions 当前构建并推送 `82.157.208.173:5000/long:latest`，再通过 SSH 登录 `x1sv` 执行 `docker pull` 和 `docker compose up -d` 部署。
+- 实时主通道为 WebSocket `/api/ws`，高频消息使用 Protobuf。主通道不可用时，状态推送回退到 SSE `/api/events`。
+- Redis 保存玩家账号、资产、战斗状态、排行榜和任务进度。MongoDB 必须启用，保存任务定义、商品目录、留言、日志和归档。
+- 服务通过 `CONSUL_ADDR` 和 `CONSUL_CONFIG_KEY` 从 Consul KV 读取 YAML。监听到配置索引变化后进程主动退出，由外部拉起。
+- Vite 输出到 `backend/public/`，Go 通过 `go:embed` 将静态资源编入服务，由 Hertz 提供访问。
 
 ## 命令与执行位置
 
@@ -77,8 +77,8 @@ make backend-run
 make frontend-dev
 make build
 make test
+make frontend-test
 make check
-bun --cwd=frontend run test
 make hooks-install
 ```
 
@@ -86,47 +86,35 @@ make hooks-install
 
 - Go 命令必须在 `backend/` 目录执行，或使用 `go -C backend ...`。
 - 前端命令默认在仓库根目录通过 `bun --cwd=frontend ...` 执行。
-- `make check` 是本地手动全量校验入口，包含：
-  - 后端测试
-  - `go vet`
-  - 前端测试
-  - 前端构建
+- `make deps` 安装前端依赖，`make deps-ci` 按锁文件安装。Makefile 默认使用 `~/.bun/bin/bun`，可通过 `BUN` 覆盖。
+- `make test` 只运行后端测试，`make frontend-test` 等价于 `bun --cwd=frontend run test`。
+- `make build` 只构建前端。编译发布二进制前先完成前端构建。
+- 首次检出后运行 `make deps-ci` 和 `make check`。全量检查先构建 `go:embed` 所需的前端产物，再运行后端测试、`go vet`、前端测试、`golangci-lint` 和 ESLint。
 
 ## 提交前校验
 
-仓库使用 `lefthook` 管理本地 `pre-commit`。
+仓库使用 `lefthook` 管理本地 `pre-commit`。按需手动执行 `make hooks-install` 安装。检查项以 `lefthook.yml` 为准，串行执行。
 
-- 安装命令：`make hooks-install`
-- 当前 `pre-commit` 会执行：
-  - 第一阶段前端更新：`bun --cwd=frontend install`
-  - 第二阶段后端更新：`go -C backend mod tidy`
-  - `go -C backend fix ./...`
-  - `go -C backend test ./...`
-  - `go -C backend vet ./...`
-  - `bun --cwd=frontend run test`
+- 后端运行 `go -C backend fix ./...`、`cd backend && golangci-lint run ./...`、`go -C backend test ./...`、`go -C backend vet ./...`。
+- 前端运行 `~/.bun/bin/bun --cwd=frontend run lint` 和 `~/.bun/bin/bun --cwd=frontend run test`。
+- `go fix` 可能修改源码，提交前后检查工作区差异。
 
 ## 部署约束
 
 - 根目录 `docker-compose.yml` 是服务器端 `/home/docker-images/long/docker-compose.yml` 的权威来源。
-- GitHub Actions 会构建并推送 `82.157.208.173:5000/long:latest`。
-- GitHub Actions 会同步 `docker-compose.yml` 与服务器端部署 `.env`，然后 SSH 到 `x1sv` 执行：
-
-```bash
-docker pull 82.157.208.173:5000/long:latest
-docker compose --env-file /home/docker-images/long/.env -f /home/docker-images/long/docker-compose.yml up -d
-```
-- 后端发布二进制当前使用：
+- 推送到 `main` 会触发 `.github/workflows/build.yml`。CI 从 `backend/go.mod` 读取 Go 版本，使用 Bun 按锁文件安装前端依赖，构建前端和 Linux amd64 后端二进制。
+- CI 将二进制、`Dockerfile`、`.dockerignore` 和 `docker-compose.yml` 打包，通过 SCP 上传到 `SERVER_IP` 指定的服务器。SSH 部署在 `/home/docker-images/long` 解包，检查网络，停止旧容器并执行 `docker compose up -d --build --force-recreate`。
+- 发布镜像基于 `cgr.dev/chainguard/static:latest`，入口为 `./long`。后端发布命令如下。
 
 ```bash
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
   go -C backend build -trimpath -buildvcs=false -ldflags "-w -s -buildid=" -o long ./cmd/server
 ```
 
-
 ## 测试特性
 
-- 后端测试使用 `miniredis`，不依赖真实 Redis。
-- 前端测试以静态分析测试为主，读取源码字符串检查关键模式，不依赖浏览器渲染环境。
+- 后端常规测试使用 `miniredis` 和 `httptest`。需要外部 Redis 的调试用例默认跳过。
+- 前端通过 Bun 运行 Vitest 4，主要检查源码模式和工具函数逻辑，不依赖完整浏览器渲染环境。
 
 ## Read Policy
 
@@ -134,6 +122,21 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 - 先用 `rg --files`、`rg -n` 缩小范围，再按需用 `sed -n`、定点读取。
 - 一次只读当前决策需要的少量文件，读到足够做决定就停止。
 - 不要因为“不确定在哪”而连续展开多个目录或无目标扫仓库。
+
+### 本地 CodeGraph
+
+先用 `rg` 定位文件和符号。需要追踪跨文件调用时，从仓库根目录按需使用本地 CodeGraph CLI。
+
+```bash
+rtk proxy rg -n 'ClickButton\(' backend/internal
+rtk proxy env DO_NOT_TRACK=1 codegraph status .
+rtk proxy env DO_NOT_TRACK=1 codegraph query ClickButton -l 3
+rtk proxy env DO_NOT_TRACK=1 codegraph callers ClickButton -f core/store.go -l 3
+```
+
+- 索引过期时执行 `rtk proxy env DO_NOT_TRACK=1 codegraph sync .`。索引保存在本地 `.codegraph/`，不提交。
+- 接口调用和动态分派可能漏检，用 `rg` 与源码核实。没有可用索引时直接用 `rg` 和 `sed`。
+- 只使用本地 CLI，不接入 MCP、不启动额外服务、不自动安装或修改 Git 钩子。
 
 ## Change Policy
 
@@ -187,8 +190,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 
 - 一次性任务、设计说明、执行计划、阶段记录统一写入 `docs/`。
 - 新文档优先放入 `docs/` 的现有分类目录，不要把大量新文件继续堆在 `docs/` 顶层。
+- 已完成的一次性方案、计划、记录和明确废弃的文档按原分类归入 `docs/archive/`，保留子目录层次。仍生效的规范和开发参考留在当前分类。
 - `docs/archive/` 下的文档不作为当前实现依据。
-- `docs/README.md` 是 `docs/` 的总索引；新增正式文档时应同步更新入口。
+- `docs/README.md` 是文档总索引。新增、移动或归档文档时同步更新索引和相关引用。
 
 ## 工程原则
 

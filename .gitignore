@@ -21,8 +21,12 @@ vendor/
 # IDE
 */.idea
 .idea/
-.vscode/
 **/.vscode/
+!/.vscode/
+/.vscode/*
+!/.vscode/settings.json
+!/.vscode/extensions.json
+/.codegraph/
 *.swp
 *.swo
 .superpowers/

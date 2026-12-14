@@ -1,0 +1,13 @@
+{
+  "eslint.workingDirectories": [
+    "./frontend"
+  ],
+  "files.watcherExclude": {
+    "**/.codegraph/**": true,
+    "**/backend/public/**": true
+  },
+  "search.exclude": {
+    "**/.codegraph/**": true,
+    "**/backend/public/**": true
+  }
+}
