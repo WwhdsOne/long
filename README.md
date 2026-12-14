@@ -69,7 +69,6 @@ Hai-world 是一个以 Boss 战斗为核心的实时点击小游戏项目，当�
 │   └── reports/                # 后端侧报表产物
 ├── docs/                       # 一次性文档总目录
 │   ├── README.md               # docs 索引
-│   ├── announcements/          # 版本公告
 │   ├── architecture/           # 架构方案
 │   ├── archive/                # 历史归档
 │   ├── demos/                  # 静态 demo
@@ -78,8 +77,7 @@ Hai-world 是一个以 Boss 战斗为核心的实时点击小游戏项目，当�
 │   ├── effects/                # 特效说明
 │   ├── implementation/         # 实施记录
 │   ├── reports/                # 阶段总结
-│   ├── specs/                  # 当前规范
-│   └── superpowers/            # 历史 spec/plan 产物
+│   └── specs/                  # 当前规范
 ├── frontend/                   # Vue 前端主目录
 │   ├── README.md               # 前端局部说明
 │   ├── bun.lock                # Bun 依赖锁定
@@ -184,9 +182,12 @@ Hai-world 是一个以 Boss 战斗为核心的实时点击小游戏项目，当�
 
 ### 环境要求
 
-- Go `1.26.2`
+- Go `1.27.5`（与 `backend/go.mod` 和 CI 对齐）
 - Bun `1.3.13` 或兼容版本
+- 运行全量检查还需 golangci-lint v2 和兼容前端工具的 Node.js（本地已验证 Node 24）
 - 可访问的 Redis、MongoDB、Consul
+
+当前版本仍依赖 Consul。后续迁移计划见[单机中间件取舍与配置热更新方案](./docs/architecture/2026-12-14-中间件取舍与配置热更新方案.md)。完成迁移前，请保留下面的启动参数。
 
 运行时配置由 Consul 提供，常见本地环境变量：
 
@@ -229,11 +230,7 @@ go -C backend run ./cmd/printcfg
 - `make dev` 会同时启动 Go 后端和 Vite 前端。
 - `make build` 只构建前端产物到 `backend/public/`。
 - `make test` 只运行后端测试。
-- `make check` 是本地手动全量校验入口，包含：
-  - 后端测试
-  - `go vet`
-  - 前端测试
-  - 前端构建
+- 首次检出后运行 `make deps-ci` 和 `make check`。全量检查先构建 `go:embed` 所需的前端产物，再运行前后端测试、`go vet`、golangci-lint 和 ESLint。
 
 ## 提交前校验
 
@@ -247,11 +244,11 @@ make hooks-install
 
 当前 `pre-commit` 会执行：
 
-- `bun --cwd=frontend install`
-- `go -C backend mod tidy`
 - `go -C backend fix ./...`
+- `cd backend && golangci-lint run ./...`
 - `go -C backend test ./...`
 - `go -C backend vet ./...`
+- `bun --cwd=frontend run lint`
 - `bun --cwd=frontend run test`
 
 ## 构建与部署
@@ -273,25 +270,21 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 
 当前 workflow 位于 `.github/workflows/build.yml`，在 `main` 分支 push 后执行：
 
-1. 安装前端依赖
-2. 运行后端测试与 `vet`
-3. 构建前端产物
-4. 构建 Linux `amd64` 后端二进制
-5. 通过 SSH 清理服务器上的旧容器和旧镜像
-6. 同步 `Dockerfile`、`docker-compose.yml`、后端二进制和前端静态产物到服务器
-7. 通过 SSH 到 `x1sv` 在服务器端执行 `docker compose up -d --build`
+1. 安装前端依赖并构建前端产物。
+2. 构建 Linux `amd64` 后端二进制，连同 Docker 和 Compose 文件打包上传至 `SERVER_IP` 指定的服务器。
+3. 通过 SSH 解包，使用 Docker Compose 在服务器端构建并重建服务，最后清理悬空镜像。
 
 ### 服务器部署约束
 
-- 发布镜像当前在服务器端基于仓库内 `docker-compose.yml` 触发构建。
-- 服务器端部署目录为 `/home/docker-images/long/deploy-artifacts`。
-- workflow 当前在服务器端执行：
+- 当前只有一台阿里云 2C2G 主机。系统和中间件估计占用 800 MB 至 1 GB，全部游戏服务合计暂按约 1 GB 规划。两个 vCPU 由整机共享。
+- 当前 Compose 运行一个 `long` 服务。后续房间独立运行时，网关、后台、Runner 和所有房间仍共享同一份[单机资源预算](./docs/implementation/room-services/README.md#单机资源预算)。
+- 部署目录为 `/home/docker-images/long`。具体发布步骤见 [GitHub Actions 工作流](./.github/workflows/build.yml)，下列命令展示解包后的网络准备与构建启动步骤。
 
 ```bash
-cd /home/docker-images/long/deploy-artifacts
+cd /home/docker-images/long
 docker network inspect docker-compose_app-net >/dev/null 2>&1 || \
   docker network create docker-compose_app-net
-CONSUL_ADDR=... CONSUL_CONFIG_KEY=... docker compose up -d --build
+CONSUL_ADDR=... CONSUL_CONFIG_KEY=... docker compose up -d --build --force-recreate
 ```
 
 ## 测试特性
@@ -301,19 +294,8 @@ CONSUL_ADDR=... CONSUL_CONFIG_KEY=... docker compose up -d --build
 
 ## 文档入口
 
-当前有效的一次性设计、方案与实施记录统一放在 `docs/`，总索引见 [docs/README.md](./docs/README.md)。
-
-推荐入口：
-
-- Mongo / 任务系统主线：
-  - [docs/architecture/2026-05-01-任务系统与Mongo整合方案.md](./docs/architecture/2026-05-01-任务系统与Mongo整合方案.md)
-  - [docs/architecture/2026-05-01-冷数据迁移与Mongo主存方案.md](./docs/architecture/2026-05-01-冷数据迁移与Mongo主存方案.md)
-  - [docs/architecture/2026-05-01-日志与MongoDB演进方案.md](./docs/architecture/2026-05-01-日志与MongoDB演进方案.md)
-- 实时链路与降载优化：
-  - [docs/architecture/2026-05-04-WebSocket-Protobuf-点击链路优化方案.md](./docs/architecture/2026-05-04-WebSocket-Protobuf-点击链路优化方案.md)
-  - [docs/architecture/2026-05-05-实时公共态广播节流与载荷收敛方案.md](./docs/architecture/2026-05-05-实时公共态广播节流与载荷收敛方案.md)
-  - [docs/architecture/2026-05-06-Redis-降载一期用户态与装备链路优化方案.md](./docs/architecture/2026-05-06-Redis-降载一期用户态与装备链路优化方案.md)
-- 房间分线与战斗表现：
-  - [docs/architecture/2026-05-03-房间分线方案.md](./docs/architecture/2026-05-03-房间分线方案.md)
-  - [docs/implementation/2026-05-05-Boss房间部位显示与掉血同步Bug排查记录.md](./docs/implementation/2026-05-05-Boss房间部位显示与掉血同步Bug排查记录.md)
-  - [docs/developer-reference/2026-05-06-local-click-latency-脚本使用说明.md](./docs/developer-reference/2026-05-06-local-click-latency-脚本使用说明.md)
+- [项目文档索引](./docs/README.md)汇总当前方案、开发参考、数值规范和候选设计。
+- [房间服务化路线](./docs/implementation/room-services/README.md)给出七阶段交付、单机资源预算、工期与回退条件。
+- [战斗性能与 Rust 房间服务评估](./docs/reports/2026-12-14-战斗性能与Rust房间服务评估.md)记录进程容量与压测建议。
+- [点击延迟脚本](./docs/developer-reference/2026-05-06-local-click-latency-脚本使用说明.md)用于本地排查。
+- [历史归档](./docs/archive/)保存已完成或废弃的文档。

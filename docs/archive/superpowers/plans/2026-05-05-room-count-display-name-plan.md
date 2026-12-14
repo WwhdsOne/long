@@ -70,9 +70,9 @@
   - 把 `room.ids` 改成 `room.count`
 - Modify: `backend/config.example.yaml`
   - 同步新口径
-- Modify: `docs/architecture/2026-05-05-房间数量与显示名解耦方案.md`
+- Modify: `docs/archive/architecture/2026-05-05-房间数量与显示名解耦方案.md`
   - 若实现阶段收敛了接口与回退口径，回写当前有效规格
-- Modify: `docs/architecture/2026-05-03-房间分线方案.md`
+- Modify: `docs/archive/architecture/2026-05-03-房间分线方案.md`
   - 增补“真实房间 ID 改为 count 生成、显示名外置”的现行口径说明
 - Modify: `docs/README.md`
   - 若文档标题或入口说明调整，保持索引同步
@@ -625,8 +625,8 @@ git commit -m "feat: add admin room display name editor"
 ### Task 7: 文档回写与全量验证
 
 **Files:**
-- Modify: `docs/architecture/2026-05-05-房间数量与显示名解耦方案.md`
-- Modify: `docs/architecture/2026-05-03-房间分线方案.md`
+- Modify: `docs/archive/architecture/2026-05-05-房间数量与显示名解耦方案.md`
+- Modify: `docs/archive/architecture/2026-05-03-房间分线方案.md`
 - Modify: `docs/README.md`
 
 - [ ] **Step 1: 同步当前规格与旧房间方案文档**
@@ -640,8 +640,8 @@ git commit -m "feat: add admin room display name editor"
 
 涉及文件：
 
-- `docs/architecture/2026-05-05-房间数量与显示名解耦方案.md`
-- `docs/architecture/2026-05-03-房间分线方案.md`
+- `docs/archive/architecture/2026-05-05-房间数量与显示名解耦方案.md`
+- `docs/archive/architecture/2026-05-03-房间分线方案.md`
 - `docs/README.md`
 
 - [ ] **Step 2: 跑后端相关测试**
@@ -665,7 +665,7 @@ Expected: PASS
 - [ ] **Step 5: 提交**
 
 ```bash
-git add docs/architecture/2026-05-05-房间数量与显示名解耦方案.md docs/architecture/2026-05-03-房间分线方案.md docs/README.md
+git add docs/archive/architecture/2026-05-05-房间数量与显示名解耦方案.md docs/archive/architecture/2026-05-03-房间分线方案.md docs/README.md
 git commit -m "docs: sync room count and display name model"
 ```
 

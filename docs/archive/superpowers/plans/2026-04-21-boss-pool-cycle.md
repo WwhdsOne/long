@@ -13,8 +13,8 @@
 ### Task 1: 文档与数据模型落地
 
 **Files:**
-- Create: `docs/superpowers/specs/2026-04-21-boss-pool-cycle-design.md`
-- Create: `docs/superpowers/plans/2026-04-21-boss-pool-cycle.md`
+- Create: `docs/archive/superpowers/specs/2026-04-21-boss-pool-cycle-design.md`
+- Create: `docs/archive/superpowers/plans/2026-04-21-boss-pool-cycle.md`
 - Modify: `backend/internal/vote/store.go`
 - Modify: `backend/internal/vote/admin.go`
 
