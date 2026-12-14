@@ -22,6 +22,7 @@ Hai-world 是一个以 Boss 战斗为核心的实时点击小游戏项目，当�
 ├── .github/                    # GitHub 平台配置
 │   └── workflows/              # GitHub Actions 工作流目录
 │       └── build.yml           # 构建与发布流程
+├── .nvmrc                      # 本地与 CI 使用的 Node.js 版本
 ├── AGENTS.md                   # 协作规则
 ├── CLAUDE.md                   # 协作规则镜像文件
 ├── Dockerfile                  # 容器镜像构建入口
@@ -80,7 +81,6 @@ Hai-world 是一个以 Boss 战斗为核心的实时点击小游戏项目，当�
 │   └── specs/                  # 当前规范
 ├── frontend/                   # Vue 前端主目录
 │   ├── README.md               # 前端局部说明
-│   ├── bun.lock                # Bun 依赖锁定
 │   ├── index.html              # 前端入口 HTML
 │   ├── package.json            # 前端依赖声明
 │   ├── public/                 # 原始静态资源
@@ -100,7 +100,9 @@ Hai-world 是一个以 Boss 战斗为核心的实时点击小游戏项目，当�
 │   │   └── viteProxy.test.js   # Vite 代理相关测试
 │   └── vite.config.js          # Vite 配置
 ├── lefthook.yml                # Git hook 配置
-├── package.json                # 根目录 Node 脚本声明
+├── package.json                # pnpm 版本声明
+├── pnpm-workspace.yaml         # 前端工作区配置
+├── pnpm-lock.yaml              # 工作区依赖锁文件
 ├── pixel-assets/               # 像素素材工程目录
 │   ├── README.md               # 像素素材说明
 │   ├── oss-manifest.json       # OSS 资源清单
@@ -183,8 +185,8 @@ Hai-world 是一个以 Boss 战斗为核心的实时点击小游戏项目，当�
 ### 环境要求
 
 - Go `1.27.5`（与 `backend/go.mod` 和 CI 对齐）
-- Bun `1.3.13` 或兼容版本
-- 运行全量检查还需 golangci-lint v2 和兼容前端工具的 Node.js（本地已验证 Node 24）
+- Node.js `26.15.0` LTS 和 pnpm `12.29.0`，版本分别见根目录 `.nvmrc` 和 `package.json`。
+- 运行全量检查还需 golangci-lint v2。
 - 可访问的 Redis、MongoDB、Consul
 
 当前版本仍依赖 Consul。后续迁移计划见[单机中间件取舍与配置热更新方案](./docs/architecture/2026-12-14-中间件取舍与配置热更新方案.md)。完成迁移前，请保留下面的启动参数。
@@ -203,6 +205,8 @@ export CONSUL_CONFIG_KEY=vote-wall/dev
 
 ### 常用命令
 
+在仓库根目录运行。使用 nvm 时，首次执行 `nvm install`，以后进入仓库执行 `nvm use`。如需安装 pnpm，执行 `npm install -g pnpm@12.29.0`。
+
 ```bash
 make deps
 make dev
@@ -211,7 +215,7 @@ make frontend-dev
 make build
 make test
 make check
-bun --cwd=frontend run test
+pnpm -C frontend run test
 make hooks-install
 ```
 
@@ -226,7 +230,7 @@ go -C backend run ./cmd/printcfg
 ### 命令约束
 
 - Go 命令必须在 `backend/` 目录执行，或使用 `go -C backend ...`。
-- 前端命令默认在仓库根目录通过 `bun --cwd=frontend ...` 执行。
+- 用 `pnpm install` 安装整个工作区，用 `pnpm -C frontend run <脚本名>` 执行前端脚本。变更前端依赖时一并提交根目录的 `pnpm-lock.yaml`。
 - `make dev` 会同时启动 Go 后端和 Vite 前端。
 - `make build` 只构建前端产物到 `backend/public/`。
 - `make test` 只运行后端测试。
@@ -248,8 +252,8 @@ make hooks-install
 - `cd backend && golangci-lint run ./...`
 - `go -C backend test ./...`
 - `go -C backend vet ./...`
-- `bun --cwd=frontend run lint`
-- `bun --cwd=frontend run test`
+- `pnpm -C frontend run lint`
+- `pnpm -C frontend run test`
 
 ## 构建与部署
 
@@ -270,7 +274,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 
 当前 workflow 位于 `.github/workflows/build.yml`，在 `main` 分支 push 后执行：
 
-1. 安装前端依赖并构建前端产物。
+1. 读取项目的 Node.js 和 pnpm 版本，执行 `make deps-ci` 和 `make build`。
 2. 构建 Linux `amd64` 后端二进制，连同 Docker 和 Compose 文件打包上传至 `SERVER_IP` 指定的服务器。
 3. 通过 SSH 解包，使用 Docker Compose 在服务器端构建并重建服务，最后清理悬空镜像。
 

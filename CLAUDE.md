@@ -14,7 +14,7 @@
 
 ## 项目概述
 
-Hai-world 是以 Boss 战斗为核心的实时点击游戏，包含房间分线、装备、天赋、任务、留言墙、商店与后台管理。前端使用 Vue 3、Vite 和 Bun，后端使用 Go 1.27.5、Hertz、Redis 和 MongoDB。工具链版本以 `backend/go.mod` 和 `frontend/package.json` 为准。
+Hai-world 是以 Boss 战斗为核心的实时点击游戏，包含房间分线、装备、天赋、任务、留言墙、商店与后台管理。前端使用 Vue 3、Vite 和 pnpm，后端使用 Go 1.27.5、Hertz、Redis 和 MongoDB。Go、Node.js 和 pnpm 版本分别以 `backend/go.mod`、根目录 `.nvmrc` 和根目录 `package.json` 为准。
 
 ## 仓库导航
 
@@ -85,9 +85,9 @@ make hooks-install
 ### 约束
 
 - Go 命令必须在 `backend/` 目录执行，或使用 `go -C backend ...`。
-- 前端命令默认在仓库根目录通过 `bun --cwd=frontend ...` 执行。
-- `make deps` 安装前端依赖，`make deps-ci` 按锁文件安装。Makefile 默认使用 `~/.bun/bin/bun`，可通过 `BUN` 覆盖。
-- `make test` 只运行后端测试，`make frontend-test` 等价于 `bun --cwd=frontend run test`。
+- 前端命令默认在仓库根目录通过 `pnpm -C frontend ...` 执行。
+- 在仓库根目录执行 `make deps` 安装工作区依赖，`make deps-ci` 按 `pnpm-lock.yaml` 冻结安装。新增前端依赖用 `pnpm -C frontend add`，同时更新根锁文件。
+- `make test` 只运行后端测试，`make frontend-test` 等价于 `pnpm -C frontend run test`。
 - `make build` 只构建前端。编译发布二进制前先完成前端构建。
 - 首次检出后运行 `make deps-ci` 和 `make check`。全量检查先构建 `go:embed` 所需的前端产物，再运行后端测试、`go vet`、前端测试、`golangci-lint` 和 ESLint。
 
@@ -96,13 +96,13 @@ make hooks-install
 仓库使用 `lefthook` 管理本地 `pre-commit`。按需手动执行 `make hooks-install` 安装。检查项以 `lefthook.yml` 为准，串行执行。
 
 - 后端运行 `go -C backend fix ./...`、`cd backend && golangci-lint run ./...`、`go -C backend test ./...`、`go -C backend vet ./...`。
-- 前端运行 `~/.bun/bin/bun --cwd=frontend run lint` 和 `~/.bun/bin/bun --cwd=frontend run test`。
+- 前端运行 `pnpm -C frontend run lint` 和 `pnpm -C frontend run test`。
 - `go fix` 可能修改源码，提交前后检查工作区差异。
 
 ## 部署约束
 
 - 根目录 `docker-compose.yml` 是服务器端 `/home/docker-images/long/docker-compose.yml` 的权威来源。
-- 推送到 `main` 会触发 `.github/workflows/build.yml`。CI 从 `backend/go.mod` 读取 Go 版本，使用 Bun 按锁文件安装前端依赖，构建前端和 Linux amd64 后端二进制。
+- 推送到 `main` 会触发 `.github/workflows/build.yml`。CI 从 `backend/go.mod` 读取 Go 版本，按 `.nvmrc` 和根目录 `package.json` 安装 Node.js、pnpm 并冻结安装前端依赖，构建前端和 Linux amd64 后端二进制。
 - CI 将二进制、`Dockerfile`、`.dockerignore` 和 `docker-compose.yml` 打包，通过 SCP 上传到 `SERVER_IP` 指定的服务器。SSH 部署在 `/home/docker-images/long` 解包，检查网络，停止旧容器并执行 `docker compose up -d --build --force-recreate`。
 - 发布镜像基于 `cgr.dev/chainguard/static:latest`，入口为 `./long`。后端发布命令如下。
 
@@ -114,7 +114,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 ## 测试特性
 
 - 后端常规测试使用 `miniredis` 和 `httptest`。需要外部 Redis 的调试用例默认跳过。
-- 前端通过 Bun 运行 Vitest 4，主要检查源码模式和工具函数逻辑，不依赖完整浏览器渲染环境。
+- 前端通过 pnpm 运行 Vitest 4，主要检查源码模式和工具函数逻辑，不依赖完整浏览器渲染环境。
 
 ## Read Policy
 
