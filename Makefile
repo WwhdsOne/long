@@ -43,8 +43,8 @@ build: frontend-build ## 构建前端产物到 backend/public
 
 test: backend-test ## 运行后端测试
 
-check: test backend-vet frontend-test build ## 执行 CI 校验
-check: backend-lint frontend-lint ## 执行 CI 校验
+check: build ## 先生成 go:embed 所需的前端产物，再执行全量校验
+	$(MAKE) test backend-vet frontend-test backend-lint frontend-lint
 
 backend-run: ## 单独启动后端服务
 	$(GO) -C backend run ./cmd/server
@@ -56,7 +56,7 @@ backend-vet: ## 运行 go vet
 	$(GO) -C backend vet ./...
 
 backend-lint: ## 运行 golangci-lint
-	cd backend && golangci-lint run --disable-all -E staticcheck ./...
+	cd backend && golangci-lint run ./...
 
 backend-fix: ## 运行 go fix
 	$(GO) -C backend fix ./...
