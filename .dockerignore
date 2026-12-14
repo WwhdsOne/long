@@ -1,6 +1,10 @@
 .git
 .github
 .idea
+.vscode
+.codegraph
+.npmrc
+.nvmrc
 .DS_Store
 docs
 scripts
@@ -8,7 +12,8 @@ pixel-assets
 node_modules
 frontend
 package.json
-package-lock.json
+pnpm-lock.yaml
+pnpm-workspace.yaml
 README.md
 AGENTS.md
 CLAUDE.md

@@ -30,16 +30,21 @@ jobs:
           cache: true
           cache-dependency-path: backend/go.sum
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+      - name: 按 package.json 安装 pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: 按 .nvmrc 安装 Node.js
+        uses: actions/setup-node@v4
         with:
-          bun-version: latest
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Install dependencies
-        run: bun --cwd=frontend install --frozen-lockfile
+        run: make deps-ci
 
       - name: Build frontend release assets
-        run: bun --cwd=frontend run build
+        run: make build
 
       - name: Build backend release binary
         run: |

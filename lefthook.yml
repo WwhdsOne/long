@@ -10,6 +10,6 @@ pre-commit:
     backend-vet:
       run: go -C backend vet ./...
     frontend-lint:
-      run: ~/.bun/bin/bun --cwd=frontend run lint
+      run: pnpm -C frontend run lint
     frontend-test:
-      run: ~/.bun/bin/bun --cwd=frontend run test
+      run: pnpm -C frontend run test

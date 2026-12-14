@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 GO ?= go
-BUN ?= ~/.bun/bin/bun
+PNPM ?= pnpm
 MAKEFLAGS += --no-print-directory
 
 .DEFAULT_GOAL := help
@@ -13,16 +13,16 @@ help: ## 显示可用命令
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z0-9_.-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 deps: ## 安装前端依赖
-	$(BUN) --cwd=frontend install
+	$(PNPM) install
 
 deps-ci: ## 以 CI 模式安装前端依赖
-	$(BUN) --cwd=frontend ci
+	$(PNPM) install --frozen-lockfile
 
 dev: ## 同时启动后端和前端开发环境
 	@backend_pid=''; frontend_pid=''; status=0; \
 	trap 'test -n "$$backend_pid" && kill $$backend_pid 2>/dev/null || true; test -n "$$frontend_pid" && kill $$frontend_pid 2>/dev/null || true' INT TERM EXIT; \
 	$(GO) -C backend run ./cmd/server & backend_pid=$$!; \
-	$(BUN) --cwd=frontend run dev & frontend_pid=$$!; \
+	$(PNPM) -C frontend run dev & frontend_pid=$$!; \
 	while :; do \
 		if ! kill -0 $$backend_pid 2>/dev/null; then \
 			wait $$backend_pid || status=$$?; \
@@ -68,23 +68,23 @@ backend-check-boss-kills: ## 检查 Redis 中的 Boss 击杀统计
 	$(GO) -C backend run ./cmd/checkbosskills
 
 frontend-dev: ## 单独启动前端开发服务器
-	$(BUN) --cwd=frontend run dev
+	$(PNPM) -C frontend run dev
 
 frontend-build: ## 构建前端产物
-	$(BUN) --cwd=frontend run build
+	$(PNPM) -C frontend run build
 
 frontend-lint: ## 运行前端 ESLint
-	$(BUN) --cwd=frontend run lint
+	$(PNPM) -C frontend run lint
 
 frontend-test: ## 运行前端测试
-	$(BUN) --cwd=frontend run test
+	$(PNPM) -C frontend run test
 
 frontend-preview: ## 预览前端产物
-	$(BUN) --cwd=frontend run preview
+	$(PNPM) -C frontend run preview
 
 hooks-install: ## 安装 Git hooks（需要本地已安装 lefthook）
 	lefthook install
 
 update-all:
 	cd $(PROJECT_ROOT)./backend && $(GO) get -u ./... && $(GO) mod tidy
-	cd $(PROJECT_ROOT)./frontend && $(BUN) update
+	$(PNPM) -C frontend update
