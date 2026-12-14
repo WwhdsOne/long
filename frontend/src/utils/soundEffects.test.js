@@ -14,11 +14,9 @@ describe('soundEffects', () => {
     beforeEach(() => {
         vi.useFakeTimers()
         const play = vi.fn().mockResolvedValue(undefined)
-        globalThis.Audio = vi.fn(() => ({
-            preload: '',
-            volume: 1,
-            play,
-        }))
+        globalThis.Audio = vi.fn(function Audio() {
+            return {preload: '', volume: 1, play}
+        })
     })
 
     afterEach(() => {
