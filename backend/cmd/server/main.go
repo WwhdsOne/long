@@ -558,16 +558,13 @@ func processBattleTimers(ctx context.Context, store *core.Store, bus *events.Red
 func processRoomWindows(ctx context.Context, store *core.Store, bus *events.RedisChangeBus) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-		if err := store.TickRoomSessions(ctx, func(change core.StateChange) { publishBattleChange(ctx, bus, change) }); err != nil && ctx.Err() == nil {
+	store.RunRoomSessions(ctx, ticker.C, func(change core.StateChange) {
+		publishBattleChange(ctx, bus, change)
+	}, func(err error) {
+		if ctx.Err() == nil {
 			xlog.L().Warn("部分房间结算等待重试", zap.Error(err))
 		}
-	}
+	})
 }
 
 func publishBattleChange(ctx context.Context, bus *events.RedisChangeBus, change core.StateChange) {

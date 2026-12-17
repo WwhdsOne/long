@@ -272,11 +272,79 @@ if room[1]~='1' or room[2]~=ARGV[1] or room[3]~='intermission' or room[4]~=ARGV[
 redis.call('HSET',KEYS[1],'phase','awaiting_settlement')
 return 1`)
 
-// 即使所有标签页都关闭也会按原始截止时间处理。ctx 应随服务退出取消，供后台关房使用。
+// TickRoomSessions 同步完成一次扫描及本轮结算，通知由调用线程依次发出。
 func (s *Store) TickRoomSessions(ctx context.Context, notify ...func(StateChange)) error {
-	if s.roomLifecycle == nil {
-		return nil
+	ticks := make(chan time.Time, 1)
+	ticks <- time.Time{}
+	close(ticks)
+	var problems []error
+	s.RunRoomSessions(ctx, ticks, func(change StateChange) {
+		for _, send := range notify {
+			if send != nil {
+				send(change)
+			}
+		}
+	}, func(err error) { problems = append(problems, err) })
+	if ctx.Err() != nil {
+		problems = append(problems, ctx.Err())
 	}
+	return errors.Join(problems...)
+}
+
+// RunRoomSessions 每次扫描只为未处理的房间启动任务。单房慢结算不能阻塞其他房间
+// 本轮或下轮的清退。回调保持串行，关闭时先停止调度，再等在途任务返回。
+func (s *Store) RunRoomSessions(ctx context.Context, ticks <-chan time.Time, notify func(StateChange), report func(error)) {
+	if s.roomLifecycle == nil {
+		return
+	}
+	type result struct {
+		room    string
+		changed bool
+		err     error
+	}
+	active := make(map[string]bool)
+	completed := make(chan result)
+	schedule := func(room string) {
+		if active[room] {
+			return
+		}
+		active[room] = true
+		go func() {
+			released, changed, err := s.advanceIntermission(ctx, room)
+			completed <- result{room, changed || len(released) > 0, err}
+		}()
+	}
+	publish := func(room string) {
+		if notify != nil {
+			notify(StateChange{Type: StateChangeBossChanged, RoomID: room, BroadcastUserAll: true})
+		}
+	}
+	stopping := ctx.Done()
+	for ticks != nil || len(active) > 0 {
+		select {
+		case <-stopping:
+			ticks, stopping = nil, nil
+		case _, ok := <-ticks:
+			if !ok {
+				ticks = nil
+				continue
+			}
+			if err := s.scanRoomWindows(ctx, schedule, publish); err != nil && report != nil {
+				report(err)
+			}
+		case task := <-completed:
+			delete(active, task.room)
+			if task.err != nil && report != nil {
+				report(fmt.Errorf("房间 %s 推进场间窗口失败 %w", task.room, task.err))
+			}
+			if task.changed {
+				publish(task.room)
+			}
+		}
+	}
+}
+
+func (s *Store) scanRoomWindows(ctx context.Context, schedule, publish func(string)) error {
 	ids := s.configuredRoomIDs()
 	pipe := s.client.Pipeline()
 	times := make([]*redis.SliceCmd, len(ids))
@@ -285,13 +353,6 @@ func (s *Store) TickRoomSessions(ctx context.Context, notify ...func(StateChange
 	}
 	_, batchErr := pipe.Exec(ctx)
 	var problems []error
-	publish := func(room string) {
-		for _, send := range notify {
-			if send != nil {
-				send(StateChange{Type: StateChangeBossChanged, RoomID: room, BroadcastUserAll: true})
-			}
-		}
-	}
 	for i, room := range ids {
 		fields, readErr := times[i].Result()
 		if readErr != nil {
@@ -313,13 +374,7 @@ func (s *Store) TickRoomSessions(ctx context.Context, notify ...func(StateChange
 		if !pending && (deadline == 0 || deadline > s.now().UnixMilli()) {
 			continue
 		}
-		released, changed, err := s.advanceIntermission(ctx, room)
-		if err != nil {
-			problems = append(problems, err)
-		}
-		if changed || len(released) > 0 {
-			publish(room)
-		}
+		schedule(room)
 	}
 	// 先完成本轮调度再移除已结束的任务，避免使用过时的目录再次关房。
 	s.roomRegistry.closing.Range(func(key, value any) bool {
