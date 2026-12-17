@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"sync"
 	"testing"
@@ -68,11 +69,38 @@ func verifySettlement(t *testing.T, s *Store, boss *Boss, plan *bossSettlement) 
 	}
 }
 
+func TestRoomSettlementMaxHPQualification(t *testing.T) {
+	s, _, _ := setupSessionStore(t)
+	ctx := t.Context()
+	boss, err := s.currentBossForRoom(ctx, "1")
+	requireRoomOK(t, err)
+	boss.MaxHP = math.MaxInt64
+	requireRoomOK(t, s.client.ZAdd(ctx, s.bossDamageKey(boss.ID),
+		redis.Z{Score: 1, Member: "低伤害"},
+		redis.Z{Score: math.MaxInt64 / 10, Member: "高伤害"}).Err())
+	plan, err := s.buildBossSettlement(ctx, boss)
+	requireRoomOK(t, err)
+	if len(plan.Players) != 1 || plan.Players[0].Nickname != "高伤害" {
+		t.Fatal("最大血量下百分之一奖励门槛溢出")
+	}
+}
+
 func TestRoomSettlementPartialFailureAndRetry(t *testing.T) {
 	s, r, now := setupSessionStore(t)
 	s.taskDefinitionStore = &stubTaskDefinitionStore{items: []TaskDefinition{{TaskID: "kill", Status: TaskStatusActive, EventKind: TaskEventBossKill, WindowKind: TaskWindowLifetime, TargetValue: 1}}}
 	ctx := t.Context()
 	boss := pendingBoss(t, s)
+	checkStatus := func(store *Store, state, failure string, known bool, granted int64) {
+		t.Helper()
+		list, err := store.ListRooms(ctx, "")
+		requireRoomOK(t, err)
+		status := list.Rooms[0].AdminSettlement
+		if status == nil || status.BossID != boss.ID || status.State != state || status.Failure != failure ||
+			status.CountsKnown != known || status.Granted != granted || known && status.Qualified != 3 {
+			t.Fatalf("后台结算进度异常 %+v", status)
+		}
+	}
+	checkStatus(s, "pending", "", false, 0)
 	initial, err := s.buildBossSettlement(ctx, boss)
 	requireRoomOK(t, err)
 	if len(initial.Tasks) != 1 {
@@ -94,6 +122,7 @@ func TestRoomSettlementPartialFailureAndRetry(t *testing.T) {
 	if err = s.TickRoomSessions(ctx); err == nil {
 		t.Fatal("未识别错误类型")
 	}
+	checkStatus(s, "retrying", "grant", true, 2)
 	if s.client.HGet(ctx, s.resourceKey("已退出"), "gold").Val() != "" || s.client.HGet(ctx, s.resourceKey("已入账"), "boss_kills").Val() != "1" {
 		t.Fatal("错误类型导致部分写入或全员未发")
 	}
@@ -127,6 +156,7 @@ func TestRoomSettlementPartialFailureAndRetry(t *testing.T) {
 	}
 	requireRoomOK(t, restarted.TickRoomSessions(ctx))
 	verifySettlement(t, restarted, boss, saved)
+	checkStatus(restarted, "granted", "", true, 3)
 	v, err := restarted.GetRoomSession(ctx, "继续")
 	requireRoomOK(t, err)
 	if v.Session.Phase != phaseFighting || v.Session.BossID == boss.ID || v.Session.SessionID != command.SessionID || v.Session.SettlementPending {
@@ -135,6 +165,8 @@ func TestRoomSettlementPartialFailureAndRetry(t *testing.T) {
 	// 旧的异步回调在新场次后抵达也不允许修改下一场。
 	_, err = restarted.finalizeBossKill(ctx, boss)
 	requireRoomOK(t, err)
+	_ = restarted.settlementFailure(ctx, boss, saved, "grant", errors.New("延迟到达的旧场次错误"))
+	checkStatus(restarted, "granted", "", true, 3)
 	verifySettlement(t, restarted, boss, saved)
 }
 
@@ -186,6 +218,11 @@ func TestRoomSettlementOldLockAndBossReuse(t *testing.T) {
 	}
 	if s.client.Get(ctx, s.totalBossKillsKey()).Val() != "" {
 		t.Fatal("历史奖励重复发放")
+	}
+	list, err := s.ListRooms(ctx, "")
+	requireRoomOK(t, err)
+	if status := list.Rooms[0].AdminSettlement; status == nil || status.State != "review" || status.Failure != "legacy_lock" || status.CountsKnown {
+		t.Fatalf("历史奖励没有标记待人工核查 %+v", status)
 	}
 	other, err := s.ActivateBossInRoom(ctx, "2", BossUpsert{ID: boss.ID, Parts: boss.Parts})
 	requireRoomOK(t, err)

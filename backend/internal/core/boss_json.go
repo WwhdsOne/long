@@ -313,6 +313,8 @@ func (e *BossHistoryEntry) UnmarshalJSON(data []byte) error {
 }
 
 func (r RoomInfo) MarshalJSON() ([]byte, error) {
+	// 操作编号、运维错误和结算摘要仅由已鉴权的后台视图提供。
+	r.OperationID, r.LastError = "", ""
 	type roomInfoJSON struct {
 		RoomStatus
 		ID                 string `json:"id"`

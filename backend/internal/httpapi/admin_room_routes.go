@@ -47,6 +47,7 @@ func registerAdminRoomRoutes(router route.IRouter, options Options) {
 		writeJSON(c, consts.StatusOK, report)
 	})
 	respond := func(ctx context.Context, c *app.RequestContext, roomID string) {
+		c.Header("Cache-Control", "no-store")
 		if roomID != "" {
 			publishChange(ctx, options.ChangePublisher, core.StateChange{
 				Type: core.StateChangeBossChanged, RoomID: roomID, BroadcastUserAll: true,
@@ -144,10 +145,11 @@ func registerAdminRoomRoutes(router route.IRouter, options Options) {
 
 type adminRoomView struct {
 	core.RoomStatus
-	ID              string `json:"id"`
-	DisplayName     string `json:"displayName"`
-	CurrentBossName string `json:"currentBossName,omitempty"`
-	CycleEnabled    bool   `json:"cycleEnabled"`
+	Settlement      *core.RoomSettlementStatus `json:"settlement,omitempty"`
+	ID              string                     `json:"id"`
+	DisplayName     string                     `json:"displayName"`
+	CurrentBossName string                     `json:"currentBossName,omitempty"`
+	CycleEnabled    bool                       `json:"cycleEnabled"`
 }
 
 func adminRoomViews(rooms []core.RoomInfo) []adminRoomView {
@@ -155,6 +157,7 @@ func adminRoomViews(rooms []core.RoomInfo) []adminRoomView {
 	for _, room := range rooms {
 		items = append(items, adminRoomView{
 			RoomStatus:      room.RoomStatus,
+			Settlement:      room.AdminSettlement,
 			ID:              room.ID,
 			DisplayName:     room.DisplayName,
 			CurrentBossName: room.CurrentBossName,

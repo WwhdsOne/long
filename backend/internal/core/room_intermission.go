@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -88,7 +89,12 @@ if phase=='fighting' or phase=='settling' then
 elseif phase~='intermission' and phase~='awaiting_settlement' then
  return 0
 end
-if ARGV[4]=='1' then redis.call('HSET',KEYS[1],'settled_boss',ARGV[1]) end
+if ARGV[4]=='1' then
+ local n=math.max(0,redis.call('HLEN',KEYS[3])-1)
+ redis.call('HSET',KEYS[1],'settled_boss',ARGV[1],'reward_boss',ARGV[1],
+  'reward_state','granted','reward_total',n,'reward_granted',n)
+ redis.call('HDEL',KEYS[1],'reward_failure')
+end
 return 1`
 
 func (s *Store) MarkRoomSettled(ctx context.Context, pipe redis.Pipeliner, boss *Boss) {
@@ -96,7 +102,7 @@ func (s *Store) MarkRoomSettled(ctx context.Context, pipe redis.Pipeliner, boss 
 		return
 	}
 	now := s.now()
-	pipe.Eval(ctx, roomSettlementLua, []string{s.roomControlKey(boss.RoomID), s.bossCurrentKeyForRoom(boss.RoomID)},
+	pipe.Eval(ctx, roomSettlementLua, []string{s.roomControlKey(boss.RoomID), s.bossCurrentKeyForRoom(boss.RoomID), s.settlementKey(boss)},
 		boss.ID, now.UnixMilli(), now.Add(roomChoicePeriod).UnixMilli(), "1")
 }
 
@@ -261,7 +267,7 @@ if room[1]~='1' or room[2]~=ARGV[1] or room[3]~='intermission' or room[4]~=ARGV[
 redis.call('HSET',KEYS[1],'phase','awaiting_settlement')
 return 1`)
 
-// 只检查有截止时间的房间。即使所有标签页都关闭也会执行，进程重启不延长窗口。
+// 即使所有标签页都关闭也会按原始截止时间处理。ctx 应随服务退出取消，供后台关房使用。
 func (s *Store) TickRoomSessions(ctx context.Context, notify ...func(StateChange)) error {
 	if s.roomLifecycle == nil {
 		return nil
@@ -270,14 +276,29 @@ func (s *Store) TickRoomSessions(ctx context.Context, notify ...func(StateChange
 	pipe := s.client.Pipeline()
 	times := make([]*redis.SliceCmd, len(ids))
 	for i, room := range ids {
-		times[i] = pipe.HMGet(ctx, s.roomControlKey(room), "deadline_at", "phase", "settled_boss", "boss_id")
+		times[i] = pipe.HMGet(ctx, s.roomControlKey(room), "deadline_at", "phase", "settled_boss", "boss_id", "desired", "state", "generation")
 	}
-	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		return err
-	}
+	_, batchErr := pipe.Exec(ctx)
 	var problems []error
+	publish := func(room string) {
+		for _, send := range notify {
+			if send != nil {
+				send(StateChange{Type: StateChangeBossChanged, RoomID: room, BroadcastUserAll: true})
+			}
+		}
+	}
 	for i, room := range ids {
-		fields := times[i].Val()
+		fields, readErr := times[i].Result()
+		if readErr != nil {
+			problems = append(problems, fmt.Errorf("读取房间 %s 窗口失败 %w", room, readErr))
+			continue
+		}
+		if stringValue(fields, 4) == "0" {
+			if state := stringValue(fields, 5); state == "draining" || state == "failed" {
+				s.scheduleRoomClose(ctx, room, stringValue(fields, 6))
+			}
+			continue
+		}
 		deadline := int64Value(fields, 0)
 		phase := stringValue(fields, 1)
 		pending := phase == phaseSettling || (phase == phaseIntermission || phase == phaseAwaiting) && stringValue(fields, 2) != stringValue(fields, 3)
@@ -288,14 +309,27 @@ func (s *Store) TickRoomSessions(ctx context.Context, notify ...func(StateChange
 		if err != nil {
 			problems = append(problems, err)
 		}
-		for _, publish := range notify {
-			if publish == nil {
-				continue
-			}
-			if changed || len(released) > 0 {
-				publish(StateChange{Type: StateChangeBossChanged, RoomID: room, BroadcastUserAll: true})
-			}
+		if changed || len(released) > 0 {
+			publish(room)
 		}
+	}
+	// 先完成本轮调度再移除已结束的任务，避免使用过时的目录再次关房。
+	s.roomRegistry.closing.Range(func(key, value any) bool {
+		select {
+		case err := <-value.(chan error):
+			s.roomRegistry.closing.CompareAndDelete(key, value)
+			room := key.(string)
+			if err != nil {
+				problems = append(problems, fmt.Errorf("恢复房间 %s 关闭失败 %w", room, err))
+			} else {
+				publish(room)
+			}
+		default:
+		}
+		return true
+	})
+	if len(problems) == 0 {
+		return batchErr
 	}
 	return errors.Join(problems...)
 }

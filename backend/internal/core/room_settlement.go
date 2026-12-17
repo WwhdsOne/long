@@ -19,6 +19,67 @@ import (
 
 const roomRewardVersion = "v2"
 
+// RoomSettlementStatus 只供后台读取，人数来自持久化的收据，不含昵称和奖励明细。
+type RoomSettlementStatus struct {
+	BossID      string `json:"bossId"`
+	State       string `json:"state"`
+	Failure     string `json:"failure,omitempty"`
+	CountsKnown bool   `json:"countsKnown"`
+	Qualified   int64  `json:"qualified"`
+	Granted     int64  `json:"granted"`
+}
+
+func roomSettlementStatus(record map[string]string) *RoomSettlementStatus {
+	bossID := record["reward_boss"]
+	switch record["phase"] {
+	case phaseIntermission, phaseSettling, phaseAwaiting:
+		// 在致命攻击与创建结算方案之间重启时，不能把上一场的结果显示为本场。
+		if id := record["boss_id"]; id != "" && id != bossID {
+			return &RoomSettlementStatus{BossID: id, State: "pending"}
+		}
+	}
+	if bossID == "" {
+		return nil
+	}
+	status := &RoomSettlementStatus{BossID: bossID, State: record["reward_state"],
+		CountsKnown: record["reward_total"] != "", Qualified: int64FromString(record["reward_total"]),
+		Granted: int64FromString(record["reward_granted"])}
+	switch reason := record["reward_failure"]; reason {
+	case "legacy_lock", "plan", "grant", "history", "finalize":
+		status.Failure = reason
+	}
+	return status
+}
+
+// 出错时按当前场次记录匿名汇总。已成功的并发重试以及下一场均不允许回写。
+var settlementFailureScript = redis.NewScript(`
+if redis.call('HGET',KEYS[1],'boss_id')~=ARGV[1] or
+   redis.call('HGET',KEYS[1],'settled_boss')==ARGV[1] then return 0 end
+local state='retrying'
+if ARGV[2]=='legacy_lock' then state='review' end
+local granted=0
+if ARGV[3]~='' then granted=math.max(0,redis.call('HLEN',KEYS[2])-1) end
+redis.call('HSET',KEYS[1],'reward_boss',ARGV[1],'reward_state',state,
+ 'reward_failure',ARGV[2],'reward_total',ARGV[3],'reward_granted',granted)
+return 1`)
+
+func (s *Store) settlementFailure(ctx context.Context, boss *Boss, plan *bossSettlement, stage string, cause error) error {
+	if s.roomLifecycle == nil {
+		return cause
+	}
+	total := ""
+	if plan != nil {
+		total = strconv.Itoa(len(plan.Players))
+	}
+	report, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
+	defer cancel()
+	err := settlementFailureScript.Run(report, s.client, []string{s.roomControlKey(boss.RoomID), s.settlementKey(boss)}, boss.ID, stage, total).Err()
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
+}
+
 func validBossInstanceID(id string) bool {
 	return id != "" && len(id) <= 256 && strings.TrimSpace(id) == id && utf8.ValidString(id) && strings.IndexFunc(id, unicode.IsControl) == -1
 }
@@ -166,7 +227,7 @@ func (s *Store) buildBossSettlement(ctx context.Context, boss *Boss) (*bossSettl
 		when = time.Unix(boss.DefeatedAt, 0)
 	}
 	plan := &bossSettlement{Version: roomRewardVersion, RoomID: boss.RoomID, BossID: boss.ID, GrantedAt: when.Unix()}
-	minDamage := (maxInt64(1, boss.MaxHP) + 99) / 100
+	minDamage := (maxInt64(1, boss.MaxHP)-1)/100 + 1
 	for _, entry := range participants {
 		nickname, ok := entry.Member.(string)
 		if !ok || nickname == "" || entry.Score < float64(minDamage) {
@@ -368,7 +429,7 @@ func (s *Store) finalizeBossKill(ctx context.Context, boss *Boss) (*Boss, error)
 	previous, err := s.client.Get(ctx, marker).Result()
 	if err == nil {
 		if s.roomLifecycle != nil && previous != roomRewardVersion+":"+boss.RoomID {
-			return boss, errors.New("旧版结算锁需要人工核查")
+			return boss, s.settlementFailure(ctx, boss, nil, "legacy_lock", errors.New("旧版结算锁需要人工核查"))
 		}
 		return s.currentBossForRoom(ctx, boss.RoomID)
 	}
@@ -377,7 +438,7 @@ func (s *Store) finalizeBossKill(ctx context.Context, boss *Boss) (*Boss, error)
 	}
 	plan, err := s.planBossSettlement(ctx, boss)
 	if err != nil {
-		return boss, err
+		return boss, s.settlementFailure(ctx, boss, nil, "plan", err)
 	}
 	pipe := s.client.Pipeline()
 	key := s.settlementKey(boss)
@@ -385,15 +446,15 @@ func (s *Store) finalizeBossKill(ctx context.Context, boss *Boss) (*Boss, error)
 		s.queueBossGrant(ctx, pipe, key, plan, grant)
 		if pipe.Len() >= 64 {
 			if _, err = pipe.Exec(ctx); err != nil {
-				return boss, err
+				return boss, s.settlementFailure(ctx, boss, plan, "grant", err)
 			}
 		}
 	}
 	if _, err = pipe.Exec(ctx); err != nil {
-		return boss, err
+		return boss, s.settlementFailure(ctx, boss, plan, "grant", err)
 	}
 	if err = s.SaveBossToHistory(ctx, boss); err != nil {
-		return boss, err
+		return boss, s.settlementFailure(ctx, boss, plan, "history", err)
 	}
 	for attempt := 0; attempt < 4; attempt++ {
 		granted, err := s.completeSettlement(ctx, boss, plan)
@@ -401,7 +462,7 @@ func (s *Store) finalizeBossKill(ctx context.Context, boss *Boss) (*Boss, error)
 			continue
 		}
 		if err != nil {
-			return boss, err
+			return boss, s.settlementFailure(ctx, boss, plan, "finalize", err)
 		}
 		if s.roomLifecycle != nil {
 			return boss, nil
@@ -424,7 +485,7 @@ func (s *Store) finalizeBossKill(ctx context.Context, boss *Boss) (*Boss, error)
 		}
 		return s.currentBossForRoom(ctx, boss.RoomID)
 	}
-	return boss, fmt.Errorf("房间 %s 结算并发冲突: %w", boss.RoomID, redis.TxFailedErr)
+	return boss, s.settlementFailure(ctx, boss, plan, "finalize", fmt.Errorf("房间 %s 结算并发冲突: %w", boss.RoomID, redis.TxFailedErr))
 }
 
 func newSettlementSeed() string { return rand.Text() }

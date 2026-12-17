@@ -1,10 +1,13 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,6 +64,110 @@ func BenchmarkRoomDirectory(b *testing.B) {
 			b.StopTimer()
 			b.ReportMetric(float64(db.CommandCount()-initial)/float64(b.N), "cmd/op")
 		})
+	}
+}
+
+type blockingRoomRunner struct {
+	*roomTestRunner
+	began, release chan struct{}
+	calls          atomic.Int64
+}
+
+func (r *blockingRoomRunner) CloseRoom(ctx context.Context, id string) error {
+	if r.calls.Add(1) == 1 {
+		close(r.began)
+	}
+	select {
+	case <-r.release:
+		return r.roomTestRunner.CloseRoom(ctx, id)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestRoomDirectoryPollIsolatesBlockedClose(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s, r, now := setupSessionStore(t)
+	runner := &blockingRoomRunner{roomTestRunner: r, began: make(chan struct{}), release: make(chan struct{})}
+	s.SetRoomLifecycle(runner)
+	requireRoomOK(t, s.client.HSet(ctx, s.roomControlKey("2"), "desired", "0", "state", "failed").Err())
+	poll := func() {
+		t.Helper()
+		ids, err := s.OpenRoomIDs(ctx)
+		requireRoomOK(t, err)
+		if !slices.Equal(ids, []string{"1"}) {
+			t.Fatalf("续租名单错误 %v", ids)
+		}
+	}
+	poll()
+	if runner.calls.Load() != 0 {
+		t.Fatal("轮询目录触发了关房")
+	}
+	requireRoomOK(t, s.TickRoomSessions(ctx))
+	select {
+	case <-runner.began:
+	case <-time.After(2 * time.Second):
+		t.Fatal("后台未启动关房重试")
+	}
+	joinSession(t, s, "甲")
+	settleSession(t, s)
+	*now = now.Add(roomChoicePeriod)
+	for range 3 {
+		poll()
+		requireRoomOK(t, s.TickRoomSessions(ctx))
+	}
+	view, err := s.GetRoomSession(ctx, "甲")
+	requireRoomOK(t, err)
+	if view.Session != nil || runner.calls.Load() != 1 {
+		t.Fatal("阻塞关房重复调度或影响了其他房间的到期清退")
+	}
+	close(runner.release)
+	waitClose(t, s, "2")
+	if s.client.HGet(ctx, s.roomControlKey("2"), "state").Val() != "closed" {
+		t.Fatal("关闭恢复未完成")
+	}
+}
+
+func TestRoomDirectoryPollIsolatesCorruptRoom(t *testing.T) {
+	s, db := newDirectoryFixture(t, 3)
+	ctx := t.Context()
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	joinSession(t, s, "保留")
+	settleSession(t, s)
+	now = now.Add(roomChoicePeriod)
+	requireRoomOK(t, s.client.Set(ctx, s.roomControlKey("2"), "broken", 0).Err())
+	before := db.CommandCount()
+	ids, err := s.OpenRoomIDs(ctx)
+	if err == nil || !slices.Equal(ids, []string{"1", "3"}) || db.CommandCount()-before != 3 {
+		t.Fatalf("单房故障影响了其他房间的续租 %v %v", ids, err)
+	}
+	if err = s.TickRoomSessions(ctx); err == nil {
+		t.Fatal("窗口查询错误被忽略")
+	}
+	view, err := s.GetRoomSession(ctx, "保留")
+	requireRoomOK(t, err)
+	if view.Session != nil {
+		t.Fatal("单房故障影响了其他房间的清退")
+	}
+	joined, err := s.SwitchPlayerRoom(ctx, "新玩家", "3")
+	requireRoomOK(t, err)
+	if joined.Session == nil || joined.Session.RoomID != "3" || joined.Rooms[1].Joinable ||
+		joined.Rooms[1].State != "failed" || joined.Rooms[1].LastError == "" || !joined.Rooms[2].Joinable {
+		t.Fatalf("错误房间影响大厅或其他房间入房 %+v", joined)
+	}
+}
+
+func TestRoomDirectoryIsolatesCorruptTemplate(t *testing.T) {
+	s, _ := newDirectoryFixture(t, 2)
+	ctx := t.Context()
+	// 仅二号房间的循环队列含模板 a。
+	requireRoomOK(t, s.client.Set(ctx, s.bossTemplateKey("a"), "broken", 0).Err())
+	list, err := s.ListRooms(ctx, "")
+	requireRoomOK(t, err)
+	if !list.Rooms[0].Joinable || list.Rooms[1].Joinable || list.Rooms[1].State != "failed" {
+		t.Fatalf("模板异常影响了无关房间 %+v", list.Rooms)
 	}
 }
 

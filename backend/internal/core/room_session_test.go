@@ -175,6 +175,11 @@ func TestRoomSessionDirectoryGenerationAndRestart(t *testing.T) {
 	if after.roomCount() != 3 || !slices.Equal(active, []string{"1"}) {
 		t.Fatalf("导入覆盖目录 %v", active)
 	}
+	if r.closes != 1 {
+		t.Fatal("读取目录时意外执行关房")
+	}
+	requireRoomOK(t, after.TickRoomSessions(ctx))
+	waitClose(t, after, id)
 	name, err := after.GetRoomDisplayName(ctx, id)
 	requireRoomOK(t, err)
 	if name != "新房" {
@@ -186,6 +191,21 @@ func TestRoomSessionDirectoryGenerationAndRestart(t *testing.T) {
 		t.Fatal("清退后会话仍有效")
 	}
 	requireRoomOK(t, after.ResetTalents(ctx, "阿明"))
+}
+
+func waitClose(t *testing.T, s *Store, room string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, working := s.roomRegistry.closing.Load(room); !working {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("等待关闭超时")
+		}
+		requireRoomOK(t, s.TickRoomSessions(t.Context()))
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func TestRoomSessionChoiceExpiryAndFrozenRecovery(t *testing.T) {

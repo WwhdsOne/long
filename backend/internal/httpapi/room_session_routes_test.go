@@ -70,7 +70,12 @@ func TestRoomSessionRoutesRejectUnauthorizedAndStaleChoices(t *testing.T) {
 	ctx := t.Context()
 	player := &http.Cookie{Name: playerSessionCookieName, Value: "player-token"}
 	var guest core.RoomSessionView
-	requestRoom(t, handler, "GET", "/api/rooms/session?nickname=阿明", nil, nil, 200, &guest)
+	requestRoom(t, handler, "GET", "/api/rooms/session", nil, nil, 200, &guest)
+	for _, path := range []string{"/api/rooms", "/api/rooms/session"} {
+		requestRoom(t, handler, "GET", path+"?nickname=阿明", nil, nil, 401, nil)
+		requestRoom(t, handler, "GET", path+"?nickname=他人", player, nil, 401, nil)
+		requestRoom(t, handler, "GET", path+"?nickname=阿明", player, nil, 200, nil)
+	}
 	if guest.CurrentRoomID != "hall" || guest.Session != nil || guest.ServerTime <= 0 {
 		t.Fatalf("访客状态 %+v", guest)
 	}
@@ -130,6 +135,38 @@ func TestRoomSessionRoutesRejectUnauthorizedAndStaleChoices(t *testing.T) {
 		if exited.CurrentRoomID != "hall" || exited.Session != nil {
 			t.Fatalf("离房失败 %+v", exited)
 		}
+	}
+}
+
+func TestRoomSessionSettlementVisibleOnlyToAdmin(t *testing.T) {
+	handler, _, client := roomRouteHandler(t)
+	if err := client.HSet(t.Context(), "room-http:room:control:1",
+		"reward_boss", "reward-instance", "reward_state", "retrying", "reward_failure", "grant",
+		"reward_total", 3, "reward_granted", 2, "operation_id", "private-command",
+		"desired", 0, "state", "failed", "error", "内部状态错误").Err(); err != nil {
+		t.Fatal(err)
+	}
+	var public struct {
+		Rooms []map[string]any `json:"rooms"`
+	}
+	requestRoom(t, handler, "GET", "/api/rooms", nil, nil, 200, &public)
+	if len(public.Rooms) != 1 {
+		t.Fatal("公开房间列表丢失")
+	}
+	for _, name := range []string{"settlement", "operationId", "lastError", "reward_boss", "reward_failure"} {
+		if _, exposed := public.Rooms[0][name]; exposed {
+			t.Fatalf("大厅泄露后台字段 %s", name)
+		}
+	}
+	requestRoom(t, handler, "GET", "/api/admin/rooms", nil, nil, 401, nil)
+	var adminRooms []adminRoomView
+	requestRoom(t, handler, "GET", "/api/admin/rooms", mustAdminLoginCookie(t, handler), nil, 200, &adminRooms)
+	if len(adminRooms) != 1 || adminRooms[0].OperationID != "private-command" || adminRooms[0].LastError != "内部状态错误" {
+		t.Fatalf("后台房间信息不完整 %+v", adminRooms)
+	}
+	if status := adminRooms[0].Settlement; status == nil || status.State != "retrying" || status.Failure != "grant" ||
+		status.BossID != "reward-instance" || !status.CountsKnown || status.Qualified != 3 || status.Granted != 2 {
+		t.Fatalf("后台结算信息无效 %+v", status)
 	}
 }
 

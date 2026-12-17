@@ -45,20 +45,21 @@ type RoomConfig struct {
 // RoomInfo 描述一个可选房间的当前运行态。
 type RoomInfo struct {
 	RoomStatus
-	ID                 string `json:"id"`
-	DisplayName        string `json:"displayName"`
-	Current            bool   `json:"current"`
-	Joinable           bool   `json:"joinable"`
-	OnlineCount        int    `json:"onlineCount"`
-	CycleEnabled       bool   `json:"cycleEnabled"`
-	QueueID            string `json:"queueId"`
-	CurrentBossID      string `json:"currentBossId,omitempty"`
-	CurrentBossName    string `json:"currentBossName,omitempty"`
-	CurrentBossStatus  string `json:"currentBossStatus,omitempty"`
-	CurrentBossHP      int64  `json:"currentBossHp,omitempty"`
-	CurrentBossMaxHP   int64  `json:"currentBossMaxHp,omitempty"`
-	CurrentBossAvgHP   int64  `json:"currentBossAvgHp,omitempty"`
-	CooldownRemainingS int64  `json:"cooldownRemainingSeconds,omitempty"`
+	AdminSettlement    *RoomSettlementStatus `json:"-"`
+	ID                 string                `json:"id"`
+	DisplayName        string                `json:"displayName"`
+	Current            bool                  `json:"current"`
+	Joinable           bool                  `json:"joinable"`
+	OnlineCount        int                   `json:"onlineCount"`
+	CycleEnabled       bool                  `json:"cycleEnabled"`
+	QueueID            string                `json:"queueId"`
+	CurrentBossID      string                `json:"currentBossId,omitempty"`
+	CurrentBossName    string                `json:"currentBossName,omitempty"`
+	CurrentBossStatus  string                `json:"currentBossStatus,omitempty"`
+	CurrentBossHP      int64                 `json:"currentBossHp,omitempty"`
+	CurrentBossMaxHP   int64                 `json:"currentBossMaxHp,omitempty"`
+	CurrentBossAvgHP   int64                 `json:"currentBossAvgHp,omitempty"`
+	CooldownRemainingS int64                 `json:"cooldownRemainingSeconds,omitempty"`
 }
 
 // RoomList 是玩家视角的房间列表。
@@ -363,7 +364,9 @@ func (s *Store) roomInfos(ctx context.Context, currentRoomID string, cooldownRem
 			requests[i].count = pipe.HLen(ctx, s.roomMembersKey(id))
 		}
 	}
-	if _, err := pipe.Exec(ctx); err != nil {
+	// 单间旧数据类型异常不能让其他房间已提交的入房请求无法返回新会话。
+	// 连接故障和全局目录故障仍向调用方报告，避免给出虚假的空目录。
+	if _, err := pipe.Exec(ctx); err != nil && (s.roomLifecycle == nil || names.Err() != nil || !isRedisWrongTypeError(err)) {
 		return nil, err
 	}
 	templates := make(map[string]*redis.SliceCmd)
@@ -380,7 +383,7 @@ func (s *Store) roomInfos(ctx context.Context, currentRoomID string, cooldownRem
 		}
 	}
 	if pipe.Len() > 0 {
-		if _, err := pipe.Exec(ctx); err != nil {
+		if _, err := pipe.Exec(ctx); err != nil && (s.roomLifecycle == nil || !isRedisWrongTypeError(err)) {
 			return nil, err
 		}
 	}
@@ -403,12 +406,24 @@ func (s *Store) roomInfos(ctx context.Context, currentRoomID string, cooldownRem
 		if query.control != nil {
 			record := query.control.Val()
 			info.RoomStatus = s.roomStatus(ctx, id, record, info.OnlineCount)
+			if query.boss.Err() != nil || query.cycle.Err() != nil || query.control.Err() != nil ||
+				query.count.Err() != nil || record["generation"] == "" || record["desired"] != "0" && record["desired"] != "1" {
+				info.State, info.Joinable, info.LastError = "failed", false, "房间数据异常，请核查房间目录"
+				rooms[i] = info
+				continue
+			}
+			info.AdminSettlement = roomSettlementStatus(record)
 			info.Joinable = info.Joinable && info.State == "open" && info.Phase != phaseAwaiting && info.Phase != phaseSettling &&
 				(info.Phase != phaseIntermission || int64FromString(record["deadline_at"]) > s.now().UnixMilli())
 		}
 		// 各模板血量可能接近 int64 上限，先拆成商和余数再求均值。
 		var count int64
 		for _, template := range query.queue {
+			if templates[template].Err() != nil {
+				info.State, info.Joinable, info.LastError = "failed", false, "循环队列的 Boss 模板数据异常"
+				count = 0
+				break
+			}
 			if templates[template].Val()[0] != nil {
 				count++
 			}

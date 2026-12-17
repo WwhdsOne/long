@@ -27,4 +27,13 @@ describe('AdminRoomTab 布局', () => {
         expect(source).toContain('创建房间')
         expect(source).toContain('关房')
     })
+
+    it('按是否已生成方案展示到账人数和可读的异常原因', () => {
+        expect(source).toContain('room.settlement.countsKnown')
+        expect(source).toContain('room.settlement.granted')
+        expect(source).toContain('room.settlement.qualified')
+        expect(source).toContain('failureLabels[room.settlement.failure]')
+        expect(source).toContain('待人工核查')
+        expect(source).toContain("['pending', 'retrying'].includes(room.settlement?.state)")
+    })
 })

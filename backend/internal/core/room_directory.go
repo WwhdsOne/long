@@ -5,16 +5,22 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/bytedance/sonic"
 	"github.com/redis/go-redis/v9"
 )
 
-type roomRegistry struct{ count atomic.Int64 }
+type roomRegistry struct {
+	count   atomic.Int64
+	closing sync.Map // 房间编号到单次后台关闭任务。
+}
 
 // RoomStatus 用期望状态和进程就绪情况共同决定能否进房。
 type RoomStatus struct {
@@ -116,28 +122,33 @@ func (s *Store) OpenRoomIDs(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	ids := s.configuredRoomIDs()
+	// 探活循环只读目录。关房 RPC 由 Tick 单独重试，不能阻塞其他房间续租。
+	pipe := s.client.Pipeline()
+	records := make([]*redis.SliceCmd, len(ids))
+	for i, room := range ids {
+		records[i] = pipe.HMGet(ctx, s.roomControlKey(room), "desired", "duplicate_boss")
+	}
+	_, batchErr := pipe.Exec(ctx)
+	var problems []error
 	open := make([]string, 0, len(ids))
-	for _, room := range ids {
-		record, err := s.client.HGetAll(ctx, s.roomControlKey(room)).Result()
+	for i, room := range ids {
+		record, err := records[i].Result()
 		if err != nil {
-			return nil, err
+			problems = append(problems, fmt.Errorf("读取房间 %s 开放状态失败 %w", room, err))
+			continue
 		}
-		switch record["desired"] {
-		case "1":
-			if record["duplicate_boss"] == "" {
+		if stringValue(record, 0) == "1" {
+			if stringValue(record, 1) == "" {
 				open = append(open, room)
 			}
-		case "0":
-			if s.roomLifecycle != nil && (record["state"] == "draining" || record["state"] == "failed") {
-				if err := s.resumeRoomClose(ctx, room); err != nil {
-					return nil, err
-				}
-			}
-		default:
-			return nil, ErrRoomNotFound
+		} else if stringValue(record, 0) != "0" {
+			problems = append(problems, fmt.Errorf("房间 %s 目录无效 %w", room, ErrRoomNotFound))
 		}
 	}
-	return open, nil
+	if len(problems) == 0 {
+		return open, batchErr
+	}
+	return open, errors.Join(problems...)
 }
 
 func (s *Store) roomStatus(ctx context.Context, room string, r map[string]string, count int) RoomStatus {
@@ -299,9 +310,23 @@ func (s *Store) roomFailed(ctx context.Context, key string, reason error) error 
 	return reason
 }
 
-func (s *Store) resumeRoomClose(ctx context.Context, room string) error {
-	defer s.lockRoom(room)()
-	return s.drainRoom(ctx, room)
+// 对同一个房间最多保持一项关闭任务。结果由后续 Tick 消费，发布通知始终在调用方执行。
+func (s *Store) scheduleRoomClose(ctx context.Context, room, generation string) {
+	done := make(chan error, 1)
+	if _, loaded := s.roomRegistry.closing.LoadOrStore(room, done); loaded {
+		return
+	}
+	go func() {
+		defer s.lockRoom(room)()
+		work, cancel := context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+		fields, err := s.client.HMGet(work, s.roomControlKey(room), "desired", "generation", "state").Result()
+		if err == nil && stringValue(fields, 0) == "0" && stringValue(fields, 1) == generation &&
+			(stringValue(fields, 2) == "draining" || stringValue(fields, 2) == "failed") {
+			err = s.drainRoom(work, room)
+		}
+		done <- err
+	}()
 }
 
 func (s *Store) drainRoom(ctx context.Context, room string) error {

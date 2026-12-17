@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
@@ -46,6 +47,17 @@ func writeRoomError(c *app.RequestContext, err error, fallback string) {
 	writeJSON(c, status, map[string]string{"error": code})
 }
 
+// 带昵称的读请求来自已登录页面。凭证过期或切换了账号时，请客户端重新登录。
+func roomReader(ctx context.Context, c *app.RequestContext, auth PlayerAuthenticator) (string, bool) {
+	c.Header("Cache-Control", "no-store")
+	nickname := resolvedPlayerNicknameForRead(ctx, c, auth)
+	if expected := strings.TrimSpace(c.Query("nickname")); auth != nil && expected != "" && expected != nickname {
+		writeJSON(c, consts.StatusUnauthorized, map[string]string{"error": "UNAUTHORIZED"})
+		return "", false
+	}
+	return nickname, true
+}
+
 func registerRoomRoutes(router route.IRouter, options Options) {
 	store, ok := options.Store.(roomStore)
 	if !ok {
@@ -53,7 +65,10 @@ func registerRoomRoutes(router route.IRouter, options Options) {
 	}
 
 	router.GET("/api/rooms", func(ctx context.Context, c *app.RequestContext) {
-		nickname := resolvedPlayerNicknameForRead(ctx, c, options.PlayerAuthenticator)
+		nickname, ok := roomReader(ctx, c, options.PlayerAuthenticator)
+		if !ok {
+			return
+		}
 		rooms, err := store.ListRooms(ctx, nickname)
 		if err != nil {
 			if writeNicknameError(c, err) {
@@ -97,8 +112,10 @@ func registerRoomRoutes(router route.IRouter, options Options) {
 		return
 	}
 	router.GET("/api/rooms/session", func(ctx context.Context, c *app.RequestContext) {
-		c.Header("Cache-Control", "no-store")
-		nickname := resolvedPlayerNicknameForRead(ctx, c, options.PlayerAuthenticator)
+		nickname, ok := roomReader(ctx, c, options.PlayerAuthenticator)
+		if !ok {
+			return
+		}
 		view, err := sessions.GetRoomSession(ctx, nickname)
 		if err != nil {
 			writeRoomError(c, err, "ROOM_SESSION_FAILED")
