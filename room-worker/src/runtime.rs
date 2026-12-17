@@ -318,7 +318,7 @@ impl Room for Runtime {
         let id = self
             .0
             .next
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map_err(|_| Status::out_of_range("命令流序号已达上限"))?;
         let (tx, rx) = mpsc::channel(1);
         let runtime = self.clone();
