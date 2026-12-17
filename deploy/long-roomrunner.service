@@ -1,0 +1,27 @@
+[Unit]
+Description=Hai-world 房间容器执行器
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/long/runner.env
+Environment=GOMAXPROCS=2
+Environment=GOMEMLIMIT=32MiB
+ExecStartPre=/usr/bin/install -d -m 0755 /run/long-rooms
+ExecStart=/usr/local/lib/long/roomrunner -root /run/long-rooms -image ${ROOM_IMAGE} -limit 10
+Restart=on-failure
+RestartSec=2
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=true
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+TasksMax=96
+MemoryMax=96M
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

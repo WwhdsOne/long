@@ -3,16 +3,35 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: gateway
     image: long:latest
     container_name: long
     restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 300m
+    memswap_limit: 300m
+    pids_limit: 128
+    stop_grace_period: 20s
+    logging:
+      options:
+        max-size: 8m
+        max-file: "3"
+    volumes:
+      - /etc/long/config:/etc/long:ro
+      - /run/long-rooms:/run/long-rooms:ro
     networks:
-      - docker-compose_app-net
+      docker-compose_app-net:
+        ipv4_address: ${LONG_GATEWAY_IPV4:-}
     ports:
       - "16002:16002"
     environment:
-      CONSUL_ADDR: ${CONSUL_ADDR}
-      CONSUL_CONFIG_KEY: ${CONSUL_CONFIG_KEY}
+      LONG_CONFIG_FILE: /etc/long/config.yaml
+      LONG_ROOM_ROOT: /run/long-rooms
+      GOMAXPROCS: "2"
+      GOMEMLIMIT: 210MiB
       LONG_LISTEN_HOST: 0.0.0.0
       LONG_LISTEN_PORT: 16002
 
