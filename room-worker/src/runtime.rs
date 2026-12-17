@@ -8,7 +8,7 @@ use std::{
 
 use long_room::{
     combat::attack,
-    pb::{CombatInput, Command, Owner, Result as Reply, RoomStatus, room_server::Room},
+    pb::{CombatInput, CombatPart, Command, Owner, Result as Reply, RoomStatus, room_server::Room},
 };
 use prost::Message;
 use tokio::sync::{Semaphore, mpsc, watch};
@@ -54,7 +54,12 @@ impl Candidate {
         Ok(self.reply.clone())
     }
 
-    fn confirm(&self, next: &CombatInput, previous_seq: i64) -> Result<(), Status> {
+    fn confirm(
+        &self,
+        next: &CombatInput,
+        previous_seq: i64,
+        parts: &[CombatPart],
+    ) -> Result<(), Status> {
         let Some(prev) = self.request.input.as_ref() else {
             return Err(Status::internal("候选命令缺少快照"));
         };
@@ -65,32 +70,9 @@ impl Candidate {
             || prev.boss_id != next.boss_id
             || out.current_hp != next.current_hp
             || prev.max_hp != next.max_hp
-            || prev.parts.len() != next.parts.len()
+            || (!next.parts.is_empty() && next.parts != parts)
         {
             return Err(Status::failed_precondition("前序快照不匹配，请重新恢复"));
-        }
-        let mut hp = [0_i64; 25];
-        for (slot, part) in hp.iter_mut().zip(&prev.parts) {
-            *slot = part.current_hp;
-        }
-        for delta in &out.deltas {
-            if let Some(slot) = hp.get_mut(delta.index as usize) {
-                *slot = delta.after_hp;
-            } else {
-                return Err(Status::internal("候选命令部位越界"));
-            }
-        }
-        for ((old, new), expected) in prev.parts.iter().zip(&next.parts).zip(hp) {
-            if old.x != new.x
-                || old.y != new.y
-                || old.kind != new.kind
-                || old.magic_only != new.magic_only
-                || old.armor != new.armor
-                || old.max_hp != new.max_hp
-                || new.current_hp != expected
-            {
-                return Err(Status::failed_precondition("部位快照不匹配，请重新恢复"));
-            }
         }
         Ok(())
     }
@@ -100,6 +82,8 @@ impl Candidate {
 struct State {
     committed: i64,
     candidate: Option<Candidate>,
+    // 当前候选执行后的部位。原始命令保持不变，供同一命令号重放比对。
+    parts: Vec<CombatPart>,
 }
 
 struct Shared {
@@ -196,6 +180,9 @@ impl Runtime {
             if !command.restore || id <= active {
                 return Err(Status::failed_precondition("新流首帧必须恢复已提交快照"));
             }
+            if input.parts.is_empty() {
+                return Err(Status::invalid_argument("恢复快照缺少战斗部位"));
+            }
         } else {
             if active != id || command.restore {
                 return Err(Status::failed_precondition("命令流已失效或重复恢复"));
@@ -207,10 +194,13 @@ impl Runtime {
             if command.command_id == previous.request.command_id {
                 return previous.replay(&command);
             }
-            previous.confirm(input, command.previous_seq)?;
+            previous.confirm(input, command.previous_seq, &state.parts)?;
         }
 
         let mut frame = input.clone();
+        if frame.parts.is_empty() {
+            frame.parts.clone_from(&state.parts);
+        }
         frame.combo_count = if frame.bleed_tick {
             0
         } else if command.last_click_ms > 0
@@ -238,6 +228,21 @@ impl Runtime {
             return Err(Status::deadline_exceeded("战斗计算超过截止时间"));
         }
         // 仅新流的首条合法结果可替换旧流；恢复时允许 Go 回滚上次未确认候选。
+        let parts = if first { &input.parts } else { &state.parts };
+        let deltas = &reply
+            .output
+            .as_ref()
+            .ok_or_else(|| Status::internal("候选结果缺失"))?
+            .deltas;
+        if deltas.iter().any(|d| d.index as usize >= parts.len()) {
+            return Err(Status::internal("候选命令部位越界"));
+        }
+        if first {
+            state.parts.clone_from(&input.parts);
+        }
+        for delta in deltas {
+            state.parts[delta.index as usize].current_hp = delta.after_hp;
+        }
         state.committed = command.previous_seq;
         state.candidate = Some(Candidate {
             request: command,
@@ -326,6 +331,12 @@ impl Room for Runtime {
             let _permit = permit;
             runtime.run_stream(id, request.into_inner(), tx).await;
         });
-        Ok(Response::new(ReceiverStream::new(rx)))
+        // Go 收到首条完整快照的响应后才可使用省略部位的连续帧。旧版客户端直接忽略此标识。
+        let mut response = Response::new(ReceiverStream::new(rx));
+        response.metadata_mut().insert(
+            "long-snapshot-parts",
+            tonic::metadata::MetadataValue::from_static("1"),
+        );
+        Ok(response)
     }
 }

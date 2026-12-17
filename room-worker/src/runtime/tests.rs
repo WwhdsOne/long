@@ -114,6 +114,65 @@ fn server_overrides_client_combo_and_preserves_tick_sequence() {
 }
 
 #[test]
+fn compact_frame_requires_confirmation_and_replays_only_the_original_request() {
+    let room = Runtime::new(owner());
+    let mut cmd = command();
+    let mut empty = cmd.clone();
+    empty.input.as_mut().unwrap().parts.clear();
+    assert_eq!(
+        room.execute(1, true, empty.clone()).unwrap_err().code(),
+        Code::InvalidArgument
+    );
+    let first = room.execute(2, true, cmd.clone()).unwrap();
+    // 首帧用相同编号重试时不能把缺失或者改变的快照当成完全相同的命令。
+    let mut retry = cmd.clone();
+    retry.restore = false;
+    retry.input.as_mut().unwrap().parts[0].armor += 1;
+    assert_eq!(
+        room.execute(2, false, retry.clone()).unwrap_err().code(),
+        Code::AlreadyExists
+    );
+    retry.input.as_mut().unwrap().parts.clear();
+    assert_eq!(
+        room.execute(2, false, retry).unwrap_err().code(),
+        Code::AlreadyExists
+    );
+    let mut next = after(cmd.clone(), &first);
+    next.input.as_mut().unwrap().parts.clear();
+    for i in 0..5 {
+        let mut bad = next.clone();
+        match i {
+            0 => bad.previous_seq -= 1,
+            1 => bad.input.as_mut().unwrap().boss_id.push('二'),
+            2 => bad.input.as_mut().unwrap().max_hp += 1,
+            3 => bad.input.as_mut().unwrap().current_hp += 1,
+            _ => bad.owner.as_mut().unwrap().epoch += 1,
+        }
+        assert!(room.execute(2, false, bad).is_err());
+    }
+    let result = room.execute(2, false, next.clone()).unwrap();
+    assert_eq!(result.output.as_ref().unwrap().current_hp, 800);
+    assert_eq!(result, room.execute(2, false, next.clone()).unwrap());
+    next.input.as_mut().unwrap().seed += 1;
+    assert_eq!(
+        room.execute(2, false, next).unwrap_err().code(),
+        Code::AlreadyExists
+    );
+    // 即使有旧流快照，新流也禁止省略部位。失败的恢复不破坏原候选。
+    assert!(room.execute(3, true, empty).is_err());
+    let mut third = after(cmd.clone(), &result);
+    third.command_id.push('c');
+    let result = room.execute(2, false, third).unwrap();
+    assert_eq!(result.output.unwrap().current_hp, 700);
+    cmd.input.as_mut().unwrap().parts[0].armor = 10;
+    let restored = room.execute(4, true, cmd.clone()).unwrap();
+    let mut next = after(cmd, &restored);
+    next.input.as_mut().unwrap().parts.clear();
+    let step = room.execute(4, false, next).unwrap();
+    assert_eq!(step.output.unwrap().damage, restored.output.unwrap().damage);
+}
+
+#[test]
 fn candidate_requires_confirmation_and_restore_discards_uncommitted_damage() {
     let room = Runtime::new(owner());
     let mut cmd = command();

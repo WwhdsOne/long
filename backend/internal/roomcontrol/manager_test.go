@@ -13,7 +13,7 @@ import (
 	"long/internal/roompb"
 )
 
-func controlDB(t *testing.T) *redis.Client {
+func controlDB(t testing.TB) *redis.Client {
 	t.Helper()
 	db := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
 	t.Cleanup(func() { _ = db.Close() })
