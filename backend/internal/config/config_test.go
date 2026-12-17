@@ -477,3 +477,21 @@ func validConfigForTest() Config {
 		},
 	}
 }
+
+func TestRoomRateRulesBounds(t *testing.T) {
+	cfg := validConfigForTest()
+	cfg.AntiScript.ClickRateLimit.Rules = []RateLimitWindowConfig{{Limit: 4096, Window: 24 * time.Hour}}
+	if err := validate(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, rules := range [][]RateLimitWindowConfig{
+		{{Limit: 4097, Window: time.Second}},
+		{{Limit: 1, Window: 24*time.Hour + time.Millisecond}},
+		make([]RateLimitWindowConfig, 33),
+	} {
+		cfg.AntiScript.ClickRateLimit.Rules = rules
+		if err := validate(cfg); err == nil {
+			t.Fatal("房间不能接受超出内存界限的限流规则")
+		}
+	}
+}

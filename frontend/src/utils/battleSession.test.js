@@ -37,6 +37,7 @@ describe('战斗会话', () => {
         const battle = makeSession(active)
         fetch.mockRejectedValue(new Error('网络断开'))
         await vi.advanceTimersByTimeAsync(120000)
+        expect(fetch).not.toHaveBeenCalled()
         expect(battle.session.value).toEqual(active)
         expect(battle.locked.value).toBe(true)
         expect(battle.canExit.value).toBe(false)

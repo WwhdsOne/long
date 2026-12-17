@@ -2,6 +2,7 @@ SHELL := /bin/sh
 GO ?= go
 CARGO ?= cargo
 ROOM_WORKER := $(CURDIR)/room-worker/target/release/long-room
+LONG_ROOM_ROOT ?= $(CURDIR)/.long-rooms
 BUN ?= bun
 MAKEFLAGS += --no-print-directory
 
@@ -23,7 +24,7 @@ deps-ci: ## 以 CI 模式安装前端依赖
 dev: room-build ## 同时启动后端和前端开发环境
 	@backend_pid=''; frontend_pid=''; status=0; \
 	trap 'test -n "$$backend_pid" && kill $$backend_pid 2>/dev/null || true; test -n "$$frontend_pid" && kill $$frontend_pid 2>/dev/null || true' INT TERM EXIT; \
-	LONG_ROOM_WORKER="$(ROOM_WORKER)" $(GO) -C backend run ./cmd/server & backend_pid=$$!; \
+	LONG_ROOM_ROOT="$(LONG_ROOM_ROOT)" LONG_ROOM_WORKER="$(ROOM_WORKER)" $(GO) -C backend run ./cmd/server & backend_pid=$$!; \
 	$(BUN) --cwd=frontend run dev & frontend_pid=$$!; \
 	while :; do \
 		if ! kill -0 $$backend_pid 2>/dev/null; then \
@@ -58,7 +59,7 @@ room-test: room-build ## 校验房间实现、跨语言回放和全部 Go 测试
 	LONG_ROOM_TEST_BINARY="$(ROOM_WORKER)" LONG_COMBAT_RUST_TEST=1 LONG_BROWSER_INTEROP=1 $(GO) -C backend test -count=1 ./...
 
 backend-run: room-build ## 单独启动后端服务
-	LONG_ROOM_WORKER="$(ROOM_WORKER)" $(GO) -C backend run ./cmd/server
+	LONG_ROOM_ROOT="$(LONG_ROOM_ROOT)" LONG_ROOM_WORKER="$(ROOM_WORKER)" $(GO) -C backend run ./cmd/server
 
 backend-test: ## 运行后端测试
 	$(GO) -C backend test ./...

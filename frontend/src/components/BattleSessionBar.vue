@@ -2,7 +2,7 @@
 import {computed} from 'vue'
 import {usePublicPageState} from '../pages/publicPageState'
 
-const {battle, cycleEnabled, currentPublicPage, navigatePublicPage, canAttack} = usePublicPageState()
+const {battle, battleSync, battleRollback, cycleEnabled, currentPublicPage, navigatePublicPage, canAttack} = usePublicPageState()
 const {session, seconds, canExit, canContinue, pending, choiceError, syncError, loginRequired, choose} = battle
 const phase = computed(() => session.value?.phase)
 const choosing = computed(() => phase.value === 'intermission' || phase.value === 'awaiting_settlement')
@@ -26,6 +26,8 @@ function reloadForLogin() {
     <div class="session-bar__info">
       <strong>
         <span v-if="session">房间 {{ session.roomId }} · </span>{{ title }}
+        <span v-if="battleSync === 'pending'" class="session-bar__pending"> · 已受理，未同步</span>
+        <span v-else-if="battleSync === 'synced'"> · 已同步</span>
         <span v-if="phase === 'intermission' && seconds > 0" role="timer" class="session-bar__seconds">{{ seconds }} 秒</span>
       </strong>
       <p v-if="loginRequired">断线不会结束战斗，场间倒计时仍按服务器时间进行。</p>
@@ -36,6 +38,18 @@ function reloadForLogin() {
       <p v-else-if="canContinue">继续将保留当前配置。未选择将自动返回大厅。</p>
       <p v-else>选择已截止，正在等待服务器确认。</p>
       <p v-if="session?.settlementPending && phase === 'intermission'">奖励结算中，不影响本轮选择。</p>
+      <p v-if="battleSync === 'recovering' && !loginRequired" class="session-bar__pending" role="status">
+        正在恢复连接。未同步的攻击可能丢失，不会自动重发。
+        <button type="button" @click="reloadForLogin">刷新页面</button>
+      </p>
+      <p v-if="battleSync === 'replaced'" class="session-bar__pending" role="status">
+        其他页面已接管战斗。如需在此继续，请刷新页面。
+        <button type="button" @click="reloadForLogin">刷新页面</button>
+      </p>
+      <p v-if="battleRollback" class="session-bar__error" role="alert">
+        房间已从上次同步的战况恢复，未同步的攻击可能已回退。
+        <button type="button" @click="battleRollback = false">知道了</button>
+      </p>
       <p v-if="choiceError || syncError" class="session-bar__error" role="alert">{{ choiceError || syncError }}</p>
     </div>
     <button v-if="loginRequired" type="button" @click="reloadForLogin">刷新页面</button>
@@ -83,6 +97,10 @@ function reloadForLogin() {
   margin-inline-start: 10px;
   color: #ffda8e;
   font-variant-numeric: tabular-nums;
+}
+
+.session-bar__info .session-bar__pending {
+  color: #ffda8e;
 }
 
 .session-bar__info p {

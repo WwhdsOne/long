@@ -131,6 +131,7 @@ type Hub struct {
 	mu           sync.RWMutex
 	clients      map[string]map[*subscriber]struct{}
 	count        int
+	battleCount  int
 	bossVersionM sync.RWMutex
 	bossVersions map[string]int64
 	roomFrames   map[string]*CombatFrame
@@ -388,10 +389,21 @@ func buildRealtimeUserStatePayload(state core.UserState, includeProfile bool) re
 	return payload
 }
 
+// 战斗连接由各房间随续租上报，大厅断开不能把仍在战斗的玩家当作离线。
+func (h *Hub) AddBattleSubscribers(delta int) {
+	if delta == 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.battleCount += delta
+	h.broadcastOnlineCountLocked()
+}
+
 func (h *Hub) SubscriberCount() int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.count
+	return h.count + h.battleCount
 }
 
 func (h *Hub) ActiveNicknames() []string {
@@ -427,7 +439,7 @@ func (h *Hub) targets() (names []string, needJSON map[string]bool) {
 }
 
 func (h *Hub) broadcastOnlineCountLocked() {
-	payload, err := sonic.Marshal(onlineCountPayload{Count: h.count})
+	payload, err := sonic.Marshal(onlineCountPayload{Count: h.count + h.battleCount})
 	if err != nil {
 		return
 	}

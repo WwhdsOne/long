@@ -10,7 +10,8 @@ import (
 // 快照与同房命令共享一把锁。权威脚本每次仍核对租约、场次、成员、封禁和原状态。
 type roomSerial struct {
 	sync.Mutex
-	hot roomHot
+	hot    roomHot
+	battle *battleStream
 }
 
 func (s *Store) serialRoom(id string) *roomSerial {

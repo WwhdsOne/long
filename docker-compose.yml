@@ -32,8 +32,36 @@ services:
       LONG_ROOM_ROOT: /run/long-rooms
       GOMAXPROCS: "2"
       GOMEMLIMIT: 210MiB
-      LONG_LISTEN_HOST: 0.0.0.0
-      LONG_LISTEN_PORT: 16002
+      LONG_LISTEN_HOST: 127.0.0.1
+      LONG_LISTEN_PORT: 16003
+
+  edge:
+    image: nginx@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    container_name: long-edge
+    network_mode: service:long
+    restart: unless-stopped
+    entrypoint: ["nginx", "-g", "daemon off;"]
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 32m
+    memswap_limit: 32m
+    # 除 Nginx 主从进程外，预留部署检查所需的容器运行时线程。
+    pids_limit: 16
+    ulimits:
+      nofile:
+        soft: 8192
+        hard: 8192
+    tmpfs:
+      - /tmp:size=8m,nosuid,nodev,noexec
+    volumes:
+      - ./battle-nginx.conf:/etc/nginx/nginx.conf:ro
+      - /run/long-rooms/battle:/battle:ro
+    logging:
+      options:
+        max-size: 2m
+        max-file: "2"
 
 networks:
   docker-compose_app-net:

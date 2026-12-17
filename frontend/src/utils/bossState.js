@@ -195,7 +195,7 @@ function incomingHp(current, value, allowIncrease) {
     return current
 }
 
-function compareCounter(a, b) {
+export function compareCounter(a, b) {
     if (typeof a === 'number' && typeof b === 'number') return a - b
     if (a === b) return 0
     return BigInt(a) < BigInt(b) ? -1 : 1

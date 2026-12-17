@@ -219,3 +219,24 @@ func readEventByName(t *testing.T, ch <-chan ServerEvent, name string) ServerEve
 		}
 	}
 }
+
+func TestBattleSubscribersFollowRoomLifetime(t *testing.T) {
+	h := NewHub()
+	h.AddBattleSubscribers(3)
+	events, unsub := h.SubscribeWebSocket("大厅玩家")
+	if got := readEventByName(t, events, OnlineCountEventName); string(got.Payload) != `{"count":4}` {
+		t.Fatalf("加入大厅遗漏战斗玩家 %s", got.Payload)
+	}
+	h.AddBattleSubscribers(-2)
+	if got := readEventByName(t, events, OnlineCountEventName); string(got.Payload) != `{"count":2}` {
+		t.Fatalf("房间退场计数未更新 %s", got.Payload)
+	}
+	unsub()
+	if h.SubscriberCount() != 1 {
+		t.Fatal("大厅离线清除了战斗人数")
+	}
+	h.AddBattleSubscribers(-1)
+	if h.SubscriberCount() != 0 {
+		t.Fatal("房间停止后计数未清零")
+	}
+}

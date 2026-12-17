@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@improbable-eng/grpc-web": "0.15.0",
     "pinia": "^3.0.4",
     "protobufjs": "^8.8.1",
     "vue": "^3.5.47"

@@ -42,6 +42,16 @@ compose() {
   docker compose --env-file /dev/null -p long -f "$1/docker-compose.yml" "${extra[@]}" "${@:2}"
 }
 compose "$release" config --quiet
+# 先确认边缘代理镜像可用，拉取失败不影响正在服务的版本。
+edge_image=$(compose "$release" config --format json | python3 -c 'import json,sys;print(json.load(sys.stdin)["services"]["edge"]["image"])')
+if ! docker image inspect "$edge_image" >/dev/null 2>&1; then
+  compose "$release" pull edge
+fi
+docker run --rm --network none --read-only --tmpfs /tmp --ulimit nofile=8192:8192 --cap-drop ALL --user 65532:65532 \
+  -v "$release/battle-nginx.conf:/etc/nginx/nginx.conf:ro" --entrypoint nginx "$edge_image" -t
+if docker container inspect long-edge >/dev/null 2>&1; then
+  [[ $(docker inspect long-edge --format '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}') == long/edge ]]
+fi
 install -d -m 0755 /usr/local/lib/long
 if [[ -L $base/current ]]; then
   previous=$(readlink -e "$base/current")
@@ -111,6 +121,11 @@ fi
 # 上一个进程停止后再切换，避免两个权威端同时写同一份游戏数据。
 activate() {
   local target=$1 file
+  # 先释放共享的网络命名空间和房间连接，Go 在退出时仍能完成最后一次内部同步。
+  if docker container inspect long-edge >/dev/null 2>&1; then
+    docker stop -t 3 long-edge >/dev/null
+    docker rm long-edge >/dev/null
+  fi
   if docker container inspect long >/dev/null 2>&1; then
     docker stop -t 20 long >/dev/null
   fi
@@ -147,8 +162,14 @@ activate() {
     for file in Shanghai ca-certificates.crt; do install -T -m 0644 "$target/$file" "$app/$file"; done
     install -T -m 0755 "$target/long-room" "$app/long-room"
   fi
+  if [[ -f $target/battle-nginx.conf ]]; then
+    install -T -m 0644 "$target/battle-nginx.conf" "$app/battle-nginx.conf"
+  fi
   docker tag "$(<"$target/gateway.id")" long:latest
   compose "$target" up -d --no-build --no-deps --force-recreate long
+  if [[ -f $target/battle-nginx.conf ]]; then
+    compose "$target" up -d --no-build --no-deps --force-recreate edge
+  fi
   [[ $(docker inspect long --format '{{.Image}}') == "$(<"$target/gateway.id")" ]]
   healthy "$target"
   if [[ $target == "$release" ]]; then

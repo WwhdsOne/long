@@ -4,6 +4,57 @@ package realtime;
 
 option go_package = "long/internal/realtimepb";
 
+// 浏览器通过同源 WebSocket 直连房间，使用 grpc-websockets 双向流。
+service Battle {
+  rpc Play(stream BattleInput) returns (stream BattleOutput);
+}
+
+message BattleInput {
+  oneof body {
+    string ticket = 1; // 首条消息，票据不放在访问路径或请求头中。
+    ClickRequest click = 2;
+    bool sync = 3;
+  }
+}
+
+message BattleOutput {
+  oneof body {
+    BattleSnapshot snapshot = 1;
+    ClickAck ack = 2;
+    BossDeltaV2 delta = 3;
+    BattleError error = 4;
+    BattleRank rank = 5;
+  }
+}
+
+// 同一场次独立低频下发伤害榜，避免每次攻击附带整榜。
+message BattleRank {
+  repeated BossLeaderboardEntry entries = 1;
+  int32 count = 2;
+}
+
+message BattleSnapshot {
+  string session_id = 1;
+  int64 server_time = 2;
+  int64 boss_version = 3;
+  int64 accepted_seq = 4;
+  int64 committed_seq = 5;
+  int64 epoch = 6;
+  BossStatic boss_static = 7;
+  BossRuntime boss_runtime = 8;
+  UserStats user_stats = 9;
+  BossUserStats my_boss_stats = 10;
+  TalentCombatState talent_combat_state = 11;
+  int64 combo_count = 12;
+  int64 combo_remaining_ms = 13;
+}
+
+message BattleError {
+  string command_id = 1;
+  string code = 2;
+  string message = 3;
+}
+
 message ClickRequest {
   string slug = 1;
   int64 combo_count = 2;
@@ -28,6 +79,11 @@ message ClickAck {
   ButtonRef button = 11;
   string command_id = 12;
   int64 click_count = 13;
+  // 两项均属于当前房间。受理仅表示已在内存执行，只有同步序号之前（含）的攻击已由后台确认。
+  optional int64 accepted_seq = 14;
+  optional int64 committed_seq = 15;
+  optional int64 epoch = 16;
+  optional int64 combo_count = 17;
 }
 
 message UserDeltaPatch {
@@ -121,6 +177,8 @@ message BossDeltaV2 {
   int64 base_version = 6;
   bool full = 7;
   int64 epoch = 8;
+  optional int64 accepted_seq = 9;
+  optional int64 committed_seq = 10;
 }
 
 message RoomInfo {

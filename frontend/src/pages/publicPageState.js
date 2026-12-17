@@ -1,6 +1,6 @@
 import {computed, onBeforeUnmount, onMounted, ref, shallowRef} from 'vue'
 
-import {applyBossDeltaMessage, applyBossPartStateDeltas, buildBossStateFromSnapshot, exactCounter, incrementCounter, mergeBossState} from '../utils/bossState'
+import {applyBossDeltaMessage, applyBossPartStateDeltas, buildBossStateFromSnapshot, exactCounter, mergeBossState} from '../utils/bossState'
 import {ratioPercent} from '../utils/formatNumber'
 import {formatDropRate} from '../utils/buttonBoard'
 import {mergeClickFallbackState} from '../utils/clickResponse'
@@ -139,7 +139,7 @@ const publicPages = [
     {id: 'messages', label: '消息', path: '/messages'},
 ]
 
-const buttonTotalVotes = ref(0)
+const buttonTotalVotes = ref(null)
 const leaderboard = ref([])
 const hallLeaderboardSnapshot = ref([])
 const hallLeaderboardLoading = ref(false)
@@ -252,12 +252,12 @@ function partTypeForKey(key) {
     return part?.type || ''
 }
 
-function advanceCombo(key, partType) {
+function advanceCombo(count, partType) {
     const now = Date.now()
     if (now - comboLastClickAt.value > COMBO_TIMEOUT_MS) {
         comboCount.value = 0
     }
-    comboCount.value++
+    comboCount.value = Number.isSafeInteger(count) && count > 0 ? count : comboCount.value + 1
     stormCombo.value++
     if (partType === 'heavy') armorCombo.value++
     comboLastClickAt.value = now
@@ -299,11 +299,22 @@ function startComboTick() {
     }, 200)
 }
 
-function scheduleComboClear() {
+function restoreRoomCombo(count, remaining) {
+    clearComboState()
+    if (!Number.isSafeInteger(count) || count <= 0 || !Number.isSafeInteger(remaining) ||
+        remaining <= 0 || remaining > COMBO_TIMEOUT_MS) return
+    comboCount.value = count
+    comboLastClickAt.value = Date.now() - (COMBO_TIMEOUT_MS - remaining)
+    comboTimeoutPercent.value = remaining / COMBO_TIMEOUT_MS * 100
+    scheduleComboClear(remaining)
+    startComboTick()
+}
+
+function scheduleComboClear(delay = COMBO_TIMEOUT_MS) {
     clearTimeout(comboTimer)
     comboTimer = setTimeout(() => {
         if (Date.now() - comboLastClickAt.value >= COMBO_TIMEOUT_MS) clearComboState()
-    }, COMBO_TIMEOUT_MS + 300)
+    }, delay + 300)
 }
 
 const stormProgress = computed(() => Math.min(100, Math.round((stormCombo.value / stormTrigger.value) * 100)))
@@ -800,6 +811,8 @@ const currentPublicPage = ref(resolvePublicPage(window.location.pathname))
 let roomRequest = 0
 let realtimeTransport
 const websocketReady = ref(false)
+const battleSync = ref('')
+const battleRollback = ref(false)
 const currentRoomId = computed(() => battle.session.value?.roomId || 'hall')
 const currentRoom = computed(() => rooms.value.find((item) => item.id === currentRoomId.value) || null)
 const cycleEnabled = computed(() => currentRoom.value?.cycleEnabled !== false)
@@ -833,6 +846,9 @@ let talentTickTimer = 0
 
 const totalVotes = computed(() => buttonTotalVotes.value)
 const syncLabel = computed(() => {
+    if (battle.session.value && battle.session.value.phase !== 'fighting') return '正在确认场间状态'
+    if (battleSync.value === 'replaced') return '其他页面正在战斗'
+    if (battleSync.value === 'recovering') return '正在恢复战斗'
     if (syncing.value) {
         return '同步中'
     }
@@ -841,6 +857,7 @@ const syncLabel = computed(() => {
         return '正在重连'
     }
     if (!websocketReady.value) return '只读连接 · 正在恢复战斗'
+    if (battle.session.value) return '战斗房间已连接'
     return onlineCount.value !== null ? `${onlineCount.value} 人在线` : '已连接'
 })
 const isLoggedIn = computed(() => nickname.value !== '')
@@ -887,25 +904,36 @@ function observeRoomChange(roomId) {
 }
 
 function handleBattleChange(next, previous) {
-    if (next?.sessionId !== previous?.sessionId || next?.bossId !== previous?.bossId) {
+    const roomChanged = next?.sessionId !== previous?.sessionId || next?.roomId !== previous?.roomId ||
+        next?.membershipVersion !== previous?.membershipVersion || next?.bossId !== previous?.bossId
+    if (roomChanged) {
+        battleSync.value = ''
+        battleRollback.value = false
         clearPendingClicks()
         clearComboState()
         clearTalentVisualState()
         talentCombatState.value = null
+        myBossStats.value = null
+        myBossDamageValue.value = 0
+        bossLeaderboard.value = []
+        bossLeaderboardCountValue.value = -1
+        if (next) stopTaskPolling()
         if (!next || boss.value?.id !== next.bossId) {
             boss.value = null
             bossVersion.value = 0
             bossEpoch = 0
             bossStaticById.value = {}
         }
-        if (!roomSwitching.value && (realtimeTransport || nickname.value && battle.ready.value && !loading.value)) {
-            connectRealtime()
-            if (!next || !currentRoom.value) void loadRooms()
-        }
         if (!next) {
             void loadPlayerProfile().catch(() => {})
-            void loadTasks().catch(() => {})
+            startTaskPolling()
         }
+    }
+    const phaseChanged = next?.phase !== previous?.phase || next?.settlementPending !== previous?.settlementPending
+    if (!roomSwitching.value && (roomChanged || phaseChanged) &&
+        (realtimeTransport || nickname.value && battle.ready.value && !loading.value)) {
+        connectRealtime()
+        if (!next || !currentRoom.value) void loadRooms()
     }
 }
 
@@ -1900,7 +1928,6 @@ function applyClickResult(payload) {
         return
     }
 
-    buttonTotalVotes.value = incrementCounter(buttonTotalVotes.value, payload.delta ?? 0)
     if (payload.userDelta && typeof payload.userDelta === 'object') {
         if (payload.userDelta.gold !== undefined) {
             gold.value = Number(payload.userDelta.gold)
@@ -2186,17 +2213,17 @@ function resolveClickAckKey(payload) {
     return firstPending.done ? '' : String(firstPending.value || '').trim()
 }
 
-function applyRealtimeSnapshot(publicState, userState) {
+function applyRealtimeSnapshot(publicState, userState, keepPending) {
     if (observeRoomChange(publicState.roomId || userState?.roomId)) return
     websocketReady.value = true
     applyPublicState(publicState)
-    if (battle.session.value && !roomSwitching.value) void battle.refresh()
     if (userState) {
         applyUserState(userState)
+        if ('comboRemainingMs' in userState) restoreRoomCombo(userState.comboCount, userState.comboRemainingMs)
     } else {
         clearUserRealtimeState()
     }
-    pendingKeys.value = new Set()
+    if (!keepPending) pendingKeys.value = new Set()
     syncing.value = false
     loading.value = false
     errorMessage.value = ''
@@ -2213,7 +2240,7 @@ function cacheBossStaticPayload(payload) {
 }
 
 function updateBossResourceState(previousBoss) {
-    if (battle.session.value && (previousBoss?.status !== boss.value?.status || previousBoss?.id !== boss.value?.id) &&
+    if (battle.session.value?.phase === 'fighting' && (previousBoss?.status !== boss.value?.status || previousBoss?.id !== boss.value?.id) &&
         (boss.value?.status === 'defeated' || boss.value?.id !== battle.session.value.bossId)) {
         void battle.refresh(true)
     }
@@ -2224,8 +2251,6 @@ function updateBossResourceState(previousBoss) {
             clearComboState()
             talentCombatState.value = null
         }
-    } else if (boss.value?.id && !lastBossResourceVersion) {
-        void loadBossResources(true)
     }
 }
 
@@ -2243,6 +2268,7 @@ function applyBossSnapshotState(payload) {
 
 function requestRealtimeBossSync() {
     syncing.value = true
+    websocketReady.value = false
     if (realtimeTransport?.requestSync()) {
         return
     }
@@ -2294,8 +2320,8 @@ function ensureRealtimeTransport() {
     }
 
     realtimeTransport = createRealtimeTransport({
-        onSnapshot(publicState, userState) {
-            applyRealtimeSnapshot(publicState, userState)
+        onSnapshot(publicState, userState, keepPending) {
+            applyRealtimeSnapshot(publicState, userState, keepPending)
         },
         onBossDelta(payload) {
             applyBossDeltaState(payload)
@@ -2328,26 +2354,43 @@ function ensureRealtimeTransport() {
                 onlineCount.value = count
             }
         },
+        onClickSettled: clearPendingClicks,
         onClickAck(payload) {
             const key = resolveClickAckKey(payload)
             if (key) {
                 triggerDamageBurst(key, payload)
-                advanceCombo(key, partTypeForKey(key))
+                advanceCombo(payload.comboCount, partTypeForKey(key))
             }
             clearPendingClicks(key)
             applyClickResult(payload)
             errorMessage.value = ''
         },
+        onBattleSync(status) {
+            battleSync.value = status
+        },
+        onBattleRollback() {
+            battleRollback.value = true
+            clearComboState()
+            clearTalentVisualState()
+            damageBursts.value = {}
+            bleedBursts.value = {}
+            talentTriggerFeed.value = []
+            bleedTriggerFeed.value = []
+            talentCombatState.value = null
+        },
         onTransportState(nextState) {
             liveConnected.value = nextState.connected
-            if (!nextState.connected || nextState.degraded) websocketReady.value = false
+            if (!nextState.connected || nextState.degraded) {
+                websocketReady.value = false
+                clearPendingClicks()
+            }
             if (nextState.connected) {
                 syncing.value = false
             }
         },
         onTransportError(message, code, key) {
             clearPendingClicks(key)
-            if (code === 'BATTLE_LOCKED' || code === 'ROOM_NOT_JOINABLE' || code === 'ROOM_GENERATION_CONFLICT') {
+            if (['BATTLE_LOCKED', 'ROOM_NOT_JOINABLE', 'ROOM_GENERATION_CONFLICT', 'BATTLE_UNAVAILABLE', 'INVALID_TICKET'].includes(code)) {
                 void battle.refresh()
             }
             if (message) {
@@ -2362,12 +2405,19 @@ function ensureRealtimeTransport() {
 function connectRealtime(nextNickname = nickname.value) {
     websocketReady.value = false
     if (battle.loginRequired.value) return
-    syncing.value = true
-    if (!realtimeTransport) {
-        ensureRealtimeTransport().connect({nickname: nextNickname})
+    const session = battle.session.value
+    if (session && session.phase !== 'fighting') {
+        realtimeTransport?.close()
+        battleSync.value = ''
+        void loadState()
         return
     }
-    realtimeTransport.reconnect({nickname: nextNickname})
+    syncing.value = true
+    if (!realtimeTransport) {
+        ensureRealtimeTransport().connect({nickname: nextNickname, session})
+        return
+    }
+    realtimeTransport.reconnect({nickname: nextNickname, session})
 }
 
 function clearDamageBurstTimer(id) {
@@ -2703,23 +2753,30 @@ function triggerBleedBurst(partKey, payload = {}) {
 
 
 async function loadState() {
+    const expected = battle.session.value
+    const player = nickname.value
+    const stillHere = () => player === nickname.value && battle.session.value?.sessionId === expected?.sessionId &&
+        battle.session.value?.bossId === expected?.bossId && battle.session.value?.phase === expected?.phase &&
+        battle.session.value?.settlementPending === expected?.settlementPending
     loading.value = true
     syncing.value = true
 
     try {
         const stateUrl = nickname.value ? `/api/battle/state?nickname=${encodeURIComponent(nickname.value)}` : '/api/battle/state'
-        const response = await fetch(stateUrl)
+        const response = await fetch(stateUrl, {cache: 'no-store', signal: AbortSignal.timeout(5000)})
         if (!response.ok) {
             throw new Error('战斗状态加载失败')
         }
 
         const data = await response.json()
-        applyState(data)
+        if (stillHere() && expected?.phase !== 'fighting') applyState(data)
     } catch (error) {
-        errorMessage.value = error.message || '加载失败，请稍后重试。'
+        if (stillHere()) errorMessage.value = error.message || '加载失败，请稍后重试。'
     } finally {
-        loading.value = false
-        syncing.value = false
+        if (stillHere()) {
+            loading.value = false
+            syncing.value = false
+        }
     }
 }
 
@@ -3213,8 +3270,11 @@ function startTalentTick() {
 function registerPublicPageLifecycle() {
     const handleVisibilityChange = () => {
         if (document.visibilityState === 'visible' && nickname.value && !battle.loginRequired.value) {
+            if (battle.session.value?.phase === 'fighting') {
+                realtimeTransport?.requestSync()
+                return
+            }
             void battle.refresh()
-            if (battle.session.value) realtimeTransport?.requestSync()
             void loadPlayerProfile().catch((error) => {
                 errorMessage.value = error.message || '资料加载失败，请稍后重试。'
             })
@@ -3227,7 +3287,7 @@ function registerPublicPageLifecycle() {
         startTalentTick()
         await loadPlayerSession()
         await loadRooms()
-        await loadState()
+        if (!battle.session.value) await loadState()
         await activatePublicPage(currentPublicPage.value)
         connectRealtime(nickname.value)
         document.addEventListener('visibilitychange', handleVisibilityChange)
@@ -3301,6 +3361,8 @@ export function usePublicPageState() {
         passwordDraft,
         loading,
         syncing,
+        battleSync,
+        battleRollback,
         errorMessage,
         pendingKeys,
         actioningItemId,

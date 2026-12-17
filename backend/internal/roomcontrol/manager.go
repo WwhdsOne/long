@@ -34,11 +34,15 @@ type Manager struct {
 	prefix, root, worker string
 	runner               *grpc.ClientConn
 	rooms                sync.Map
+	rules                atomic.Pointer[roompb.BattleLease]
+	temporary            bool
+	reportOnline         func(int)
 }
 
 type room struct {
 	mu       sync.Mutex
 	checking atomic.Bool
+	online   int
 	until    atomic.Int64
 	epoch    atomic.Uint64
 	owner    *roompb.Owner
@@ -70,8 +74,15 @@ func New(db redis.UniversalClient, prefix, root, worker string) (*Manager, error
 		if err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
 			return nil, errors.New("房间程序不可执行")
 		}
-		m.root, err = os.MkdirTemp("", "lr-")
-		if err != nil {
+		if root == "" {
+			m.temporary = true
+			m.root, err = os.MkdirTemp("", "lr-")
+			if err != nil {
+				return nil, err
+			}
+		} else if !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" {
+			return nil, errors.New("本机战斗目录必须使用独立绝对路径")
+		} else if err = os.MkdirAll(root, 0700); err != nil {
 			return nil, err
 		}
 	} else {
@@ -98,6 +109,48 @@ func (m *Manager) slot(id string) *room {
 		v, _ = m.rooms.LoadOrStore(id, &room{})
 	}
 	return v.(*room)
+}
+
+// 启动前设置，租约丢失时立即扣回该进程最后上报的人数。
+func (m *Manager) OnBattleSubscribers(report func(int)) {
+	m.reportOnline = report
+}
+
+func (m *Manager) updateOnline(r *room, online int) {
+	if m.reportOnline != nil && r.online != online {
+		m.reportOnline(online - r.online)
+	}
+	r.online = online
+}
+
+func (m *Manager) SetBattleRules(rules []*roompb.RateRule, debounceMs int64) {
+	m.rules.Store(&roompb.BattleLease{Rules: rules, DebounceMs: debounceMs})
+}
+
+// 长轮询不能占用续租锁。换代后原连接会关闭，落库还要再次核对所有者。
+func (m *Manager) BattleClient(id string) (*roompb.Owner, roompb.DirectClient, error) {
+	v, ok := m.rooms.Load(id)
+	if !ok {
+		return nil, nil, ErrUnavailable
+	}
+	r := v.(*room)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.conn == nil || r.until.Load() <= time.Now().UnixMilli() {
+		return nil, nil, ErrUnavailable
+	}
+	return r.owner, roompb.NewDirectClient(r.conn), nil
+}
+
+func (m *Manager) Invalidate(id string, epoch uint64) {
+	if v, ok := m.rooms.Load(id); ok {
+		r := v.(*room)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.owner != nil && r.owner.Epoch == epoch {
+			m.disconnect(r, "starting", "房间同步中断，正在恢复检查点")
+		}
+	}
 }
 
 func (m *Manager) Ready(_ context.Context, id string) bool {
@@ -225,6 +278,15 @@ func (m *Manager) check(ctx context.Context, r *room, startup bool) error {
 	if ok != 1 {
 		return ErrUnavailable
 	}
+	if rules := m.rules.Load(); rules != nil {
+		progress, err := roompb.NewDirectClient(r.conn).Renew(ctx, &roompb.BattleLease{
+			Owner: r.owner, UntilMs: deadline, Rules: rules.Rules, DebounceMs: rules.DebounceMs,
+		})
+		if err != nil {
+			return err
+		}
+		m.updateOnline(r, int(progress.Online))
+	}
 	r.until.Store(deadline)
 	return nil
 }
@@ -240,8 +302,14 @@ func (r *room) resetStream() {
 
 func (m *Manager) disconnect(r *room, state, reason string) {
 	r.until.Store(0)
+	m.updateOnline(r, 0)
 	r.resetStream()
 	if r.conn != nil {
+		if m.rules.Load() != nil && state != "draining" && r.owner != nil {
+			drain, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			_, _ = roompb.NewRoomClient(r.conn).Drain(drain, r.owner)
+			cancel()
+		}
 		_ = r.conn.Close()
 		r.conn = nil
 	}
@@ -349,5 +417,8 @@ func (m *Manager) Close() error {
 	if m.runner != nil {
 		return m.runner.Close()
 	}
-	return os.RemoveAll(m.root)
+	if m.temporary {
+		return os.RemoveAll(m.root)
+	}
+	return nil
 }

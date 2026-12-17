@@ -193,6 +193,9 @@ func clickRequestError(err error) *apiResponseError {
 }
 
 func executeButtonClick(ctx context.Context, options Options, request clickRequestContext) (string, core.ClickResult, *apiResponseError) {
+	if store, ok := options.Store.(interface{ DirectBattles() bool }); ok && store.DirectBattles() {
+		return "", core.ClickResult{}, &apiResponseError{Status: consts.StatusConflict, Code: "BATTLE_LOCKED", Message: "请连接独立战斗房间。"}
+	}
 	nickname, apiErr := resolveClickNickname(request)
 	if apiErr != nil {
 		return "", core.ClickResult{}, apiErr

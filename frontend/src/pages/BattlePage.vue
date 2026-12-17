@@ -743,8 +743,8 @@ const silverStormActive = computed(() => {
         <strong>{{ isLoggedIn ? myClicks : '先登录' }}</strong>
       </article>
       <article class="stats-band__card">
-        <span class="stats-band__label">总点击</span>
-        <strong>{{ totalVotes }}</strong>
+        <span class="stats-band__label">{{ isHallRoom ? '总点击' : '总点击 · 上次同步' }}</span>
+        <strong>{{ totalVotes ?? '—' }}</strong>
       </article>
       <article class="stats-band__card">
         <span class="stats-band__label">我的Boss击杀数</span>
@@ -1476,7 +1476,7 @@ const silverStormActive = computed(() => {
           <section v-if="!isHallRoom" class="leaderboard-card__section">
             <div class="social-card__head">
               <p class="vote-stage__eyebrow">Boss 伤害榜</p>
-              <strong>{{ bossLeaderboard.length || 0 }} 人</strong>
+              <strong>{{ bossLeaderboardCount }} 人</strong>
             </div>
 
             <ol v-if="bossLeaderboard.length > 0" class="leaderboard-list">

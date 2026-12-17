@@ -305,6 +305,7 @@ if active[1] and active[2]==room and active[3]==generation and member==active[1]
  return 'duplicate'
 end
 if member or redis.call('EXISTS',KEYS[3])~=0 then return 'locked' end
+if redis.call('HLEN',KEYS[4])>=` + strconv.Itoa(checkpointMaxPlayers) + ` then return 'full' end
 if (redis.call('GET',KEYS[5]) or '')~=revision then return 'revision' end
 if tonumber(redis.call('GET',KEYS[6]) or 0)>tonumber(ARGV[13]) then return 'cooldown' end
 if tonumber(ARGV[18])>0 then redis.call('ZADD',KEYS[9],'NX',ARGV[18],nick) end

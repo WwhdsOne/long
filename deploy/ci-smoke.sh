@@ -8,7 +8,7 @@ done
 if docker inspect long >/dev/null 2>&1 || docker network inspect docker-compose_app-net >/dev/null 2>&1; then exit 1; fi
 docker network create docker-compose_app-net
 # 宿主机只使用 Docker 私网和回环端口，登录凭据每次运行重新生成。
-docker run -d --name long-redis --network docker-compose_app-net redis:8.2-alpine redis-server --save '' --appendonly no
+docker run -d --name long-redis --network docker-compose_app-net redis@sha256:832d7785830f3f4b559300e6191fc914b15642c1935252338825cf4332200148 redis-server --save '' --appendonly no
 docker run -d --name long-mongo --network docker-compose_app-net mongo:8.0 --wiredTigerCacheSizeGB 0.25
 export LONG_SMOKE_ADMIN=ciadmin LONG_SMOKE_ADMIN_PASSWORD
 LONG_SMOKE_ADMIN_PASSWORD=$(openssl rand -hex 16)
@@ -36,7 +36,7 @@ sed -i 's/"16002:16002"/"127.0.0.1:26189:16002"/' "$work/good/docker-compose.yml
 sed -i 's/127.0.0.1:16002/127.0.0.1:26189/g' "$work/good/deploy.sh"
 sed -i 's/-limit 10$/-limit 1/' "$work/good/long-roomrunner.service"
 package() {
-  (cd "$1" && sha256sum Dockerfile .dockerignore docker-compose.yml long long-room roomrunner printcfg long-roomrunner.service deploy.sh Shanghai ca-certificates.crt >SHA256SUMS)
+  (cd "$1" && sha256sum Dockerfile .dockerignore docker-compose.yml battle-nginx.conf long long-room roomrunner printcfg long-roomrunner.service deploy.sh Shanghai ca-certificates.crt >SHA256SUMS)
   tar -C "$1" -czf "$work/archive.tar.gz" .
 }
 publish() {
@@ -82,6 +82,9 @@ docker run --rm --network container:long-mongo --read-only --cap-drop ALL \
 address=$(docker inspect long -f '{{(index .NetworkSettings.Networks "docker-compose_app-net").IPAddress}}')
 publish "$GITHUB_SHA"
 test "$(docker inspect long -f '{{.Id}}')" = "$gateway"
+test "$(curl -s -o /dev/null -w '%{http_code}' "$LONG_SMOKE_URL/battle/1/realtime.Battle/Play")" = 426
+test "$(curl -s -o /dev/null -w '%{http_code}' "$LONG_SMOKE_URL/battle/x/realtime.Battle/Play")" = 404
+docker exec long-edge sh -ec 'test ! -e /battle/runner.sock && test -d /battle && test ! -e /run/long-rooms/runner.sock'
 LONG_SMOKE_CAPACITY=1 node frontend/benchmarks/room-smoke.mjs
 # 关停状态下原地址应从已确认版本恢复。
 docker stop -t 20 long

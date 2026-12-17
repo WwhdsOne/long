@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {setTimeout as wait} from 'node:timers/promises'
-import {decodeRealtimeBinaryMessage, encodeRealtimeClickRequest} from '../src/utils/realtimeProto.js'
+import {openBattleStream} from '../src/utils/battleGrpc.js'
 
 // 仅限独立测试库和房间执行器，关闭 Turnstile，使用三个空白玩家账号。
 // Node 26，环境变量见下。只新建测试模板及房间，结束时关房，测试记录由隔离实例统一回收。
@@ -52,27 +52,24 @@ async function until(label, check, timeout = 10000) {
     throw new Error(label + ' 超时')
 }
 
-let socket
-async function connect(client, current) {
-    const ws = new WebSocket('ws://127.0.0.1:' + port + '/api/ws?combat=v2', {headers: {Cookie: client.cookie}})
-    socket = ws
-    ws.binaryType = 'arraybuffer'
+const streams = new Set()
+async function connect(client, current, hp = 2) {
+    const admission = await api(client, 'rooms/battle-ticket', {})
     const inbox = []
     let failure
-    ws.onopen = () => ws.send(JSON.stringify({type: 'hello', nickname: client.nickname, combatV2: true}))
-    ws.onerror = () => { failure = new Error('WebSocket 连接失败') }
-    ws.onclose = () => { failure ??= new Error('WebSocket 已断开') }
-    ws.onmessage = ({data}) => {
-        try {
-            const msg = typeof data === 'string' ? JSON.parse(data) : decodeRealtimeBinaryMessage(data)
-            if (['snapshot', 'boss_delta', 'click_ack', 'error'].includes(msg.type)) inbox.push(msg)
-        } catch (error) {
-            failure = error
-        }
+    const stream = openBattleStream({
+        origin: base, session: current, admission,
+        onEnd(code) { failure = new Error('房间双向流结束，gRPC 状态码 ' + code) },
+        onMessage(msg) { inbox.push(msg) },
+    })
+    streams.add(stream)
+    function close() {
+        streams.delete(stream)
+        stream.close()
     }
     const next = (type, filter = () => true) => until(type, () => {
-        if (failure) throw failure
         const index = inbox.findIndex(msg => msg.type === 'error' || (msg.type === type && filter(msg.payload)))
+        if (index < 0 && failure) throw failure
         if (index < 0) return
         const [msg] = inbox.splice(index, 1)
         assert.equal(msg.type, type, '收到意外消息 ' + (msg.code || msg.type))
@@ -80,28 +77,32 @@ async function connect(client, current) {
     })
     const snapshot = await next('snapshot')
     const tick = performance.now()
-    assert.equal(snapshot.combatV2, true)
+    assert.equal(String(snapshot.public.epoch), String(admission.epoch))
+    assert.ok(BigInt(snapshot.public.acceptedSeq) >= BigInt(snapshot.public.committedSeq))
     assert.equal(snapshot.public.roomId, current.roomId)
     assert.equal(snapshot.public.bossId, current.bossId)
-    assert.equal(snapshot.roomState.session.sessionId, current.sessionId)
+    assert.equal(snapshot.sessionId, current.sessionId)
     assert.equal(snapshot.public.bossRuntime.status, 'active')
-    assert.equal(Number(snapshot.public.bossRuntime.currentHp), 2)
+    assert.equal(Number(snapshot.public.bossRuntime.currentHp), hp)
     const command = () => (snapshot.serverTime + Math.floor(performance.now() - tick)) + '.' + randomUUID()
     const attack = async (slotPlusOne, commandId = command(), sessionId = current.sessionId, expectedError) => {
-        ws.send(encodeRealtimeClickRequest({roomId: current.roomId, bossId: current.bossId, sessionId, commandId, slotPlusOne}))
+        stream.send({click: {roomId: current.roomId, bossId: current.bossId, sessionId, commandId, slotPlusOne}})
         const reply = await next(expectedError ? 'error' : 'click_ack')
         assert.equal(reply.commandId, commandId)
         if (expectedError) assert.equal(reply.code, expectedError)
         return reply
     }
-    const delta = async hp => {
-        const frame = await next('boss_delta', p => p.bossId === current.bossId && p.bossRuntime?.currentHp === hp)
+    const delta = async (hp, confirmed = false) => {
+        const frame = await next('boss_delta', p => p.bossId === current.bossId && p.bossRuntime?.currentHp === hp &&
+            (!confirmed || p.acceptedSeq === p.committedSeq))
         assert.equal(frame.roomId, current.roomId)
+        assert.equal(frame.epoch, snapshot.public.epoch)
+        assert.ok(BigInt(frame.acceptedSeq) >= BigInt(frame.committedSeq))
         assert.ok(frame.baseVersion != null, '没有收到 V2 战况帧')
         assert.equal(frame.bossRuntime.status, hp > 0 ? 'active' : 'defeated')
         return frame
     }
-    return {command, attack, delta}
+    return {command, attack, delta, close, snapshot}
 }
 
 function choice(client, session, value, expected = 200, commandId = randomUUID()) {
@@ -166,22 +167,39 @@ async function run() {
         assert.equal((await api(player, 'talents/reset', {}, 409)).error, 'BATTLE_LOCKED')
         const profile = await api(player, 'player/profile')
         log('开房、三人登录、进入战斗、换房和天赋锁通过')
-        const {attack, command, delta} = await connect(player, player.initial)
+        const {attack, command, delta, close, snapshot} = await connect(player, player.initial)
+        const observer = await connect(idle, idle.initial)
         await attack(1, command(), idle.initial.sessionId, 'BATTLE_LOCKED')
         const id = command()
         const first = await attack(1, id)
         assert.equal(first.bossDamage, 1)
         assert.equal(first.partStateDeltas[0].afterHp, 0)
         assert.equal(first.clickCount, (profile.userStats?.clickCount ?? 0) + 1)
-        await delta(1)
-        assert.equal((await attack(1, id)).clickCount, first.clickCount)
+        assert.equal(first.epoch, snapshot.public.epoch)
+        assert.ok(BigInt(first.acceptedSeq) > BigInt(first.committedSeq), '普通攻击未先在房间内存受理')
+        assert.equal((await delta(1)).acceptedSeq, first.acceptedSeq)
+        const replay = await attack(1, id)
+        assert.equal(replay.clickCount, first.clickCount)
+        assert.equal(replay.acceptedSeq, first.acceptedSeq)
         await attack(5, id, player.initial.sessionId, 'ROOM_COMMAND_CONFLICT')
         assert.equal((await session(idle)).session.phase, 'fighting')
-        const kill = await attack(5)
+        const checkpoint = await observer.delta(1, true)
+        assert.equal(checkpoint.committedSeq, first.acceptedSeq)
+        assert.equal((await api(admin, 'online-count')).count, 2, '只统计两位已连接房间的玩家')
+        log('普通攻击已由房间受理并完成定期同步，旁观玩家收到同一确认序号')
+        close()
+        const resumed = await connect(player, player.initial, 1)
+        assert.equal(resumed.snapshot.public.committedSeq, first.acceptedSeq)
+        assert.equal(resumed.snapshot.user.userStats.clickCount, first.clickCount)
+        const kill = await resumed.attack(5)
         assert.equal(kill.clickCount, first.clickCount + 1)
         assert.equal(kill.myBossDamage, 2)
-        assert.equal((await delta(0)).full, true)
-        socket.close()
+        assert.equal(kill.acceptedSeq, kill.committedSeq)
+        assert.ok(BigInt(kill.acceptedSeq) > BigInt(first.acceptedSeq))
+        assert.equal((await resumed.delta(0, true)).full, true)
+        assert.equal((await observer.delta(0, true)).committedSeq, kill.committedSeq)
+        resumed.close()
+        observer.close()
         const window = (await session(player)).session
         assert.equal(window.phase, 'intermission')
         assert.equal(window.deadlineAt - window.startedAt, 30000)
@@ -195,7 +213,7 @@ async function run() {
         const pending = await session(idle)
         assert.equal(pending.session.windowId, window.windowId)
         assert.equal(pending.session.choice, '')
-        log('V2 握手、攻击去重、击杀、继续及主动退出通过，等待 30 秒选择截止')
+        log('gRPC 双向流、重连领票、攻击去重、击杀同步、继续及主动退出通过，等待 30 秒选择截止')
         await wait(Math.max(0, window.deadlineAt - pending.serverTime - 4000))
         const before = await session(idle)
         if (before.serverTime < window.deadlineAt) assert.equal(before.session?.sessionId, idle.initial.sessionId)
@@ -215,7 +233,7 @@ async function run() {
         await connect(player, next)
         log('自动清退、拒绝旧窗口、奖励到账和下一场重连通过')
     } finally {
-        socket?.close()
+        for (const stream of streams) stream.close()
         const latest = await inspect()
         assert.equal(latest?.displayName, tag, '房间标识变化，停止关闭')
         if (latest.open || latest.state !== 'closed') {

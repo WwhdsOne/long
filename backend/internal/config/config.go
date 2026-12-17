@@ -397,7 +397,13 @@ func validate(config Config) error {
 	if len(config.AntiScript.ClickRateLimit.Rules) == 0 {
 		return errors.New("anti_script.click_rate_limit.rules must contain at least one rule")
 	}
+	if len(config.AntiScript.ClickRateLimit.Rules) > 32 {
+		return errors.New("点击限流规则不能超过 32 条")
+	}
 	for index, rule := range config.AntiScript.ClickRateLimit.Rules {
+		if rule.Limit > 4096 || rule.Window > 24*time.Hour {
+			return fmt.Errorf("第 %d 条点击限流规则超出房间上限（4096 次、24 小时）", index+1)
+		}
 		if rule.Limit <= 0 {
 			return fmt.Errorf("anti_script.click_rate_limit.rules[%d].limit must be greater than 0", index)
 		}

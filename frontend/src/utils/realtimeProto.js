@@ -30,7 +30,7 @@ function unpackFrame(frame) {
     }
 }
 
-function int64(value) {
+export function int64(value) {
     if (typeof value === 'number') return value
     const number = value.toNumber()
     return Number.isSafeInteger(number) ? number : value.toString()
@@ -40,7 +40,7 @@ function int64(value) {
 const roomDefaults = toPlain(realtime.RoomInfo.prototype)
 const partDefaults = toPlain(realtime.BossPart.prototype)
 
-function toPlain(message, sparse = false) {
+export function toPlain(message, sparse = false) {
     const result = message instanceof realtime.RoomInfo ? {...roomDefaults}
         : message instanceof realtime.BossPart ? {...partDefaults} : {}
     for (const key of Object.keys(message)) {
@@ -63,7 +63,7 @@ function fieldValue(value, sparse) {
     return typeof value.toNumber === 'function' ? int64(value) : toPlain(value, sparse)
 }
 
-function clickAck(message) {
+export function clickAck(message) {
     // 一次转换，补回 proto3 省略的零值。击碎部位的 afterHp 与第一格的 x、y 均可为 0。
     const payload = toPlain(message)
     payload.critical ??= false
@@ -107,7 +107,7 @@ function compactParts(runtime) {
     return parts
 }
 
-function bossDelta(message, compact = false) {
+export function bossDelta(message, compact = false) {
     const runtime = message.runtime
     const currentHp = runtime ? int64(runtime.currentHp) : 0
     const bossVersion = int64(message.bossVersion)
@@ -128,6 +128,8 @@ function bossDelta(message, compact = false) {
                 baseVersion,
                 full: message.full,
                 epoch,
+                ...(message.acceptedSeq != null && {acceptedSeq: int64(message.acceptedSeq)}),
+                ...(message.committedSeq != null && {committedSeq: int64(message.committedSeq)}),
             }),
             bossRuntime: runtime ? {
                 status: runtime.status,

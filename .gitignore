@@ -18,6 +18,7 @@ backend/long
 backend/long-room
 backend/roomrunner
 room-worker/target/
+.long-rooms/
 # 依赖
 vendor/
 

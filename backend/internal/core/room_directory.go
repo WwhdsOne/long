@@ -157,8 +157,12 @@ func (s *Store) openRoomIDs(ctx context.Context, readiness bool) ([]string, erro
 	// 探活循环只读目录。关房 RPC 由 Tick 单独重试，不能阻塞其他房间续租。
 	pipe := s.client.Pipeline()
 	records := make([]*redis.SliceCmd, len(ids))
+	fields := []string{"desired", "duplicate_boss", "phase", "state", "new_open"}
+	if readiness && s.direct != nil {
+		fields = append(fields, "boss_id")
+	}
 	for i, room := range ids {
-		records[i] = pipe.HMGet(ctx, s.roomControlKey(room), "desired", "duplicate_boss", "phase", "state", "new_open")
+		records[i] = pipe.HMGet(ctx, s.roomControlKey(room), fields...)
 	}
 	_, batchErr := pipe.Exec(ctx)
 	var problems []error
@@ -175,6 +179,16 @@ func (s *Store) openRoomIDs(ctx context.Context, readiness bool) ([]string, erro
 				if stringValue(record, 3) == "waiting" && stringValue(record, 4) == "1" {
 					waiting = append(waiting, room)
 					continue
+				}
+				// 仅发布验收等待本代战斗安装。续租循环必须继续拉起恢复中的房间。
+				if readiness && s.direct != nil && stringValue(record, 2) == phaseFighting {
+					unlock := s.lockRoom(room)
+					b := s.serialRoom(room).battle
+					ready := b != nil && b.boss.ID == stringValue(record, 5) && b.owner.Epoch == s.RoomEpoch(ctx, room)
+					unlock()
+					if !ready {
+						return nil, ErrRoomStartFailed
+					}
 				}
 				open = append(open, room)
 			}
@@ -333,7 +347,32 @@ func (s *Store) SetRoomDesiredState(ctx context.Context, roomID string, open boo
 	key := s.roomControlKey(roomID)
 	receipt := s.namespace + "room:operation:" + roomDigest(commandID)
 	input := roomDigest(roomID, boolToRedis(open), generation)
+	// 未生效或重复的管理命令不能冻结玩家。冻结发生在撤销租约之前。
+	var frozen *battleStream
+	if !open && s.direct != nil && s.serialRoom(roomID).battle != nil {
+		pipe := s.client.Pipeline()
+		current := pipe.HMGet(ctx, key, "desired", "generation", "phase", "boss_id")
+		prior := pipe.Exists(ctx, receipt)
+		if _, err := pipe.Exec(ctx); err != nil {
+			return err
+		}
+		b := s.serialRoom(roomID).battle
+		fields := current.Val()
+		if prior.Val() == 0 && stringValue(fields, 0) == "1" && stringValue(fields, 1) == generation && stringValue(fields, 2) == phaseFighting && stringValue(fields, 3) == b.boss.ID {
+			if err := s.freezeBattle(ctx, roomID); err != nil {
+				// 冻结请求可能已送达。关房失败时重建所有者，不能让正常房间一直拒绝输入。
+				if s.serialRoom(roomID).battle == b {
+					s.invalidateBattle(b)
+				}
+				return err
+			}
+			frozen = b
+		}
+	}
 	state, err := setDesiredScript.Run(ctx, s.client, []string{key, receipt}, boolToRedis(open), generation, commandID, input).Text()
+	if frozen != nil && (err != nil || state != "accepted") && s.serialRoom(roomID).battle == frozen {
+		s.invalidateBattle(frozen)
+	}
 	if err != nil {
 		return err
 	}
@@ -394,6 +433,7 @@ func (s *Store) scheduleRoomClose(ctx context.Context, room, generation string) 
 }
 
 func (s *Store) drainRoom(ctx context.Context, room string) error {
+	s.serialRoom(room).battle = nil
 	s.serialRoom(room).hot = roomHot{}
 	key := s.roomControlKey(room)
 	fields, err := s.client.HMGet(ctx, key, "desired", "generation").Result()

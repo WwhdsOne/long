@@ -26,7 +26,7 @@ func TestRunOnlyRegisteredRoom(t *testing.T) {
 	free := 800 * 1024
 	r.available = func() (int, error) { return free, nil }
 	r.prepare = func(p string) error {
-		if p != "/run/long-rooms/2" {
+		if p != "/run/long-rooms/2" && p != "/run/long-rooms/battle/2" {
 			return fmt.Errorf("路径错误 %s", p)
 		}
 		return nil
@@ -59,7 +59,7 @@ func TestRunOnlyRegisteredRoom(t *testing.T) {
 		t.Fatalf("%v %v", commands, err)
 	}
 	args := strings.Join(commands[0], " ")
-	for _, want := range []string{"--network none", "--read-only", "--cap-drop ALL", "--memory 64m", "--user 65532:65532", "src=/run/long-rooms/2,dst=/room", r.image + " /room/worker.sock 2 3 " + o.InstanceId} {
+	for _, want := range []string{"--network none", "--read-only", "--cap-drop ALL", "--memory 64m", "--user 65532:65532", "src=/run/long-rooms/2,dst=/room", "src=/run/long-rooms/battle/2,dst=/battle", "LONG_BATTLE_SOCKET=/battle/battle.sock", r.image + " /room/worker.sock 2 3 " + o.InstanceId} {
 		if !strings.Contains(args, want) {
 			t.Error("缺少", want)
 		}

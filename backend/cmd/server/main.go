@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -83,6 +84,11 @@ func run() error {
 
 	if err := redisClient.Ping(startupCtx).Err(); err != nil {
 		return fmt.Errorf("connect redis: %w", err)
+	}
+
+	// 首次战斗前确认可按字段淘汰去重记录，旧版 Redis 必须在接入流量前拒绝启动。
+	if err := redisClient.Do(startupCtx, "HEXPIREAT", cfg.RedisPrefix+"room:capability:"+rand.Text(), 1, "XX", "FIELDS", 1, "probe").Err(); err != nil {
+		return fmt.Errorf("战斗检查点需要 Redis 7.4 及以上并允许 HEXPIREAT: %w", err)
 	}
 
 	var mongoClient *mongo.Client
@@ -268,7 +274,7 @@ func run() error {
 		AccountRiskEventLogStore: accountRiskEventWriter,
 	}, nicknameValidator)
 	workerRoot := os.Getenv("LONG_ROOM_ROOT")
-	if workerRoot == "" {
+	if workerRoot == "" && os.Getenv("LONG_ROOM_WORKER") == "" {
 		workerRoot = "/run/long-rooms"
 	}
 	rooms, err := roomcontrol.New(redisClient, cfg.RedisPrefix, workerRoot, os.Getenv("LONG_ROOM_WORKER"))
@@ -276,14 +282,17 @@ func run() error {
 		return fmt.Errorf("初始化战斗房间: %w", err)
 	}
 	defer rooms.Close()
+	hub := events.NewHub()
+	rooms.OnBattleSubscribers(hub.AddBattleSubscribers)
+	applyBattleRules(rooms, cfg.Runtime())
 	store.SetRoomLifecycle(rooms)
+	store.EnableDirectBattles(rooms, httpapi.MarshalBattleBoss, cfg.AntiScript.ClickRateLimit.NicknameWhitelist)
 	if ids, initErr := store.OpenRoomIDs(startupCtx); initErr != nil {
 		if ids == nil {
 			return fmt.Errorf("初始化房间目录: %w", initErr)
 		}
 		logger.Warn("部分房间暂时不可用", zap.Error(initErr))
 	}
-	hub := events.NewHub()
 	stateCache := events.NewCache(store)
 	dispatcher := events.NewDispatcher(stateCache, hub, cfg.Realtime.DebounceMs)
 	changeBus := events.NewRedisChangeBus(redisClient, core.RealtimeEventChannel(cfg.RedisPrefix))
@@ -365,9 +374,15 @@ func run() error {
 	pollCtx, pollCancel := context.WithCancel(context.Background())
 	var jobs sync.WaitGroup
 	defer func() { pollCancel(); jobs.Wait() }()
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		if err := store.FlushDirectBattles(flushCtx); err != nil {
+			logger.Error("关服时未能确认全部战斗进度", zap.Error(err))
+		}
+	}()
 	jobs.Go(func() { rooms.Run(pollCtx, store.OpenRoomIDs) })
-	jobs.Go(func() { watchRuntimeConfig(pollCtx, cfg, dispatcher, clickLimiter) })
-	jobs.Go(func() { processBattleTimers(pollCtx, store, changeBus) })
+	jobs.Go(func() { watchRuntimeConfig(pollCtx, cfg, dispatcher, clickLimiter, rooms) })
 	jobs.Go(func() { processRoomWindows(pollCtx, store, changeBus) })
 	jobs.Go(func() {
 		runBackground(pollCtx, "订阅实时状态", func() error { return changeBus.Listen(pollCtx, dispatcher.HandleChange) })
@@ -536,25 +551,6 @@ func runBackground(ctx context.Context, name string, run func() error) {
 	}
 }
 
-func processBattleTimers(ctx context.Context, store *core.Store, bus *events.RedisChangeBus) {
-	ticker := time.NewTicker(200 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-		changes, err := store.ProcessTalentBleedTicks(ctx)
-		for _, change := range changes {
-			publishBattleChange(ctx, bus, change)
-		}
-		if err != nil && ctx.Err() == nil {
-			xlog.L().Warn("部分房间定时战斗等待重试", zap.Error(err))
-		}
-	}
-}
-
 func processRoomWindows(ctx context.Context, store *core.Store, bus *events.RedisChangeBus) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -562,7 +558,7 @@ func processRoomWindows(ctx context.Context, store *core.Store, bus *events.Redi
 		publishBattleChange(ctx, bus, change)
 	}, func(err error) {
 		if ctx.Err() == nil {
-			xlog.L().Warn("部分房间结算等待重试", zap.Error(err))
+			xlog.L().Warn("部分房间同步或结算等待重试", zap.Error(err))
 		}
 	})
 }

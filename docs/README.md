@@ -1,18 +1,18 @@
 # 项目文档索引
 
-当前运行方式与开发命令见[项目入口](../README.md)，协作规则见 [AGENTS.md](../AGENTS.md)。现网仍由 Go 单体提供战斗服务，运行配置从 Consul 读取。以下房间服务化和配置热更新内容处于方案阶段。
+当前运行方式与开发命令见[项目入口](../README.md)，协作规则见 [AGENTS.md](../AGENTS.md)。上线版本使用 Go 权威网关、独立 Rust/Tokio 房间、宿主机执行器和本地 YAML。
 
 ## 房间服务化
 
-1. 从[七阶段交付路线](./implementation/room-services/README.md)查看阶段产物、工期、验收和回退。阿里云 2C2G 单机的全部游戏服务合计暂按 [1 GB 预算](./implementation/room-services/README.md#单机资源预算)规划。
+1. [单机运维与回退](./operations/单机战斗房间运维.md)说明开关房间、约 1 GB 的资源预算、发布验收、恢复规则及隔离测试。
 2. [战斗会话与场间选择规则](./implementation/room-services/战斗会话与场间选择规则.md)定义移除挂机和体力、战斗锁、场间 30 秒选择和统一清退。
-3. [房间内存战斗与检查点恢复](./implementation/room-services/06-房间内存战斗与检查点恢复.md)说明房间崩溃后的处理，[可靠结算与对账](./implementation/room-services/02-可靠结算与对账.md)说明资产与奖励如何核对。
-4. [单机中间件取舍与配置热更新](./architecture/2026-12-14-中间件取舍与配置热更新方案.md)说明 YAML、后台发布、生效时机和回滚。
-5. [战斗性能与 Rust 房间服务评估](./reports/2026-12-14-战斗性能与Rust房间服务评估.md)讨论单进程房间数量、Go 权威边界和压测方法。
+3. [七阶段交付路线](./implementation/room-services/README.md)对应当前落地范围与后续拆分。[批量检查点](./implementation/room-services/06-房间内存战斗与检查点恢复.md)仍为后续方案，线上逐击向 Redis 确认。
+4. [单机中间件取舍与配置热更新](./architecture/2026-12-14-中间件取舍与配置热更新方案.md)说明 YAML、生效时机、回滚和后续后台发布设想。
+5. [Rust 战斗房间上线与性能实测](./reports/2026-12-17-Rust战斗房间上线与性能实测.md)给出单房与双房吞吐、九房故障恢复、前端渲染、传输体积和复测方法。附[逐轮数据](./reports/2026-12-17-战斗房间隔离压测.csv)。
 6. [房间 gRPC 与玩家实时通信](./architecture/2026-12-14-房间gRPC与玩家实时通信方案.md)明确权威服与房间的调用方向、断流恢复、WS 编码实测和 WebTransport 试点条件。
 7. [战斗增量编解码与前端状态合并优化](./architecture/2026-12-14-战斗增量编解码与前端状态合并优化方案.md)记录紧凑 Protobuf、Go 直接编码和前端索引合并的实测数据、兼容策略及分步验收。
 
-11 月 4 日的[战斗热状态与房间分片](./architecture/2026-11-04-战斗热状态内存化与房间分片演进方案.md)及[房间内存战斗与总后台数据面](./architecture/2026-11-04-房间内存战斗与总后台数据面方案.md)记录架构设计。范围和工期以七阶段路线为准。[首次审核与估算](./archive/reports/2026-11-05-房间架构方案审核与工期评估.md)仅供追溯。
+11 月 4 日的[战斗热状态与房间分片](./archive/architecture/2026-11-04-战斗热状态内存化与房间分片演进方案.md)及[房间内存战斗与总后台数据面](./archive/architecture/2026-11-04-房间内存战斗与总后台数据面方案.md)与[初版性能评估](./archive/reports/2026-12-14-战斗性能与Rust房间服务评估.md)已归档。[首次审核与估算](./archive/reports/2026-11-05-房间架构方案审核与工期评估.md)仅供追溯。
 
 ## 开发参考与策划
 
@@ -33,7 +33,7 @@
 
 [历史归档](./archive/)集中保存已完成、已被替代或废弃的记录。查阅时可按原分类和日期定位，现行实现以代码、测试及当前规范为准。
 
-- [架构方案](./archive/architecture/) · [实施记录](./archive/implementation/) · [历史计划与规格](./archive/superpowers/)
+- [架构方案](./archive/architecture/) · [实施记录](./archive/implementation/) · [历史设计规格](./archive/superpowers/specs/)
 - [策划](./archive/designs/) · [开发参考](./archive/developer-reference/) · [历史规范](./archive/specs/)
 - [报告与性能实验](./archive/reports/) · [服务器与迁移记录](./archive/operations/) · [版本公告](./archive/announcements/)
 

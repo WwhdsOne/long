@@ -1,7 +1,8 @@
 import {defineConfig} from 'vite'
 import vue from '@vitejs/plugin-vue'
 import {readFile, writeFile} from 'node:fs/promises'
-import {join} from 'node:path'
+import {isAbsolute, join} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {promisify} from 'node:util'
 import {brotliCompress, constants, gzip} from 'node:zlib'
 
@@ -34,6 +35,30 @@ function resolveDevApiTarget() {
 
 export const devApiTarget = resolveDevApiTarget()
 
+const battleMethod = '^/battle/([1-9][0-9]*)/realtime\\.Battle/Play$'
+const battlePath = new RegExp(battleMethod)
+export function battleProxy(root = process.env.LONG_ROOM_ROOT || fileURLToPath(new URL('../.long-rooms', import.meta.url))) {
+    return {
+        ws: true,
+        changeOrigin: false,
+        bypass(req, res) {
+            // 只有 WebSocket 升级进入房间，不提供套接字目录的 HTTP 访问。
+            if (res || !isAbsolute(root) || !battlePath.test(req.url)) return false
+        },
+        configure(proxy) {
+            const ws = proxy.ws.bind(proxy)
+            proxy.ws = (req, socket, head) => {
+                const match = battlePath.exec(req.url)
+                if (!match || !isAbsolute(root)) return socket.destroy()
+                delete req.headers.cookie
+                delete req.headers.authorization
+                // 每次升级传独立 target，避免两个房间并发时覆盖彼此的套接字。
+                ws(req, socket, head, {target: {protocol: 'http:', socketPath: join(root, match[1], 'battle.sock')}})
+            }
+        },
+    }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
     plugins: [vue(), compressAssets],
@@ -45,6 +70,7 @@ export default defineConfig({
         host: '0.0.0.0',
         port: 5173,
         proxy: {
+            [battleMethod]: battleProxy(),
             '/api': {
                 target: devApiTarget,
                 changeOrigin: true,

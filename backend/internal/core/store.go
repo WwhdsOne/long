@@ -565,6 +565,7 @@ type Store struct {
 	roomRegistry                  roomRegistry
 	clickTasks                    clickTaskCache
 	roomLifecycle                 RoomLifecycle
+	direct                        *directBattles
 	frozenStats                   sync.Map
 	roomLocks                     sync.Map
 	client                        redis.UniversalClient
@@ -2356,6 +2357,9 @@ func applyTalentBleedTicks(boss *Boss, combatState *TalentCombatState, nowMs int
 }
 
 func (s *Store) ProcessTalentBleedTicks(ctx context.Context) ([]StateChange, error) {
+	if s.DirectBattles() {
+		return nil, nil
+	}
 	if s.roomLifecycle != nil {
 		return s.tickRoomBleeds(ctx)
 	}

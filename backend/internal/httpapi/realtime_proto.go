@@ -412,6 +412,10 @@ func toProtoBossPartStatic(part realtimeBossPartStaticPayload) *realtimepb.BossP
 	}
 }
 
+func MarshalBattleBoss(boss *core.Boss) ([]byte, error) {
+	return proto.Marshal(toProtoBossStatic(buildRealtimeBossStaticPayload(boss)))
+}
+
 func toProtoBossStatic(payload *realtimeBossStaticPayload) *realtimepb.BossStatic {
 	if payload == nil {
 		return nil
