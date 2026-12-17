@@ -46,7 +46,10 @@ jobs:
         run: make deps-ci
 
       - name: 构建前端并校验脚本
-        run: make build frontend-lint frontend-test
+        run: |
+          bun --cwd=frontend run proto
+          git diff --exit-code -- frontend/src/proto/realtime.js
+          make build frontend-lint frontend-test
 
       - name: 构建独立房间并校验跨语言回放
         run: |
@@ -102,6 +105,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SSHPASS"
+          SERVER_PORT=${SERVER_PORT:-22}
           [[ $SERVER_PORT =~ ^[0-9]{1,5}$ && $SSH_USER =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]
           known="$RUNNER_TEMP/known_hosts"
           printf '%s\n' "$DEPLOY_KNOWN_HOST" > "$known"

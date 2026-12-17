@@ -19,16 +19,15 @@ func TestRoomHotCommitsWithOneBatch(t *testing.T) {
 		return result
 	}
 	first := hit("甲", player)
-	one := first.BossDamage
 	first.Boss.Parts[0].CurrentHP = 0
 	first.TalentCombatState.OmenStacks = 19
-	hit("乙", second)
+	other := hit("乙", second)
 	trips.n.Store(0)
 	result := hit("甲", player)
 	if n := trips.n.Load(); n != 1 {
 		t.Fatalf("连续攻击需要 %d 批 Redis 请求，期望只提交一批", n)
 	}
-	if result.UserStats.ClickCount != 2 || result.Boss.CurrentHP != 100-3*one || result.TalentCombatState.OmenStacks == 19 {
+	if result.UserStats.ClickCount != 2 || result.Boss.CurrentHP != 100-first.BossDamage-other.BossDamage-result.BossDamage || result.TalentCombatState.OmenStacks == 19 {
 		t.Fatal("上一次返回值被修改后影响了已提交状态", result)
 	}
 	if n := s.client.HGet(ctx, s.talentCombatStateKey("甲", player.BossID), "last_combo").Val(); n != "2" {
@@ -44,32 +43,40 @@ func TestRoomHotValidatesAuthority(t *testing.T) {
 	}
 	next := func() RoomClick { return attackID(*now, player.BossID, player.SessionID) }
 	initial := next()
-	first, err := attack(initial)
-	requireRoomOK(t, err)
-	_, err = attack(next())
-	requireRoomOK(t, err)
+	// 每击独立判定暴击，只累计成功的新命令。
+	hit := func(req RoomClick) int64 {
+		t.Helper()
+		result, err := attack(req)
+		requireRoomOK(t, err)
+		if result.Replayed || result.BossDamage <= 0 {
+			t.Fatal("新命令没有独立生效", result)
+		}
+		return result.BossDamage
+	}
+	damage := hit(initial) + hit(next())
 	reply, err := attack(initial)
 	requireRoomOK(t, err)
 	if !reply.Replayed || reply.UserStats.ClickCount != 1 {
 		t.Fatal("早期收据重放错误", reply)
 	}
-	_, err = attack(next())
-	requireRoomOK(t, err)
+	damage += hit(next())
 	ban := s.accountRiskBanKey("甲")
 	requireRoomOK(t, s.client.Set(ctx, ban, now.Unix()+60, time.Minute).Err())
 	if _, err = attack(next()); !errors.Is(err, ErrAccountRiskBanned) {
 		t.Fatalf("缓存绕过封禁 %v", err)
 	}
 	requireRoomOK(t, s.client.Del(ctx, ban).Err())
-	_, err = attack(next())
-	requireRoomOK(t, err)
+	damage += hit(next())
 	// 管理操作在提交前切断了成员索引。旧缓存永远不能越权落账。
 	requireRoomOK(t, s.client.HDel(ctx, s.roomMembersKey("1"), "甲").Err())
 	if _, err = attack(next()); !errors.Is(err, ErrBattleLocked) {
 		t.Fatalf("已失效成员仍然可写 %v", err)
 	}
-	if hp, e := s.client.HGet(ctx, s.bossCurrentKeyForRoom("1"), "current_hp").Int64(); e != nil || hp != 100-4*first.BossDamage {
-		t.Fatalf("重放、封禁或成员变更导致额外扣血 %v %d", e, hp)
+	if hp, e := s.client.HGet(ctx, s.bossCurrentKeyForRoom("1"), "current_hp").Int64(); e != nil || hp != 100-damage {
+		t.Fatalf("重放、封禁或成员变更导致额外扣血 %v 实际 %d 期望 %d", e, hp, 100-damage)
+	}
+	if seq := s.client.HGet(ctx, s.roomControlKey("1"), "seq").Val(); seq != "4" {
+		t.Fatal("应只有四次有效提交", seq)
 	}
 }
 
