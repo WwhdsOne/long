@@ -253,7 +253,8 @@ func (s *Store) commitRoomCheckpoint(ctx context.Context, cp *roompb.Checkpoint)
 	}
 	room := cp.Owner.RoomId
 	control, bossKey := s.roomControlKey(room), s.bossCurrentKeyForRoom(room)
-	pipe := s.client.Pipeline()
+	// 同批重试可能恰好在两次读取之间提交，序号与首领血量必须来自同一时刻。
+	pipe := s.client.TxPipeline()
 	head := pipe.HMGet(ctx, control, "instance", "epoch", "boss_id", "seq", "checkpoint_boss", "checkpoint_ms", "checkpoint_digest")
 	original := pipe.HMGet(ctx, bossKey, bossRuntimeFields...)
 	if _, err := pipe.Exec(ctx); err != nil {

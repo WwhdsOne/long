@@ -92,7 +92,7 @@ func startDirectLoadManager(t *testing.T, s *Store) (*roomcontrol.Manager, strin
 
 // LONG_DIRECT_LOAD=1 仅在指定 LONG_ROOM_BENCH_REDIS 和独立房间程序或执行器时运行。
 // 先每人预热一击，之后各跑一次原有房内串行基线和真实玩家并发。每一轮均等自然确认，禁止强制提前落库。
-// 额外设置 LONG_DIRECT_SUSTAINED=1 会改为每人 5 次/秒、持续 15 秒的多检查点测试。
+// LONG_DIRECT_SUSTAINED=1 按每人每秒 5 击持续 15 秒。设为 90s 会跨过回执保留窗口。
 func TestRoomDirectLoad(t *testing.T) {
 	if os.Getenv("LONG_DIRECT_LOAD") != "1" {
 		t.Skip("设置 LONG_DIRECT_LOAD=1 后运行直连战斗压测")
@@ -135,8 +135,12 @@ func TestRoomDirectLoad(t *testing.T) {
 				changes, problems := runDirectLoadSync(t, s)
 				w := directLoadWorld{s: s, db: db, clients: clients, size: size, trips: trips, meter: meter, changes: changes, problems: problems}
 				w.round(t, 0, 1, false, 0)
-				if os.Getenv("LONG_DIRECT_SUSTAINED") == "1" {
+				switch os.Getenv("LONG_DIRECT_SUSTAINED") {
+				case "1":
 					w.round(t, 1, 75, true, 200*time.Millisecond)
+					return
+				case "90s":
+					w.round(t, 1, 450, true, 200*time.Millisecond)
 					return
 				}
 				w.round(t, 1, loadRounds, false, 0)
@@ -222,9 +226,10 @@ func (w *directLoadWorld) round(t *testing.T, previous, rounds int, parallel boo
 				return fmt.Errorf("房间 %s 攻击 %d 失败 %w", ticket.RoomID, index, err)
 			}
 			expected := int64(previous + index/w.size + 1)
-			// 预热和正式批次相隔约 5 秒，连击可能在边界重置。第 50 连击后基础伤害从 5 变为 6。
-			if ack.Delta != 1 || ack.BossDamage < loadDamage || ack.BossDamage > loadDamage+1 ||
-				expected < 50 && ack.BossDamage != loadDamage || interval > 0 && expected > 50 && ack.BossDamage != loadDamage+1 ||
+			// 预热后等待检查点时可能断连击，持续阶段须保持连击。普通伤害每 25 连击加成 10%。
+			combo := ack.GetComboCount()
+			damage := int64(float64(loadDamage) * (1 + float64(combo/25)*0.1))
+			if ack.Delta != 1 || combo < 1 || combo > expected || interval > 0 && combo < expected-1 || ack.BossDamage != damage ||
 				len(ack.PartStateDeltas) != 1 || ack.PartStateDeltas[0].BeforeHp-ack.PartStateDeltas[0].AfterHp != ack.BossDamage ||
 				ack.ClickCount != expected || ack.MyBossDamage != c.damage+ack.BossDamage ||
 				ack.GetEpoch() != int64(ticket.Epoch) || ack.GetCommittedSeq() > ack.GetAcceptedSeq() {

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"long/internal/roomcontrol"
 	"long/internal/roomrunner"
 )
 
@@ -61,20 +62,32 @@ func TestRoomCapacity(t *testing.T) {
 	})
 	store, bossIDs := prepareRoomLoad(t, db, 9)
 	ids := store.configuredRoomIDs()
-	sessions := make([]string, len(ids))
+	clients := make([]*directLoadSocket, len(ids))
 	mem := capacityKiB("/proc/meminfo", "MemAvailable:")
 	began := time.Now()
-	m := startRoomLoadManager(t, store)
+	m, sockets := startDirectLoadManager(t, store)
 	t.Logf("rooms=%d open_total_ms=%.2f mem_available_before_KiB=%d", len(ids), float64(time.Since(began))/1e6, mem)
-	click := func(i int, round int64) {
+	runDirectLoadSync(t, store)
+	connect := func(i int, seq int64) {
 		t.Helper()
 		id := ids[i]
 		nick := "玩家" + id
-		got, err := store.ClickRoomButton(ctx, "boss-part:0-0", nick, loadCommand(id, bossIDs[i], sessions[i]))
-		if err != nil || got.Replayed || got.Delta != 1 || got.BossDamage != loadDamage || got.RoomID != id ||
-			got.UserStats.ClickCount != round || got.MyBossDamage != round*loadDamage || got.Boss == nil ||
-			got.Boss.CurrentHP != 5*loadHP-round*loadDamage {
-			t.Fatalf("房间 %s 第 %d 次攻击失败，点击数 %d，贡献 %d，错误 %v", id, round, got.UserStats.ClickCount, got.MyBossDamage, err)
+		ticket, err := store.IssueBattleTicket(ctx, nick, nick)
+		requireRoomOK(t, err)
+		socket, view, err := dialDirectLoad(ctx, sockets, ticket)
+		requireRoomOK(t, err)
+		clients[i] = socket
+		t.Cleanup(func() { _ = socket.Close() })
+		if view.GetBossStatic().GetId() != bossIDs[i] || view.AcceptedSeq != seq || view.CommittedSeq != seq || view.GetBossRuntime().GetCurrentHp() != loadHP*5-seq*loadDamage || view.GetUserStats().GetClickCount() != seq {
+			t.Fatalf("房间 %s 快照、提交位置或玩家点击不一致", id)
+		}
+	}
+	click := func(i int, round int64) {
+		t.Helper()
+		got, err := clients[i].click(testBattleCommand(), 1)
+		requireRoomOK(t, err)
+		if got.GetAcceptedSeq() != round || got.Delta != 1 || got.BossDamage != loadDamage || got.ClickCount != round || got.MyBossDamage != round*loadDamage {
+			t.Fatalf("房间 %s 第 %d 次攻击的进度或贡献异常", ids[i], round)
 		}
 	}
 	for i, id := range ids {
@@ -82,8 +95,11 @@ func TestRoomCapacity(t *testing.T) {
 		if err != nil || joined.Session == nil || joined.CurrentRoomID != id {
 			t.Fatalf("房间 %s 入场失败 %v", id, err)
 		}
-		sessions[i] = joined.Session.SessionID
+		connect(i, 0)
 		click(i, 1)
+	}
+	for _, client := range clients {
+		requireRoomOK(t, client.awaitCommit(1, loadDamage))
 	}
 	before := capacitySnapshot(t, root, store, m, "ready")
 	victim := before[capacityVictim]
@@ -97,6 +113,12 @@ func TestRoomCapacity(t *testing.T) {
 	}
 	if err := os.Remove(filepath.Join(root, "allow-test-kill")); err != nil {
 		t.Skip("无法消费一次性授权", err)
+	}
+	victimIndex := slices.Index(ids, capacityVictim)
+	click(victimIndex, 2)
+	// 故障注入必须处于未提交区间。这个额外受理不应进入新进程的确认前缀。
+	if seq := db.HGet(ctx, store.roomControlKey(capacityVictim), "seq").Val(); seq != "1" {
+		t.Fatal("未能制造未同步窗口")
 	}
 	began = time.Now()
 	if _, err := capacityDocker(ctx, "kill", "--signal", "KILL", current.ID); err != nil {
@@ -122,7 +144,8 @@ func TestRoomCapacity(t *testing.T) {
 		case <-tick.C:
 		}
 	}
-	click(slices.Index(ids, capacityVictim), 2)
+	connect(victimIndex, 1)
+	click(victimIndex, 2)
 	t.Logf("victim=%s kill_to_hit_ms=%.2f exited_to_hit_ms=%.2f other_8_hits_ms=%.2f", capacityVictim, float64(time.Since(began))/1e6, float64(time.Since(stopped))/1e6, float64(unaffected)/1e6)
 	after := capacitySnapshot(t, root, store, m, "recovered")
 	for _, id := range ids {
@@ -135,8 +158,11 @@ func TestRoomCapacity(t *testing.T) {
 			t.Fatalf("故障波及房间 %s", id)
 		}
 	}
-	if m.calls.Load() != 18 {
-		t.Fatalf("实际完成房间调用 %d，期望 18", m.calls.Load())
+	for i, c := range clients {
+		requireRoomOK(t, c.awaitCommit(2, 2*loadDamage))
+		if seq := db.HGet(ctx, store.roomControlKey(ids[i]), "seq").Val(); seq != "2" {
+			t.Fatalf("房间 %s 最终序号 %s", ids[i], seq)
+		}
 	}
 }
 
@@ -195,17 +221,28 @@ func (w capacityWorker) matches(root, room, epoch, instance string) bool {
 		!capacityContainer.MatchString(w.ID) || !capacityInstance.MatchString(instance) ||
 		w.Name != "/"+filepath.Base(root)+"-"+room || w.State.Pid <= 1 || !w.State.Running ||
 		w.Config.User != "65532:65532" || w.Config.Labels["long.runner"] != filepath.Base(root) ||
-		w.Config.Labels["long.epoch"] != epoch || w.Config.Labels["long.instance"] != instance || len(w.Mounts) != 1 {
+		w.Config.Labels["long.epoch"] != epoch || w.Config.Labels["long.instance"] != instance || len(w.Mounts) != 2 {
 		return false
 	}
-	mount := w.Mounts[0]
-	return mount.Type == "bind" && mount.Source == filepath.Join(root, room) && mount.Destination == "/room"
+	var control, battle bool
+	for _, mount := range w.Mounts {
+		if mount.Type != "bind" {
+			return false
+		}
+		switch mount.Destination {
+		case "/room":
+			control = mount.Source == filepath.Join(root, room)
+		case "/battle":
+			battle = mount.Source == filepath.Join(root, "battle", room)
+		}
+	}
+	return control && battle
 }
 
 func TestCapacityWorkerRejectsForeignContainers(t *testing.T) {
 	const root = "/run/long-check-x29"
 	instance := strings.Repeat("a", 32)
-	raw := fmt.Sprintf(`[{"Id":%q,"Name":"/long-check-x29-5","State":{"Pid":799,"Running":true},"Config":{"User":"65532:65532","Labels":{"long.runner":"long-check-x29","long.epoch":"7","long.instance":%q}},"Mounts":[{"Type":"bind","Source":"/run/long-check-x29/5","Destination":"/room"}]}]`, strings.Repeat("b", 64), instance)
+	raw := fmt.Sprintf(`[{"Id":%q,"Name":"/long-check-x29-5","State":{"Pid":799,"Running":true},"Config":{"User":"65532:65532","Labels":{"long.runner":"long-check-x29","long.epoch":"7","long.instance":%q}},"Mounts":[{"Type":"bind","Source":"/run/long-check-x29/5","Destination":"/room"},{"Type":"bind","Source":"/run/long-check-x29/battle/5","Destination":"/battle"}]}]`, strings.Repeat("b", 64), instance)
 	var list []capacityWorker
 	if err := json.Unmarshal([]byte(raw), &list); err != nil || len(list) != 1 || !list[0].matches(root, "5", "7", instance) {
 		t.Fatalf("有效部署校验失败 %v", err)
@@ -223,6 +260,7 @@ func TestCapacityWorkerRejectsForeignContainers(t *testing.T) {
 		func(w *capacityWorker) { w.State.Running = false },
 		func(w *capacityWorker) { w.Mounts[0].Source = "/run/long-rooms/5" },
 		func(w *capacityWorker) { w.Mounts[0].Destination = "/var/run" },
+		func(w *capacityWorker) { w.Mounts[1].Source = "/run/long-rooms/battle/5" },
 		func(w *capacityWorker) { w.Mounts = nil },
 	} {
 		var input []capacityWorker
@@ -236,7 +274,7 @@ func TestCapacityWorkerRejectsForeignContainers(t *testing.T) {
 	}
 }
 
-func capacityInspect(t *testing.T, root string, s *Store, m *loadManager, id string) capacityWorker {
+func capacityInspect(t *testing.T, root string, s *Store, m *roomcontrol.Manager, id string) capacityWorker {
 	t.Helper()
 	ctx := t.Context()
 	dir := filepath.Join(root, id)
@@ -281,7 +319,7 @@ func capacityKiB(path, key string) int64 {
 	return -1
 }
 
-func capacitySnapshot(t *testing.T, root string, s *Store, m *loadManager, stage string) map[string]capacityWorker {
+func capacitySnapshot(t *testing.T, root string, s *Store, m *roomcontrol.Manager, stage string) map[string]capacityWorker {
 	t.Helper()
 	views := make(map[string]capacityWorker)
 	var totalRSS, totalPSS, totalCPU, totalRuntime int64
