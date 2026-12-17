@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+package room.v1;
+option go_package = "long/internal/roompb;roompb";
+
+import "room/v1/combat.proto";
+
+// 只在房间私有 Unix 套接字上传输。Go 负责持久化确认，房间禁止访问数据库。
+service Room {
+  rpc Inspect(Owner) returns (RoomStatus);
+  rpc Play(stream Command) returns (stream Result);
+  rpc Drain(Owner) returns (RoomStatus);
+}
+
+message Owner {
+  string room_id = 1;
+  uint64 epoch = 2;
+  string instance_id = 3;
+}
+
+message RoomStatus {
+  Owner owner = 1;
+  bool ready = 2;
+  int64 committed_seq = 3;
+  string boss_id = 4;
+  string version = 5;
+}
+
+message Command {
+  Owner owner = 1;
+  string command_id = 2;
+  string session_id = 3;
+  int64 previous_seq = 4;
+  int64 deadline_ms = 5;
+  CombatInput input = 6;
+  // 恢复或首次进入时携带全量基准。后续由前序确认号推进房间内存。
+  bool restore = 7;
+  int64 last_click_ms = 8;
+  int64 last_combo = 9;
+}
+
+message Result {
+  Owner owner = 1;
+  string command_id = 2;
+  int64 seq = 3;
+  CombatOutput output = 4;
+}
