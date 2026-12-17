@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url'
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const pageSource = readFileSync(path.resolve(currentDir, './TalentBuffDemoPage.vue'), 'utf8')
 const styleSource = readFileSync(path.resolve(currentDir, '../style.css'), 'utf8')
+const demoStyle = readFileSync(path.resolve(currentDir, './TalentBuffDemoPage.css'), 'utf8')
 
 describe('TalentBuffDemoPage 魔法状态演示', () => {
     it('页面包含奥术裂解和魔法进度状态块', () => {
@@ -17,6 +18,6 @@ describe('TalentBuffDemoPage 魔法状态演示', () => {
     it('样式包含魔法状态列表专用皮肤', () => {
         expect(styleSource).toContain('.talent-status-chip--magic')
         expect(styleSource).toContain('.part-progress-panel__bar-fill--magic')
-        expect(styleSource).toContain('.arcane-rupture-panel')
+        expect(demoStyle).toContain('.arcane-rupture-panel')
     })
 })

@@ -1,0 +1,104 @@
+.nickname-form__submit--claimed {
+    color: rgba(255, 255, 255, 0.72);
+    background: rgba(148, 163, 184, 0.28);
+    box-shadow: none;
+}
+
+.task-card__grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 14px;
+}
+
+.task-card__tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 14px;
+}
+
+.task-card__tab {
+    border: 1px solid var(--line-soft);
+    background: var(--panel);
+    color: var(--ink-soft);
+    border-radius: 999px;
+    padding: 8px 14px;
+    font-size: 0.84rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+
+.task-card__tab--active {
+    border-color: var(--accent);
+    background: rgba(245, 158, 11, 0.12);
+    color: var(--ink);
+}
+
+.task-card__item {
+    margin: 0;
+    align-self: stretch;
+}
+
+.task-equipment-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.task-equipment-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.05);
+    font-size: 0.82rem;
+    cursor: default;
+}
+
+.task-equipment-chip__name {
+    font-weight: 700;
+}
+
+.task-equipment-chip__image {
+    width: 40px;
+    height: 40px;
+    object-fit: contain;
+    image-rendering: pixelated;
+    border-radius: 6px;
+}
+
+.task-equipment-chip__rarity {
+    font-size: 0.72rem;
+    padding: 1px 6px;
+    border-radius: 4px;
+}
+
+.task-equipment-chip:hover .task-equipment-tooltip,
+.task-equipment-chip:focus-within .task-equipment-tooltip {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+}
+
+.task-equipment-tooltip {
+    top: auto;
+    bottom: calc(100% + 8px);
+    left: 0;
+}
+
+@media (max-width: 1120px) {
+    .task-card__grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 720px) {
+    .task-card__grid {
+        grid-template-columns: 1fr;
+    }
+}

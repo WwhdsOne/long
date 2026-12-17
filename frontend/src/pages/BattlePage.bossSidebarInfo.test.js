@@ -32,7 +32,7 @@ describe('BattlePage Boss 右侧整合信息', () => {
         expect(styleSource).toContain('.boss-right-summary__stats {')
         expect(styleSource).toContain('.boss-right-summary__drop {')
         expect(styleSource).toContain('.boss-right-summary__drop button {')
-        expect(styleSource).toContain('font-size: 1.28rem;')
+        expect(styleSource).toMatch(/\.boss-right-summary__drop button\s*\{[^}]*text-decoration: underline;/)
     })
 
     it('部位说明补充奥核，并明确该部位只吃魔法伤害', () => {

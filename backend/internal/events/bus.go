@@ -9,6 +9,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"long/internal/core"
+	"long/internal/xlog"
 )
 
 // RedisChangeBus 通过 Redis Pub/Sub 传播实时状态变化。
@@ -72,8 +73,9 @@ func (b *RedisChangeBus) Listen(ctx context.Context, handler func(context.Contex
 			if handler == nil {
 				continue
 			}
-			if err := handler(ctx, change); err != nil {
-				return err
+			if err := handler(ctx, change); err != nil && ctx.Err() == nil {
+				// Redis Pub/Sub 不会重放断线期间的消息。单条业务错误保留订阅，连接错误仍由外层恢复。
+				xlog.L().Warn("实时变更处理失败，继续接收后续消息", xlog.Err(err))
 			}
 		}
 	}

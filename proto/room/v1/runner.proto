@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package room.v1;
+option go_package = "long/internal/roompb;roompb";
+
+import "google/protobuf/empty.proto";
+import "room/v1/room.proto";
+
+// 镜像、命令、资源限制与挂载点由部署端固定，调用者只指定房间身份。
+service Runner {
+  rpc Start(Owner) returns (google.protobuf.Empty);
+  rpc Stop(Owner) returns (google.protobuf.Empty);
+}

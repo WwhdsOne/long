@@ -1,0 +1,162 @@
+.talent-buff-demo-page {
+    min-height: 100vh;
+}
+
+.talent-buff-demo {
+    width: min(1240px, calc(100% - 48px));
+    margin: 0 auto 48px;
+    display: grid;
+    gap: 24px;
+}
+
+.talent-buff-demo__header {
+    padding: 28px 32px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 28px;
+    background: radial-gradient(circle at top left, rgba(108, 255, 203, 0.16), transparent 38%),
+    linear-gradient(145deg, rgba(17, 20, 33, 0.92), rgba(10, 12, 22, 0.96));
+    box-shadow: 0 26px 60px rgba(3, 6, 16, 0.42);
+}
+
+.talent-buff-demo__header h1 {
+    margin: 8px 0 12px;
+}
+
+.talent-buff-demo__copy {
+    margin: 0;
+    max-width: 760px;
+    color: rgba(235, 242, 255, 0.74);
+    line-height: 1.7;
+}
+
+.talent-buff-demo__toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.talent-buff-demo__layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr);
+    gap: 24px;
+    align-items: start;
+}
+
+.talent-buff-demo__preview,
+.talent-buff-demo__controls {
+    min-width: 0;
+}
+
+.talent-buff-demo__panel {
+    display: grid;
+    gap: 16px;
+    min-height: 620px;
+    padding: 28px;
+    border-radius: 32px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: linear-gradient(180deg, rgba(22, 26, 42, 0.96), rgba(11, 14, 26, 0.96)),
+    radial-gradient(circle at top, rgba(108, 255, 203, 0.08), transparent 45%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 30px 60px rgba(0, 0, 0, 0.34);
+    align-content: start;
+}
+
+.talent-buff-demo__controls {
+    display: grid;
+    gap: 16px;
+}
+
+.talent-buff-demo__card {
+    display: grid;
+    gap: 12px;
+    padding: 22px;
+    border-radius: 24px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: linear-gradient(180deg, rgba(17, 19, 30, 0.96), rgba(8, 10, 18, 0.98));
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.24);
+}
+
+.talent-buff-demo__card strong {
+    font-size: 1rem;
+}
+
+.arcane-rupture-panel {
+    display: grid;
+    gap: 10px;
+    padding: 14px 16px;
+    border-radius: 18px;
+    border: 1px solid rgba(96, 165, 250, 0.24);
+    background: linear-gradient(135deg, rgba(22, 30, 58, 0.96), rgba(34, 18, 67, 0.94));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.arcane-rupture-panel__title {
+    font-size: 0.78rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: #dbeafe;
+}
+
+.arcane-rupture-panel__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 0.68rem;
+    color: #bfdbfe;
+    font-variant-numeric: tabular-nums;
+}
+
+.arcane-rupture-panel__badge {
+    justify-self: start;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.18);
+    border: 1px solid rgba(96, 165, 250, 0.34);
+    color: #e0f2fe;
+    font-size: 0.66rem;
+    font-weight: 700;
+}
+
+.arcane-rupture-panel__badge--cooldown {
+    background: rgba(148, 163, 184, 0.14);
+    border-color: rgba(148, 163, 184, 0.28);
+    color: #cbd5e1;
+}
+
+.arcane-rupture-panel__bar {
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.82);
+    overflow: hidden;
+}
+
+.arcane-rupture-panel__bar-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #38bdf8, #8b5cf6);
+    box-shadow: 0 0 10px rgba(96, 165, 250, 0.4);
+}
+
+.arcane-rupture-panel__bar-fill--cooldown {
+    background: linear-gradient(90deg, #64748b, #cbd5e1);
+    box-shadow: none;
+}
+
+.talent-buff-demo__card--note span {
+    color: rgba(235, 242, 255, 0.78);
+    font-size: 0.95rem;
+}
+
+@media (max-width: 960px) {
+    .talent-buff-demo {
+        width: min(100% - 24px, 1240px);
+    }
+
+    .talent-buff-demo__layout {
+        grid-template-columns: 1fr;
+    }
+
+    .talent-buff-demo__panel {
+        min-height: auto;
+    }
+}

@@ -42,6 +42,7 @@ type AccessLogEntry struct {
 }
 
 var globalLogger = zap.NewNop()
+var runtimeLevel = zap.NewAtomicLevel()
 var systemLogHook func(zapcore.Entry) error
 
 // Init 初始化并替换全局日志器。
@@ -72,8 +73,14 @@ func Init(cfg Config) (*zap.Logger, error) {
 	logger = logger.WithOptions(CoreWithUUID())
 
 	globalLogger = logger
+	runtimeLevel = loggerConfig.Level
 	zap.ReplaceGlobals(logger)
 	return logger, nil
+}
+
+// SetRuntimeLevel 保留已有日志器、上下文和落库钩子，只原子调整下一条日志的过滤等级。
+func SetRuntimeLevel(level string) {
+	runtimeLevel.SetLevel(parseLevel(level))
 }
 
 // L 返回当前全局日志器。

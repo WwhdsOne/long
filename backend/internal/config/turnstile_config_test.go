@@ -5,9 +5,8 @@ import "testing"
 func TestValidateAllowsMissingTurnstileKeysWhenDisabled(t *testing.T) {
 	cfg := validConfigForTest()
 	cfg.Turnstile = TurnstileConfig{
-		Enabled:                   false,
-		PurchaseStaminaSampleRate: 0.5,
-		VerifyTimeoutMS:           3000,
+		Enabled:         false,
+		VerifyTimeoutMS: 3000,
 	}
 
 	if err := validate(cfg); err != nil {
@@ -36,20 +35,6 @@ func TestValidateRequiresTurnstileFieldsWhenEnabled(t *testing.T) {
 			wantErr: "turnstile.secret_key is required when turnstile is enabled",
 		},
 		{
-			name: "sample rate too small",
-			mutate: func(cfg *Config) {
-				cfg.Turnstile.PurchaseStaminaSampleRate = -0.1
-			},
-			wantErr: "turnstile.purchase_stamina_sample_rate must be between 0 and 1",
-		},
-		{
-			name: "sample rate too large",
-			mutate: func(cfg *Config) {
-				cfg.Turnstile.PurchaseStaminaSampleRate = 1.1
-			},
-			wantErr: "turnstile.purchase_stamina_sample_rate must be between 0 and 1",
-		},
-		{
 			name: "verify timeout",
 			mutate: func(cfg *Config) {
 				cfg.Turnstile.VerifyTimeoutMS = 0
@@ -62,11 +47,10 @@ func TestValidateRequiresTurnstileFieldsWhenEnabled(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := validConfigForTest()
 			cfg.Turnstile = TurnstileConfig{
-				Enabled:                   true,
-				SiteKey:                   "site-key",
-				SecretKey:                 "secret-key",
-				PurchaseStaminaSampleRate: 0.5,
-				VerifyTimeoutMS:           3000,
+				Enabled:         true,
+				SiteKey:         "site-key",
+				SecretKey:       "secret-key",
+				VerifyTimeoutMS: 3000,
 			}
 			tt.mutate(&cfg)
 

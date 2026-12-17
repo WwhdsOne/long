@@ -111,6 +111,11 @@ func (s *Store) PurchaseShopItem(ctx context.Context, nickname string, itemID st
 		return UserState{}, err
 	}
 
+	change, err := s.beginAssetWrite(ctx, normalizedNickname)
+	if err != nil {
+		return UserState{}, err
+	}
+	change.cosmetic, change.shopItem = true, item.ItemID
 	owned, err := s.client.SIsMember(ctx, s.ownedBattleClickSkinsKey(normalizedNickname), item.ItemID).Result()
 	if err != nil {
 		return UserState{}, err
@@ -140,7 +145,7 @@ func (s *Store) PurchaseShopItem(ctx context.Context, nickname string, itemID st
 		Score:  float64(nowUnix),
 		Member: normalizedNickname,
 	})
-	if _, err := pipe.Exec(ctx); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, change); err != nil {
 		return UserState{}, err
 	}
 

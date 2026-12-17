@@ -186,6 +186,24 @@ describe('mergeBossState', () => {
 })
 
 describe('applyBossPartStateDeltas', () => {
+    it('同格连击依次合并，重复回执原样返回，其他格子保持引用', () => {
+        const boss = {
+            id: 'a', status: 'active', currentHp: '9007199254740998',
+            parts: [{x: 2, y: 3, currentHp: '5', alive: true}, {x: 0, y: 0, currentHp: '9007199254740993', alive: true}],
+        }
+        const layout = {parts: boss.parts}
+        const deltas = [
+            {x: 0, y: 0, beforeHp: '9007199254740993', afterHp: 12},
+            {x: 0, y: 0, beforeHp: 12, afterHp: 0},
+        ]
+        const updated = applyBossPartStateDeltas(boss, deltas, layout)
+        expect(updated.parts[1]).toMatchObject({currentHp: '0', alive: false})
+        expect(updated.currentHp).toBe('5')
+        expect(updated.parts[0]).toBe(boss.parts[0])
+        expect(boss.parts[1].currentHp).toBe('9007199254740993')
+        expect(applyBossPartStateDeltas(updated, deltas, layout)).toBe(updated)
+    })
+
     it('click_ack 的部位增量会同步部位血量和 Boss 总血量', () => {
         const current = {
             id: 'boss-1',
@@ -266,6 +284,80 @@ describe('applyBossPartStateDeltas', () => {
 })
 
 describe('Boss Delta 状态机', () => {
+    function initialState() {
+        const bossStatic = {
+            roomId: '1', maxHp: '9007199254740999',
+            parts: [{x: 4, y: 4, maxHp: '6'}, {x: 0, y: 0, maxHp: '9007199254740993'}],
+        }
+        const boss = buildBossStateFromSnapshot({
+            bossId: 'a', bossStatic, bossRuntime: {status: 'active', currentHp: bossStatic.maxHp},
+        })
+        return {bossStaticById: {a: bossStatic}, bossVersion: '9007199254740992', boss}
+    }
+
+    it('跨安全整数边界按版本逐个接收，只复制有变化的格子且不修改旧状态', () => {
+        const current = initialState()
+        const frame = {
+            roomId: '1', bossId: 'a', bossVersion: '9007199254740993',
+            bossRuntime: {status: 'active', currentHp: '9007199254740998', parts: [
+                {x: 0, y: 0, currentHp: '9007199254740992', alive: true},
+            ]},
+        }
+        const next = applyBossDeltaMessage(current, frame)
+        expect(next.shouldSync).toBe(false)
+        expect(next.bossVersion).toBe(frame.bossVersion)
+        expect(next.boss.currentHp).toBe(frame.bossRuntime.currentHp)
+        expect(next.boss.parts[0]).toBe(current.boss.parts[0])
+        expect(next.boss.parts[1].currentHp).toBe('9007199254740992')
+        expect(current.boss.parts[1].currentHp).toBe('9007199254740993')
+        expect(applyBossDeltaMessage(next, frame).boss).toBe(next.boss)
+        expect(applyBossDeltaMessage(current, {...frame, bossVersion: '9007199254740994'}).shouldSync).toBe(true)
+        expect(applyBossDeltaMessage(current, {...frame, roomId: '2'}).boss).toBe(current.boss)
+    })
+
+    it('0 版本可建立基准，击杀状态与零血量覆盖活动状态', () => {
+        const current = {...initialState(), bossVersion: 0}
+        const next = applyBossDeltaMessage(current, {
+            roomId: '1', bossId: 'a', bossVersion: 1,
+            bossRuntime: {status: 'defeated', currentHp: 0, defeatedAt: 123, parts: [
+                {x: 4, y: 4, currentHp: 0, alive: false},
+                {x: 0, y: 0, currentHp: 0, alive: false},
+            ]},
+        })
+        expect(next.boss).toMatchObject({status: 'defeated', currentHp: '0', defeatedAt: 123})
+        expect(next.boss.parts.every((part) => !part.alive && part.currentHp === '0')).toBe(true)
+    })
+
+    it('V2 补丁核对基准后允许合并跳号，错误代次、错误位置和不完整全量不能覆盖现有状态', () => {
+        const current = {...initialState(), bossVersion: 2, epoch: 3}
+        const frame = {
+            roomId: '1', bossId: 'a', bossVersion: 8, baseVersion: 2, full: false, epoch: 3,
+            bossRuntime: {status: 'active', currentHp: '9007199254740993', parts: [
+                {x: 4, y: 4, currentHp: 0, alive: false},
+            ]},
+        }
+        const next = applyBossDeltaMessage(current, frame)
+        expect(next.bossVersion).toBe(8)
+        expect(next.boss.parts[0].alive).toBe(false)
+        expect(applyBossDeltaMessage(current, {...frame, epoch: 2}).boss).toBe(current.boss)
+        for (const override of [
+            {baseVersion: 3}, {epoch: 4}, {full: true},
+            {bossRuntime: {...frame.bossRuntime, parts: [{x: 3, y: 4, currentHp: 0, alive: false}]}},
+        ]) {
+            expect(applyBossDeltaMessage(current, {...frame, ...override})).toMatchObject({
+                shouldSync: true, bossVersion: 2, boss: current.boss,
+            })
+        }
+        const replaced = applyBossDeltaMessage(next, {
+            ...frame, bossVersion: 1, full: true, epoch: 4,
+            bossRuntime: {status: 'active', currentHp: current.boss.currentHp, parts: current.boss.parts},
+        })
+        expect(replaced.shouldSync).toBe(false)
+        expect(replaced.epoch).toBe(4)
+        expect(replaced.boss.parts[0].alive).toBe(true)
+        expect(replaced.bossVersion).toBe(1)
+    })
+
     it('snapshot 会把静态态与运行态合并成完整 Boss 基线', () => {
         expect(buildBossStateFromSnapshot({
             bossId: 'boss-1',

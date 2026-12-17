@@ -1,0 +1,198 @@
+syntax = "proto3";
+
+package room.v1;
+option go_package = "long/internal/roompb;roompb";
+
+// 仅由权威服组装，时间与随机种子在命令重试时保持不变。
+message CombatInput {
+  string boss_id = 1;
+  int64 max_hp = 2;
+  int64 current_hp = 3;
+  repeated CombatPart parts = 4;
+  int32 target = 5;
+  int64 combo_count = 6;
+  int64 click_count = 7;
+  bool critical = 8;
+  CombatStats stats = 9;
+  CombatRules rules = 10;
+  CombatState state = 11;
+  int64 now_ms = 12;
+  fixed64 seed = 13;
+  bool bleed_tick = 14;
+  double critical_rate = 15;
+  bool roll_critical = 16;
+}
+
+// 返回的每笔伤害都带有顺序和前后血量，供 Go 校验。
+message CombatOutput {
+  int64 damage = 1;
+  bool critical = 2;
+  string damage_type = 3;
+  repeated CombatDelta deltas = 4;
+  repeated CombatEvent events = 5;
+  CombatState state = 6;
+  bool defeated = 7;
+  bool changed = 8;
+  int64 current_hp = 9;
+  int64 combo_count = 10;
+}
+
+message CombatPart {
+  int32 x = 1;
+  int32 y = 2;
+  string kind = 3;
+  bool magic_only = 4;
+  int64 current_hp = 5;
+  int64 armor = 6;
+  int64 max_hp = 7;
+}
+
+message CombatDelta {
+  int32 index = 1;
+  int64 damage = 2;
+  int64 before_hp = 3;
+  int64 after_hp = 4;
+}
+
+message CombatEvent {
+  string talent_id = 1;
+  string name = 2;
+  string effect_type = 3;
+  int64 extra_damage = 4;
+  string message = 5;
+  int32 part_x = 6;
+  int32 part_y = 7;
+}
+
+message CombatStats {
+  int64 attack_power = 1;
+  double armor_pen_percent = 2;
+  double crit_damage_multiplier = 3;
+  double all_damage_amplify = 4;
+  double magic_proc_rate = 5;
+  double part_type_damage_soft = 6;
+  double part_type_damage_heavy = 7;
+  double part_type_damage_weak = 8;
+  double per_part_damage_percent = 9;
+  double low_hp_multiplier = 10;
+  double low_hp_threshold = 11;
+}
+
+// 由 Go 把装备与天赋等级编译为数值。未开启的天赋触发阈值为零。
+message CombatRules {
+  NormalRules normal = 1;
+  ArmorRules armor = 2;
+  CritRules crit = 3;
+  MagicRules magic = 4;
+}
+
+message NormalRules {
+  int64 trigger_count = 1;
+  int64 extra_hits = 2;
+  double chase_ratio = 3;
+  double retain_percent = 4;
+  int64 silver_storm_duration = 5;
+  double silver_storm_damage_ratio = 6;
+}
+
+message ArmorRules {
+  int64 collapse_trigger = 1;
+  int64 collapse_duration = 2;
+  int64 auto_strike_trigger = 3;
+  double auto_strike_ratio = 4;
+  double collapse_amp = 5;
+  int64 ultimate_trigger = 6;
+  double ultimate_damage_ratio = 7;
+  int64 ultimate_cooldown = 8;
+}
+
+message CritRules {
+  int32 omen_per_weak_crit = 1;
+  double skinner_chance = 2;
+  int64 skinner_duration = 3;
+  int64 skinner_cooldown = 4;
+  double omen_kill_threshold = 5;
+  double omen_kill_dmg_per_omen = 6;
+  double omen_resonate_per_omen = 7;
+  repeated int32 omen_reap_thresholds = 8;
+  repeated double omen_reap_damage_mults = 9;
+  double bleed_ratio = 10;
+  int64 bleed_duration = 11;
+  double weakspot_insight_mult = 12;
+  int32 final_cut_omen_trigger = 13;
+  double final_cut_damage_ratio = 14;
+  double doom_mark_threshold = 15;
+  int32 doom_mark_count = 16;
+  int32 doom_omen_per_mark = 17;
+}
+
+message MagicRules {
+  double damage_multiplier = 1;
+  double main_ratio = 2;
+  double splash_ratio = 3;
+  double splash_multiplier = 4;
+  double armor_blunt_percent = 5;
+  int64 echo_required_hits = 6;
+  int64 echo_cooldown_sec = 7;
+  int64 ultimate_trigger_count = 8;
+  double ultimate_main_ratio = 9;
+  double ultimate_splash_share = 10;
+  int64 ultimate_cooldown_sec = 11;
+}
+
+// 单个玩家在本场 Boss 的战斗状态。键采用 x-y，时间单位沿用持久化定义。
+message CombatBleed {
+  int64 started_at_ms = 1;
+  int64 next_tick_at_ms = 2;
+  int64 ends_at_ms = 3;
+  int64 duration_ms = 4;
+  int64 tick_interval_ms = 5;
+  int64 total_ticks = 6;
+  int64 applied_ticks = 7;
+  int64 total_damage = 8;
+  int64 applied_damage = 9;
+}
+
+message CombatState {
+  int32 omen_stacks = 1;
+  map<string, CombatBleed> bleeds = 2;
+  repeated int32 collapse_parts = 3;
+  int64 collapse_ends_at = 4;
+  int64 collapse_duration = 5;
+  repeated int32 doom_marks = 6;
+  bool has_triggered_doom = 7;
+  map<string, int64> doom_mark_cum_damage = 8;
+  int32 silver_storm_remaining = 9;
+  int64 silver_storm_ends_at = 10;
+  bool silver_storm_active = 11;
+  string auto_strike_target_part = 12;
+  int64 auto_strike_combo_count = 13;
+  int64 auto_strike_expires_at = 14;
+  int64 last_final_cut_at = 15;
+  map<string, int64> judgment_day_used = 16;
+  int64 judgment_day_cooldown_sec = 17;
+  map<string, int64> part_heavy_click_count = 18;
+  map<string, int64> part_judgment_day_count = 19;
+  map<string, int64> part_retained_clicks = 20;
+  map<string, int64> part_storm_combo_count = 21;
+  map<string, int64> skinner_parts = 22;
+  map<string, int64> skinner_duration_by_part = 23;
+  int64 skinner_cooldown_ends_at = 24;
+  int64 skinner_cooldown_duration = 25;
+  int64 normal_trigger_count = 26;
+  int64 armor_trigger_count = 27;
+  int64 judgment_day_trigger_count = 28;
+  int64 auto_strike_trigger_count = 29;
+  int64 auto_strike_window_sec = 30;
+  string magic_echo_target_part = 31;
+  int64 magic_echo_stacks = 32;
+  int64 magic_echo_expires_at = 33;
+  int64 magic_echo_cooldown_ends_at = 34;
+  int64 magic_echo_window_sec = 35;
+  int64 magic_echo_required_hits = 36;
+  int64 magic_echo_cooldown_sec = 37;
+  int64 magic_ultimate_trigger = 38;
+  int64 magic_ultimate_cooldown = 39;
+  int64 magic_ultimate_cooldown_at = 40;
+  map<string, int64> part_magic_trigger_count = 41;
+}

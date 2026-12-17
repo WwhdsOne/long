@@ -5,7 +5,9 @@ import (
 	"io/fs"
 	"mime"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
@@ -23,90 +25,156 @@ func registerRealtimeRoutes(router route.IRouter, options Options) {
 	}
 }
 
+// Vite 文件名带内容哈希。每个实际用到的版本只从嵌入资源读取一次。
+type builtAsset struct {
+	contentType string
+	raw, br, gz func() ([]byte, error)
+}
+
+func builtAssets(root fs.FS) map[string]builtAsset {
+	files, _ := fs.ReadDir(root, "assets")
+	assets := make(map[string]builtAsset)
+	read := func(path string) func() ([]byte, error) {
+		return sync.OnceValues(func() ([]byte, error) { return fs.ReadFile(root, path) })
+	}
+	for _, file := range files {
+		path := "assets/" + file.Name()
+		ext := filepath.Ext(path)
+		if file.IsDir() || ext == ".gz" || ext == ".br" {
+			continue
+		}
+		asset := builtAsset{contentType: mime.TypeByExtension(ext), raw: read(path)}
+		if ext == ".js" || ext == ".css" {
+			asset.br, asset.gz = read(path+".br"), read(path+".gz")
+		}
+		assets["/"+path] = asset
+	}
+	return assets
+}
+
+func assetEncoding(header string) string {
+	br, gz, wildcard, identity := -1.0, -1.0, -1.0, -1.0
+	for entry := range strings.SplitSeq(header, ",") {
+		name, param, hasQ := strings.Cut(entry, ";")
+		q := 1.0
+		if hasQ {
+			k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+			value, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if !ok || !strings.EqualFold(strings.TrimSpace(k), "q") || err != nil || !(value >= 0 && value <= 1) {
+				value = 0
+			}
+			q = value
+		}
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "br":
+			br = q
+		case "gzip":
+			gz = q
+		case "identity":
+			identity = q
+		case "*":
+			wildcard = q
+		}
+	}
+	if br < 0 {
+		br = wildcard
+	}
+	if gz < 0 {
+		gz = wildcard
+	}
+	if identity > max(br, gz, 0) {
+		return ""
+	}
+	if br > 0 && br >= gz {
+		return "br"
+	}
+	if gz > 0 {
+		return "gzip"
+	}
+	if identity == 0 || identity < 0 && wildcard == 0 {
+		return "none"
+	}
+	return ""
+}
+
+func (a builtAsset) serve(c *app.RequestContext) {
+	if a.raw == nil {
+		c.AbortWithStatus(consts.StatusNotFound)
+		return
+	}
+	read := a.raw
+	encoding := ""
+	if a.br != nil {
+		c.Header("Vary", "Accept-Encoding")
+		encoding = assetEncoding(c.Request.Header.Get("Accept-Encoding"))
+		switch encoding {
+		case "br":
+			read = a.br
+		case "gzip":
+			read = a.gz
+		case "none":
+			c.AbortWithStatus(consts.StatusNotAcceptable)
+			return
+		}
+	}
+	data, err := read()
+	if err != nil {
+		c.AbortWithStatus(consts.StatusNotFound)
+		return
+	}
+	if encoding != "" {
+		c.Header("Content-Encoding", encoding)
+	}
+	c.Header("Content-Type", a.contentType)
+	c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	c.Response.SetBodyRaw(data)
+}
+
 func registerStaticRoutes(engine *route.Engine, _ Options) {
-	publicFS, err := fs.Sub(publicfs.FS, "public")
+	root, err := fs.Sub(publicfs.FS, "public")
 	if err != nil {
 		return
 	}
-
-	// 显式为内嵌的静态文件注册路由，确保不走 NoRoute 链路
-	serveFile := func(path string) app.HandlerFunc {
-		return func(_ context.Context, c *app.RequestContext) {
-			data, err := fs.ReadFile(publicFS, path)
+	assets := builtAssets(root)
+	index, _ := fs.ReadFile(root, "index.html")
+	page := func(_ context.Context, c *app.RequestContext) {
+		if len(index) == 0 {
+			c.AbortWithStatus(consts.StatusNotFound)
+			return
+		}
+		c.Header("Content-Type", "text/html; charset=utf-8")
+		c.Header("Cache-Control", "no-cache")
+		c.Response.SetBodyRaw(index)
+	}
+	engine.GET("/", page)
+	serve := func(ctx context.Context, c *app.RequestContext) {
+		path := string(c.Path())
+		switch {
+		case strings.HasPrefix(path, "/assets/"):
+			assets[path].serve(c)
+		case strings.HasPrefix(path, "/api/"), path == "/api", strings.HasPrefix(path, "/debug/pprof"):
+			c.AbortWithStatus(consts.StatusNotFound)
+		case path == "/index.html":
+			page(ctx, c)
+		default:
+			name := strings.TrimPrefix(path, "/")
+			if !fs.ValidPath(name) || filepath.Ext(name) == "" {
+				page(ctx, c)
+				return
+			}
+			data, err := fs.ReadFile(root, name)
 			if err != nil {
 				c.AbortWithStatus(consts.StatusNotFound)
 				return
 			}
-			ext := filepath.Ext(path)
-			if ct := mime.TypeByExtension(ext); ct != "" {
-				c.Response.Header.Set("Content-Type", ct)
-			}
-			c.Write(data)
+			c.Header("Content-Type", mime.TypeByExtension(filepath.Ext(name)))
+			c.Response.SetBodyRaw(data)
 		}
 	}
-
-	// 根路径和独立文件用精确路由
-	engine.GET("/", func(_ context.Context, c *app.RequestContext) {
-		data, err := fs.ReadFile(publicFS, "index.html")
-		if err != nil {
-			c.AbortWithStatus(consts.StatusNotFound)
-			return
-		}
-		c.Response.Header.Set("Content-Type", "text/html; charset=utf-8")
-		c.Write(data)
-	})
-	engine.GET("/favicon.svg", serveFile("favicon.svg"))
-	engine.GET("/icons.svg", serveFile("icons.svg"))
-
-	// /assets、/images、/effects 等目录用通配路由
-	engine.GET("/*filepath", func(_ context.Context, c *app.RequestContext) {
-		path := string(c.Param("filepath"))
-
-		if strings.HasPrefix(path, "/api/") || path == "/api" {
-			c.AbortWithStatus(consts.StatusNotFound)
-			return
-		}
-
-		cleanedPath := strings.TrimPrefix(filepath.Clean(path), "/")
-		if cleanedPath == "" {
-			c.Redirect(consts.StatusMovedPermanently, []byte("/"))
-			return
-		}
-
-		if data, err := fs.ReadFile(publicFS, cleanedPath); err == nil {
-			ext := filepath.Ext(cleanedPath)
-			if ct := mime.TypeByExtension(ext); ct != "" {
-				c.Response.Header.Set("Content-Type", ct)
-			}
-			c.Write(data)
-			return
-		}
-
-		// SPA fallback
-		if data, err := fs.ReadFile(publicFS, "index.html"); err == nil {
-			c.Response.Header.Set("Content-Type", "text/html; charset=utf-8")
-			c.Write(data)
-			return
-		}
-
-		c.AbortWithStatus(consts.StatusNotFound)
-	})
-
-	// NoRoute 兜底：非 GET 请求或无匹配时
+	engine.GET("/*filepath", serve)
+	engine.HEAD("/", page)
+	engine.HEAD("/*filepath", serve)
 	engine.NoRoute(func(_ context.Context, c *app.RequestContext) {
-		path := string(c.Path())
-
-		if strings.HasPrefix(path, "/api") && path != "/api" {
-			c.AbortWithStatus(consts.StatusNotFound)
-			return
-		}
-
-		if data, err := fs.ReadFile(publicFS, "index.html"); err == nil {
-			c.Response.Header.Set("Content-Type", "text/html; charset=utf-8")
-			c.Write(data)
-			return
-		}
-
 		c.AbortWithStatus(consts.StatusNotFound)
 	})
 }

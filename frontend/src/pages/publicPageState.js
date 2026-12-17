@@ -1,20 +1,19 @@
-import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
+import {computed, onBeforeUnmount, onMounted, ref, shallowRef} from 'vue'
 
-import {applyBossDeltaMessage, applyBossPartStateDeltas, buildBossStateFromSnapshot, mergeBossState} from '../utils/bossState'
+import {applyBossDeltaMessage, applyBossPartStateDeltas, buildBossStateFromSnapshot, exactCounter, incrementCounter, mergeBossState} from '../utils/bossState'
 import {ratioPercent} from '../utils/formatNumber'
 import {formatDropRate} from '../utils/buttonBoard'
 import {mergeClickFallbackState} from '../utils/clickResponse'
 import {formatRarityLabel, getRarityClassName, splitEquipmentName} from '../utils/rarity'
 import {EQUIPMENT_SLOTS, normalizeLoadout} from '../utils/equipmentSlots'
 import {createRealtimeTransport} from '../utils/realtimeTransport'
+import {createBattleSession} from '../utils/battleSession'
 import {playBattlePartSound, playBattleTriggerSound, playUiActionSound} from '../utils/soundEffects'
 
 const ANNOUNCEMENT_READ_KEY = 'vote-wall-announcement-read'
 const ANNOUNCEMENT_CACHE_KEY = 'vote-wall-announcement-cache'
-const AUTO_CLICK_RATE_LABEL = '每秒固定 3 次'
 const EQUIPMENT_ENHANCE_COST = 10
 const GROWTH_FORMULA_TEXT = '点击 / 暴击单次成长 = ceil((当前点击 + 当前暴击 + 当前暴击率) / 4)，至少 +1'
-const AFK_HEARTBEAT_INTERVAL_MS = 15000
 const TASK_POLL_INTERVAL_MS = 10000
 const DAMAGE_PRIORITY = ['doomsday', 'judgement', 'weakCritical', 'critical', 'trueDamage', 'magic', 'pursuit', 'heavy', 'physicalInvalid', 'normal']
 const PERSISTENT_TALENT_EFFECT_TYPES = new Set(['magic_starfall', 'judgment_day', 'final_cut', 'silver_storm'])
@@ -147,10 +146,10 @@ const hallLeaderboardLoading = ref(false)
 const hallLeaderboardError = ref('')
 const hallLeaderboardPage = ref(0)
 const hallLeaderboardLoadedRoomId = ref('')
-const boss = ref(null)
-const bossStaticById = ref({})
+const boss = shallowRef(null)
+const bossStaticById = shallowRef({})
 const bossVersion = ref(0)
-const currentRoomId = ref('1')
+let bossEpoch = 0
 const rooms = ref([])
 const roomSwitching = ref(false)
 const roomError = ref('')
@@ -173,7 +172,6 @@ const bossLeaderboardCountValue = ref(-1)
 const inventory = ref([])
 const tasks = ref([])
 const hasClaimableTasks = computed(() => tasks.value.some((item) => Boolean(item?.canClaim)))
-const currentRoom = computed(() => rooms.value.find((item) => item.id === currentRoomId.value) || null)
 const loadout = ref(emptyLoadout())
 const combatStats = ref(defaultCombatStats())
 const recentRewards = ref([])
@@ -184,7 +182,7 @@ const passwordDraft = ref('')
 const loading = ref(true)
 const syncing = ref(false)
 const errorMessage = ref('')
-const pendingKeys = ref(new Set())
+const pendingKeys = shallowRef(new Set())
 const actioningItemId = ref('')
 const inscriptionStones = ref(0)
 const lastUpdatedAt = ref('')
@@ -209,42 +207,11 @@ function defaultTalentVisualState() {
     }
 }
 
-function defaultStaminaState() {
-    return {
-        current: 50,
-        maxLevel: 0,
-        max: 50,
-        clickProgress: 0,
-        nextRecoverAt: 0,
-        dailyFullBuyCount: 0,
-        nextFullBuyPrice: 200000,
-        nextCapUpgradeCost: 1000,
-        riskBanUntil: 0,
-    }
-}
-
-function normalizeStaminaState(payload) {
-    const base = defaultStaminaState()
-    if (!payload || typeof payload !== 'object') {
-        return base
-    }
-    return {
-        current: Math.max(0, Number(payload.current ?? base.current)),
-        maxLevel: Math.max(0, Number(payload.maxLevel ?? base.maxLevel)),
-        max: Math.max(1, Number(payload.max ?? base.max)),
-        clickProgress: Math.max(0, Number(payload.clickProgress ?? base.clickProgress)),
-        nextRecoverAt: Math.max(0, Number(payload.nextRecoverAt ?? base.nextRecoverAt)),
-        dailyFullBuyCount: Math.max(0, Number(payload.dailyFullBuyCount ?? base.dailyFullBuyCount)),
-        nextFullBuyPrice: Math.max(0, Number(payload.nextFullBuyPrice ?? base.nextFullBuyPrice)),
-        nextCapUpgradeCost: Math.max(0, Number(payload.nextCapUpgradeCost ?? base.nextCapUpgradeCost)),
-        riskBanUntil: Math.max(0, Number(payload.riskBanUntil ?? base.riskBanUntil)),
-    }
-}
-
-const damageBursts = ref({})
-const bleedBursts = ref({})
-const talentTriggerFeed = ref([])
-const bleedTriggerFeed = ref([])
+// 浮字、粒子和触发记录始终整批替换，无需为每个粒子创建响应式代理。
+const damageBursts = shallowRef({})
+const bleedBursts = shallowRef({})
+const talentTriggerFeed = shallowRef([])
+const bleedTriggerFeed = shallowRef([])
 const damageStageFx = ref({
     shake: false,
     flash: false,
@@ -820,31 +787,48 @@ const loadingMessages = ref(false)
 const postingMessage = ref(false)
 const messageDraft = ref('')
 const messageError = ref('')
-const autoClickEnabled = ref(false)
-const autoClickTargetKey = ref('')
 const shopItems = ref([])
 const loadingShopItems = ref(false)
 const gold = ref(0)
 const stones = ref(0)
 const talentPoints = ref(0)
-const stamina = ref(defaultStaminaState())
 const equippedBattleClickSkinId = ref('')
 const equippedBattleClickCursorImagePath = ref('')
-const afkSettlement = ref(null)
 const rewardModal = ref(null)
 const currentPublicPage = ref(resolvePublicPage(window.location.pathname))
 
+let roomRequest = 0
 let realtimeTransport
+const websocketReady = ref(false)
+const currentRoomId = computed(() => battle.session.value?.roomId || 'hall')
+const currentRoom = computed(() => rooms.value.find((item) => item.id === currentRoomId.value) || null)
+const cycleEnabled = computed(() => currentRoom.value?.cycleEnabled !== false)
+const battle = createBattleSession({
+    nickname,
+    cycleEnabled,
+    onChange: handleBattleChange,
+    onLoginRequired() {
+        websocketReady.value = false
+        realtimeTransport?.close()
+        realtimeTransport = undefined
+        clearPendingClicks()
+        stopTaskPolling()
+    },
+})
+const battleLocked = computed(() => roomSwitching.value || battle.locked.value)
+const canAttack = computed(() => {
+    const session = battle.session.value
+    return websocketReady.value && battle.ready.value && !roomSwitching.value && session?.phase === 'fighting' &&
+        boss.value?.status === 'active' && boss.value.id === session.bossId
+})
 let lastBossResourceVersion = ''
 const burstTimers = new Map()
 const stageFxTimers = new Map()
 const burstFrameOffsets = new Map()
-const pendingClickSources = new Map()
 let rewardSignatureReady = false
 let lastRecentRewardSignature = ''
 let lastKnownGold = 0
 let lastKnownStones = 0
-let presenceHeartbeatTimer = 0
 let talentTickTimer = 0
 
 const totalVotes = computed(() => buttonTotalVotes.value)
@@ -856,6 +840,7 @@ const syncLabel = computed(() => {
     if (!liveConnected.value) {
         return '正在重连'
     }
+    if (!websocketReady.value) return '只读连接 · 正在恢复战斗'
     return onlineCount.value !== null ? `${onlineCount.value} 人在线` : '已连接'
 })
 const isLoggedIn = computed(() => nickname.value !== '')
@@ -868,12 +853,7 @@ const myRank = computed(() => {
     const matched = leaderboard.value.find((entry) => entry.nickname === nickname.value)
     return matched?.rank ?? null
 })
-const myBossDamage = computed(() => {
-    if (Number.isFinite(myBossDamageValue.value)) {
-        return myBossDamageValue.value
-    }
-    return myBossStats.value?.damage ?? 0
-})
+const myBossDamage = computed(() => myBossDamageValue.value ?? myBossStats.value?.damage ?? 0)
 const bossLeaderboardCount = computed(() => {
     if (Number.isFinite(bossLeaderboardCountValue.value) && bossLeaderboardCountValue.value >= 0) {
         return bossLeaderboardCountValue.value
@@ -896,20 +876,45 @@ function setRoomSwitchCooldown(remainingSeconds) {
 }
 
 function applyRoomState(payload) {
-    currentRoomId.value = String(payload?.currentRoomId || currentRoomId.value || '1')
-    rooms.value = Array.isArray(payload?.rooms) ? payload.rooms : []
+    if (Array.isArray(payload?.rooms)) rooms.value = payload.rooms
     setRoomSwitchCooldown(payload?.cooldownRemainingSeconds ?? payload?.switchCooldownRemainingSeconds ?? 0)
-    roomError.value = ''
 }
 
-const canStartAutoClick = computed(() => isLoggedIn.value && Boolean(autoClickTargetKey.value))
-const autoClickStatus = computed(() => {
-    void autoClickEnabled.value
-    void autoClickTargetKey.value
-    void canStartAutoClick.value
-    void AUTO_CLICK_RATE_LABEL
-    return '旧版挂机开关已下线，现改为离页自动挂机。'
-})
+function observeRoomChange(roomId) {
+    if (!roomId || roomId === currentRoomId.value) return false
+    if (!roomSwitching.value) void battle.refresh()
+    return true
+}
+
+function handleBattleChange(next, previous) {
+    if (next?.sessionId !== previous?.sessionId || next?.bossId !== previous?.bossId) {
+        clearPendingClicks()
+        clearComboState()
+        clearTalentVisualState()
+        talentCombatState.value = null
+        if (!next || boss.value?.id !== next.bossId) {
+            boss.value = null
+            bossVersion.value = 0
+            bossEpoch = 0
+            bossStaticById.value = {}
+        }
+        if (!roomSwitching.value && (realtimeTransport || nickname.value && battle.ready.value && !loading.value)) {
+            connectRealtime()
+            if (!next || !currentRoom.value) void loadRooms()
+        }
+        if (!next) {
+            void loadPlayerProfile().catch(() => {})
+            void loadTasks().catch(() => {})
+        }
+    }
+}
+
+function blockBattleChange() {
+    if (!battleLocked.value) return false
+    errorMessage.value = '战斗配置已锁定。请在击败 Boss 后选择退出，再修改配置或领取任务奖励。'
+    return true
+}
+
 const bossStatusLabel = computed(() => {
     if (!boss.value) {
         return '休战中'
@@ -1142,15 +1147,6 @@ async function loadPlayerProfile() {
     applyPlayerProfileState(payload)
 }
 
-async function refreshProfileAndLoadAfkSettlement() {
-    if (!nickname.value) {
-        return
-    }
-
-    await loadPlayerProfile()
-    await loadAfkSettlement()
-}
-
 async function loadTasks() {
     if (!nickname.value) {
         tasks.value = []
@@ -1228,6 +1224,7 @@ function formatTime(timestamp) {
 }
 
 function formatNumber(value, digits = 0) {
+    if (digits === 0 && typeof value === 'string' && /^\d+$/.test(value)) return value
     const normalized = Number(value ?? 0)
     return digits > 0 ? normalized.toFixed(digits) : `${normalized}`
 }
@@ -1313,18 +1310,6 @@ function openOnlineRewardModal(rewards, goldGain, stoneGain) {
     }
 }
 
-function openAfkRewardModal(settlement) {
-    rewardModal.value = {
-        mode: 'afk',
-        title: '挂机战利品结算',
-        bossName: '挂机期间',
-        kills: Number(settlement?.kills || 0),
-        goldTotal: Math.max(0, Number(settlement?.goldTotal || 0)),
-        stoneTotal: Math.max(0, Number(settlement?.stoneTotal || 0)),
-        rewards: buildRewardEntries(settlement?.rewards || []),
-    }
-}
-
 function closeRewardModal() {
     rewardModal.value = null
 }
@@ -1338,6 +1323,10 @@ async function readErrorPayload(response, fallback) {
     try {
         const payload = await response.json()
         if (payload && typeof payload === 'object') {
+            if (payload.error === 'BATTLE_LOCKED') {
+                void battle.refresh()
+                return {error: payload.error, message: '战斗中已锁定，请在击败 Boss 后选择退出。'}
+            }
             return {
                 error: typeof payload.error === 'string' ? payload.error : '',
                 message: typeof payload.message === 'string' && payload.message ? payload.message : fallback,
@@ -1574,12 +1563,15 @@ async function submitMessage() {
     }
 }
 
+const updatedTimeFormat = new Intl.DateTimeFormat('zh-CN', {hour: '2-digit', minute: '2-digit', second: '2-digit'})
+let lastUpdatedSecond = 0
+
 function markUpdated() {
-    lastUpdatedAt.value = new Intl.DateTimeFormat('zh-CN', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-    }).format(new Date())
+    const now = Date.now()
+    const second = Math.floor(now / 1000)
+    if (lastUpdatedSecond === second) return
+    lastUpdatedSecond = second
+    lastUpdatedAt.value = updatedTimeFormat.format(now)
 }
 
 function applyState(payload) {
@@ -1595,12 +1587,9 @@ function applyPublicState(payload) {
     if (!payload || typeof payload !== 'object') {
         return
     }
-
+    if (observeRoomChange(payload.roomId)) return
     if ('totalVotes' in payload) {
-        buttonTotalVotes.value = Number(payload.totalVotes ?? buttonTotalVotes.value)
-    }
-    if ('roomId' in payload) {
-        currentRoomId.value = String(payload.roomId || currentRoomId.value || '1')
+        buttonTotalVotes.value = exactCounter(payload.totalVotes ?? buttonTotalVotes.value)
     }
     const previousBoss = boss.value
     const usedBossSnapshot = applyBossSnapshotState(payload)
@@ -1608,11 +1597,11 @@ function applyPublicState(payload) {
         boss.value = mergeBossState(boss.value, payload.boss)
     }
     if ('bossVersion' in payload && !usedBossSnapshot) {
-        bossVersion.value = Math.max(0, Number(payload.bossVersion || bossVersion.value || 0))
+        bossVersion.value = exactCounter(payload.bossVersion)
+        bossEpoch = exactCounter(payload.epoch)
     }
     if (!usedBossSnapshot && boss.value?.id && !bossStaticById.value[boss.value.id]) {
         bossStaticById.value = {
-            ...bossStaticById.value,
             [boss.value.id]: {
                 id: boss.value.id,
                 templateId: boss.value.templateId,
@@ -1705,10 +1694,8 @@ function applyBattleUserState(payload) {
     if (!payload || typeof payload !== 'object') {
         return
     }
+    observeRoomChange(payload.roomId)
     const hasGold = 'gold' in payload
-    if ('roomId' in payload) {
-        currentRoomId.value = String(payload.roomId || currentRoomId.value || '1')
-    }
     const hasStones = 'stones' in payload
     const hasTalentPoints = 'talentPoints' in payload
     const nextGold = hasGold ? Number(payload.gold ?? 0) : gold.value
@@ -1719,17 +1706,17 @@ function applyBattleUserState(payload) {
         userStats.value = payload.userStats ?? null
     }
     if ('myBossKills' in payload) {
-        myBossKills.value = Math.max(0, Number(payload.myBossKills ?? 0))
+        myBossKills.value = exactCounter(payload.myBossKills)
     }
     if ('totalBossKills' in payload) {
-        totalBossKills.value = Math.max(0, Number(payload.totalBossKills ?? 0))
+        totalBossKills.value = exactCounter(payload.totalBossKills)
     }
     if ('myBossStats' in payload) {
         myBossStats.value = payload.myBossStats ?? null
         myBossDamageValue.value = myBossStats.value?.damage ?? 0
     }
     if ('myBossDamage' in payload) {
-        myBossDamageValue.value = Math.max(0, Number(payload.myBossDamage ?? 0))
+        myBossDamageValue.value = exactCounter(payload.myBossDamage)
     }
     if ('combatStats' in payload) {
         combatStats.value = payload.combatStats ?? defaultCombatStats()
@@ -1791,9 +1778,6 @@ function applyPlayerProfileState(payload) {
     if ('talentPoints' in payload) {
         talentPoints.value = Number(payload.talentPoints ?? 0)
     }
-    if ('stamina' in payload) {
-        stamina.value = normalizeStaminaState(payload.stamina)
-    }
     if ('tasks' in payload) {
         tasks.value = Array.isArray(payload.tasks) ? payload.tasks : []
     }
@@ -1806,6 +1790,7 @@ function applyPlayerProfileState(payload) {
 }
 
 async function claimTask(taskId) {
+    if (blockBattleChange()) return {ok: false, message: errorMessage.value}
     if (!nickname.value) {
         errorMessage.value = '先登录账号再领取任务奖励。'
         return {ok: false, message: errorMessage.value}
@@ -1910,73 +1895,12 @@ async function unequipShopItem() {
     }
 }
 
-async function purchaseStaminaFull(turnstileToken = '') {
-    if (!nickname.value) {
-        errorMessage.value = '先登录账号再购买。'
-        return {ok: false, message: errorMessage.value}
-    }
-
-    try {
-        const response = await fetch('/api/shop/stamina/full/purchase', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(turnstileToken ? {turnstileToken} : {}),
-        })
-        if (!response.ok) {
-            const payload = await readErrorPayload(response, '购买体力失败，请稍后重试。')
-            errorMessage.value = payload.message
-            return {
-                ok: false,
-                message: payload.message,
-                errorCode: payload.error,
-                siteKey: payload.siteKey,
-            }
-        }
-        const payload = await response.json()
-        applyUserState(payload.userState)
-        errorMessage.value = ''
-        return {ok: true}
-    } catch (error) {
-        const message = error.message || '购买体力失败，请稍后重试。'
-        errorMessage.value = message
-        return {ok: false, message}
-    }
-}
-
-async function upgradeStaminaCap() {
-    if (!nickname.value) {
-        errorMessage.value = '先登录账号再升级。'
-        return {ok: false, message: errorMessage.value}
-    }
-
-    try {
-        const response = await fetch('/api/shop/stamina/cap/upgrade', {
-            method: 'POST',
-        })
-        if (!response.ok) {
-            const message = await readErrorMessage(response, '升级体力上限失败，请稍后重试。')
-            errorMessage.value = message
-            return {ok: false, message}
-        }
-        const payload = await response.json()
-        applyUserState(payload.userState)
-        errorMessage.value = ''
-        return {ok: true}
-    } catch (error) {
-        const message = error.message || '升级体力上限失败，请稍后重试。'
-        errorMessage.value = message
-        return {ok: false, message}
-    }
-}
-
 function applyClickResult(payload) {
     if (!payload || typeof payload !== 'object') {
         return
     }
 
-    buttonTotalVotes.value = Math.max(0, buttonTotalVotes.value + Number(payload.delta || 0))
+    buttonTotalVotes.value = incrementCounter(buttonTotalVotes.value, payload.delta ?? 0)
     if (payload.userDelta && typeof payload.userDelta === 'object') {
         if (payload.userDelta.gold !== undefined) {
             gold.value = Number(payload.userDelta.gold)
@@ -1986,13 +1910,6 @@ function applyClickResult(payload) {
         }
         if (payload.userDelta.talentPoints !== undefined) {
             talentPoints.value = Number(payload.userDelta.talentPoints)
-        }
-        stamina.value = {
-            ...stamina.value,
-            current: payload.userDelta.staminaCurrent !== undefined ? Number(payload.userDelta.staminaCurrent) : stamina.value.current,
-            max: payload.userDelta.staminaMax !== undefined ? Number(payload.userDelta.staminaMax) : stamina.value.max,
-            nextRecoverAt: payload.userDelta.staminaNextRecoverAt !== undefined ? Number(payload.userDelta.staminaNextRecoverAt) : stamina.value.nextRecoverAt,
-            riskBanUntil: payload.userDelta.staminaRiskBanUntil !== undefined ? Number(payload.userDelta.staminaRiskBanUntil) : stamina.value.riskBanUntil,
         }
     }
     const nextClickState = mergeClickFallbackState(
@@ -2007,7 +1924,7 @@ function applyClickResult(payload) {
         },
         payload,
     )
-    nextClickState.boss = applyBossPartStateDeltas(nextClickState.boss, payload.partStateDeltas)
+    nextClickState.boss = applyBossPartStateDeltas(nextClickState.boss, payload.partStateDeltas, bossStaticById.value[nextClickState.boss?.id])
     userStats.value = nextClickState.userStats
     boss.value = nextClickState.boss
     bossLeaderboard.value = nextClickState.bossLeaderboard
@@ -2124,7 +2041,7 @@ function appendBleedTriggerEvents(events) {
             id: `${now}-${index}-${event.talentId || 'talent'}`,
             name: event.name || event.talentId || '天赋',
             message: event.message || '天赋触发',
-            extraDamage: Number(event.extraDamage || 0),
+            extraDamage: exactCounter(event.extraDamage),
             triggeredAt: Number(event.triggeredAt || now),
             effectType: event.effectType || '',
             partX: event.partX,
@@ -2150,7 +2067,7 @@ function appendTalentTriggerEvents(events) {
         id: `${now}-${index}-${event.talentId || 'talent'}`,
         name: event.name || event.talentId || '天赋',
         message: event.message || '天赋触发',
-        extraDamage: Number(event.extraDamage || 0),
+        extraDamage: exactCounter(event.extraDamage),
         triggeredAt: Number(event.triggeredAt || now),
         effectType: event.effectType || '',
         partX: event.partX,
@@ -2190,7 +2107,8 @@ function triggerTalentEventDamageBursts(events) {
     }
     for (const event of events) {
         const effectType = String(event.effectType || '')
-        if (Number(event.extraDamage || 0) <= 0) {
+        const extraDamage = exactCounter(event.extraDamage)
+        if (!extraDamage) {
             continue
         }
         if (event.partX === undefined || event.partY === undefined) {
@@ -2198,7 +2116,7 @@ function triggerTalentEventDamageBursts(events) {
         }
         if (effectType === 'bleed') {
             triggerBleedBurst(`boss-part:${event.partX}-${event.partY}`, {
-                bossDamage: Number(event.extraDamage || 0),
+                bossDamage: extraDamage,
                 damageType: 'bleed',
                 effectType: 'bleed',
             })
@@ -2206,7 +2124,7 @@ function triggerTalentEventDamageBursts(events) {
         }
         if (effectType === 'magic_burst' || effectType === 'magic_starfall') {
             triggerDamageBurst(`boss-part:${event.partX}-${event.partY}`, {
-                bossDamage: Number(event.extraDamage || 0),
+                bossDamage: extraDamage,
                 damageType: 'magic',
                 effectType,
             })
@@ -2228,7 +2146,6 @@ function clearUserRealtimeState() {
     stones.value = 0
     inscriptionStones.value = 0
     talentPoints.value = 0
-    stamina.value = defaultStaminaState()
     equippedBattleClickSkinId.value = ''
     equippedBattleClickCursorImagePath.value = ''
     myBossStats.value = null
@@ -2247,18 +2164,14 @@ function clearUserRealtimeState() {
 
 function clearPendingClicks(key = '') {
     if (!key) {
-        pendingClickSources.clear()
         pendingKeys.value = new Set()
-        return 'normal'
+        return
     }
 
     const normalizedKey = String(key).trim()
     const nextPending = new Set(pendingKeys.value)
     nextPending.delete(normalizedKey)
     pendingKeys.value = nextPending
-    const source = pendingClickSources.get(normalizedKey) || 'normal'
-    pendingClickSources.delete(normalizedKey)
-    return source
 }
 
 function resolveClickAckKey(payload) {
@@ -2269,15 +2182,15 @@ function resolveClickAckKey(payload) {
     if (pendingKeys.value.size === 1) {
         return pendingKeys.value.values().next().value || ''
     }
-    if (autoClickTargetKey.value && pendingKeys.value.has(autoClickTargetKey.value)) {
-        return autoClickTargetKey.value
-    }
     const firstPending = pendingKeys.value.values().next()
     return firstPending.done ? '' : String(firstPending.value || '').trim()
 }
 
 function applyRealtimeSnapshot(publicState, userState) {
+    if (observeRoomChange(publicState.roomId || userState?.roomId)) return
+    websocketReady.value = true
     applyPublicState(publicState)
+    if (battle.session.value && !roomSwitching.value) void battle.refresh()
     if (userState) {
         applyUserState(userState)
     } else {
@@ -2296,13 +2209,14 @@ function cacheBossStaticPayload(payload) {
     if (!bossId || !payload?.bossStatic || typeof payload.bossStatic !== 'object') {
         return
     }
-    bossStaticById.value = {
-        ...bossStaticById.value,
-        [bossId]: payload.bossStatic,
-    }
+    bossStaticById.value = {[bossId]: payload.bossStatic}
 }
 
 function updateBossResourceState(previousBoss) {
+    if (battle.session.value && (previousBoss?.status !== boss.value?.status || previousBoss?.id !== boss.value?.id) &&
+        (boss.value?.status === 'defeated' || boss.value?.id !== battle.session.value.bossId)) {
+        void battle.refresh(true)
+    }
     if (bossResourceVersion(previousBoss) !== bossResourceVersion()) {
         void loadBossResources(true)
         if (previousBoss?.id && boss.value?.id && previousBoss.id !== boss.value.id) {
@@ -2322,7 +2236,8 @@ function applyBossSnapshotState(payload) {
         return false
     }
     boss.value = nextBoss
-    bossVersion.value = Math.max(0, Number(payload?.bossVersion || 0))
+    bossVersion.value = exactCounter(payload.bossVersion)
+    bossEpoch = exactCounter(payload.epoch)
     return true
 }
 
@@ -2338,23 +2253,35 @@ function applyBossDeltaState(payload) {
     if (!payload || typeof payload !== 'object') {
         return
     }
-    if ('totalVotes' in payload) {
-        buttonTotalVotes.value = Number(payload.totalVotes ?? buttonTotalVotes.value)
-    }
-    if ('roomId' in payload) {
-        currentRoomId.value = String(payload.roomId || currentRoomId.value || '1')
+    if (observeRoomChange(payload.roomId)) return
+    if (!payload.bossId && currentRoomId.value === 'hall') {
+        buttonTotalVotes.value = exactCounter(payload.totalVotes)
+        return
     }
     const previousBoss = boss.value
     const result = applyBossDeltaMessage({
         bossStaticById: bossStaticById.value,
         bossVersion: bossVersion.value,
+        epoch: bossEpoch,
         boss: boss.value,
     }, payload)
     if (result.shouldSync) {
         requestRealtimeBossSync()
         return
     }
+    if (result.boss === previousBoss) {
+        // 其他房间也计入全服点击数，本房 Boss 版本不一定随之推进。
+        if ('totalVotes' in payload && exactCounter(payload.bossVersion) === bossVersion.value &&
+            (payload.epoch == null || exactCounter(payload.epoch) === bossEpoch)) {
+            buttonTotalVotes.value = exactCounter(payload.totalVotes)
+        }
+        return
+    }
+    if ('totalVotes' in payload) {
+        buttonTotalVotes.value = exactCounter(payload.totalVotes ?? buttonTotalVotes.value)
+    }
     bossVersion.value = result.bossVersion
+    bossEpoch = result.epoch
     boss.value = result.boss
     updateBossResourceState(previousBoss)
     syncing.value = false
@@ -2391,9 +2318,9 @@ function ensureRealtimeTransport() {
             errorMessage.value = ''
         },
         onRoomState(payload) {
+            observeRoomChange(payload.currentRoomId)
             applyRoomState(payload)
             loading.value = false
-            roomError.value = ''
         },
         onOnlineCount(payload) {
             const count = Number(payload?.count)
@@ -2408,25 +2335,21 @@ function ensureRealtimeTransport() {
                 advanceCombo(key, partTypeForKey(key))
             }
             clearPendingClicks(key)
-            if (key) {
-                autoClickTargetKey.value = key
-                if (autoClickEnabled.value) {
-                    void syncAutoClickTargetOnServer(key).catch((error) => {
-                        errorMessage.value = error.message || '挂机目标更新失败，请稍后重试。'
-                    })
-                }
-            }
             applyClickResult(payload)
             errorMessage.value = ''
         },
         onTransportState(nextState) {
             liveConnected.value = nextState.connected
+            if (!nextState.connected || nextState.degraded) websocketReady.value = false
             if (nextState.connected) {
                 syncing.value = false
             }
         },
-        onTransportError(message) {
-            clearPendingClicks()
+        onTransportError(message, code, key) {
+            clearPendingClicks(key)
+            if (code === 'BATTLE_LOCKED' || code === 'ROOM_NOT_JOINABLE' || code === 'ROOM_GENERATION_CONFLICT') {
+                void battle.refresh()
+            }
             if (message) {
                 errorMessage.value = message
             }
@@ -2437,6 +2360,8 @@ function ensureRealtimeTransport() {
 }
 
 function connectRealtime(nextNickname = nickname.value) {
+    websocketReady.value = false
+    if (battle.loginRequired.value) return
     syncing.value = true
     if (!realtimeTransport) {
         ensureRealtimeTransport().connect({nickname: nextNickname})
@@ -2590,7 +2515,7 @@ function rankDamageVariant(variant) {
     return index < 0 ? DAMAGE_PRIORITY.length : index
 }
 
-function resolveDamageVariant(payload, part, damageValue, source) {
+function resolveDamageVariant(payload, part, damageValue) {
     const explicit = normalizeDamageVariant(payload?.damageType || payload?.hitType)
     const hasTalentEvents = Array.isArray(payload?.talentEvents) && payload.talentEvents.length > 0
     if (explicit) {
@@ -2619,18 +2544,13 @@ function resolveDamageVariant(payload, part, damageValue, source) {
     if (part?.type === 'heavy') {
         return 'heavy'
     }
-    if (source === 'auto' || source === 'afk') {
-        return 'pursuit'
-    }
     void damageValue
     return 'normal'
 }
 
 function estimateBossDamage(payload, part) {
-    const fromPayload = Number(payload?.bossDamage)
-    if (Number.isFinite(fromPayload) && fromPayload > 0) {
-        return Math.round(fromPayload)
-    }
+    const fromPayload = exactCounter(payload?.bossDamage)
+    if (fromPayload) return fromPayload
     const base = payload?.critical ? criticalDamage.value : normalDamage.value
     const partRatio = part?.type === 'weak' ? 2 : part?.type === 'heavy' ? 0.55 : 1
     return Math.max(1, Math.round((Number(base) || 1) * partRatio))
@@ -2685,9 +2605,9 @@ function nextBurstOffset(key, variant) {
     }
 }
 
-function buildDamageBurst(key, payload, part, source) {
+function buildDamageBurst(key, payload, part) {
     const damageValue = estimateBossDamage(payload, part)
-    const variant = resolveDamageVariant(payload, part, damageValue, source)
+    const variant = resolveDamageVariant(payload, part, damageValue)
     const config = DAMAGE_VARIANTS[variant] || DAMAGE_VARIANTS.normal
     const offset = nextBurstOffset(key, variant)
     return {
@@ -2709,9 +2629,8 @@ function triggerDamageBurst(key, payload = {}) {
         return
     }
 
-    const source = pendingClickSources.get(normalizedKey) || 'normal'
     const part = findBossPartByKey(normalizedKey)
-    const burst = buildDamageBurst(normalizedKey, payload, part, source)
+    const burst = buildDamageBurst(normalizedKey, payload, part)
     const config = DAMAGE_VARIANTS[burst.type] || DAMAGE_VARIANTS.normal
     burst.particleCount = config.particles || 0
     burst.particleColors = config.colors || []
@@ -2783,32 +2702,6 @@ function triggerBleedBurst(partKey, payload = {}) {
 }
 
 
-function clearAutoClickLocalState() {
-    autoClickEnabled.value = false
-    autoClickTargetKey.value = ''
-}
-
-async function syncAutoClickTargetOnServer(key) {
-    void key
-}
-
-async function startAutoClick() {
-    autoClickEnabled.value = false
-}
-
-async function stopAutoClick() {
-    autoClickEnabled.value = false
-}
-
-async function toggleAutoClick() {
-    if (autoClickEnabled.value) {
-        await stopAutoClick()
-        return
-    }
-
-    await startAutoClick()
-}
-
 async function loadState() {
     loading.value = true
     syncing.value = true
@@ -2831,15 +2724,28 @@ async function loadState() {
 }
 
 async function loadRooms() {
+    const request = ++roomRequest
     try {
         const roomsUrl = nickname.value ? `/api/rooms?nickname=${encodeURIComponent(nickname.value)}` : '/api/rooms'
-        const response = await fetch(roomsUrl)
-        if (!response.ok) {
-            throw new Error('房间列表加载失败')
+        const response = await fetch(roomsUrl, {signal: AbortSignal.timeout(5000), cache: 'no-store'})
+        if (response.status === 401 && request === roomRequest) {
+            await battle.refresh(true)
+            return
         }
-        applyRoomState(await response.json())
+        if (!response.ok) throw new Error('房间列表加载失败。')
+        const payload = await response.json()
+        if (request !== roomRequest || roomSwitching.value) return
+        applyRoomState(payload)
+        roomError.value = ''
+        if (!battle.ready.value) {
+            if (!battle.restore(payload)) void battle.refresh()
+        } else {
+            observeRoomChange(payload.currentRoomId)
+        }
     } catch (error) {
+        if (request !== roomRequest) return
         roomError.value = error.message || '房间列表加载失败。'
+        if (!battle.ready.value) void battle.refresh()
     }
 }
 
@@ -2883,20 +2789,25 @@ async function joinRoom(roomId) {
         roomError.value = '请先登录后再切换房间。'
         return {ok: false, message: roomError.value}
     }
-    if (!targetRoomId || targetRoomId === currentRoomId.value) {
-        return {ok: true}
+    if (battleLocked.value || targetRoomId === 'hall') {
+        roomError.value = '战斗中无法切换房间，请在击败 Boss 后选择退出。'
+        return {ok: false, message: roomError.value}
     }
     const targetRoom = rooms.value.find((item) => item.id === targetRoomId)
-    if (targetRoom && targetRoom.joinable === false) {
+    if (!targetRoom?.joinable) {
         roomError.value = '这个房间暂时不可加入。'
         return {ok: false, message: roomError.value}
     }
 
+    const request = ++roomRequest
     roomSwitching.value = true
+    // 已经确认在大厅才可走到这里。即使入房和状态查询同时超时，也应等权威确认后再解锁。
+    battle.reset()
     roomError.value = ''
     try {
         const response = await fetch('/api/rooms/join', {
             method: 'POST',
+            signal: AbortSignal.timeout(8000),
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({
                 nickname: nickname.value,
@@ -2905,32 +2816,37 @@ async function joinRoom(roomId) {
         })
         if (!response.ok) {
             const payload = await response.json().catch(() => ({}))
-            const message = payload?.message || (
-                payload?.error === 'ROOM_SWITCH_COOLDOWN'
-                    ? '切房冷却中。'
-                    : '切换房间失败。'
-            )
-            throw new Error(message)
+            const messages = {
+                ROOM_SWITCH_COOLDOWN: '切房冷却中。',
+                ROOM_NOT_JOINABLE: '这个房间暂时不可加入。',
+                BATTLE_LOCKED: '正在战斗，请先在击败 Boss 后选择退出。',
+            }
+            throw new Error(messages[payload?.error] || payload?.message || '进入房间失败。')
         }
         const payload = await response.json()
-        applyRoomState({
-            currentRoomId: payload?.currentRoomId || targetRoomId,
-            rooms: Array.isArray(payload?.rooms) ? payload.rooms : rooms.value,
-            cooldownRemainingSeconds: payload?.cooldownRemainingSeconds ?? payload?.switchCooldownRemainingSeconds ?? 0,
-        })
+        if (request !== roomRequest) return {ok: false}
+        if (!payload.session || !battle.restore(payload)) throw new Error('入房结果未确认。')
+        applyRoomState(payload)
         connectRealtime(nickname.value)
-        await loadState()
         return {ok: true}
     } catch (error) {
-        roomError.value = error.message || '切换房间失败。'
+        if (request !== roomRequest) return {ok: false}
+        roomSwitching.value = false
+        roomError.value = error.message || '入房结果未确认，正在重新同步。'
+        await battle.refresh(true)
+        if (currentRoomId.value === targetRoomId) {
+            if (!realtimeTransport) connectRealtime()
+            roomError.value = ''
+            return {ok: true}
+        }
         return {ok: false, message: roomError.value}
     } finally {
-        roomSwitching.value = false
+        if (request === roomRequest) roomSwitching.value = false
     }
 }
 
-async function clickButton(key, options = {}) {
-    if (!nickname.value || pendingKeys.value.has(key)) {
+async function clickButton(key) {
+    if (!nickname.value || !canAttack.value || pendingKeys.value.has(key)) {
         return
     }
     const matched = String(key || '').match(/^boss-part:(\d+)-(\d+)$/)
@@ -2944,20 +2860,18 @@ async function clickButton(key, options = {}) {
     const nextPending = new Set(pendingKeys.value)
     nextPending.add(key)
     pendingKeys.value = nextPending
-    pendingClickSources.set(key, options.source || 'normal')
     errorMessage.value = ''
 
     try {
         const sent = ensureRealtimeTransport().sendClick(
             bossPartKey,
             comboCount.value,
+            {bossId: boss.value?.id, roomId: currentRoomId.value, sessionId: battle.session.value?.sessionId},
         )
         if (!sent) {
             throw new Error('实时连接尚未建立，正在重连，请稍后再试。')
         }
-        if (options.source !== 'auto' && options.source !== 'afk') {
-            playBattlePartSound(part?.type || part?.displayName || '')
-        }
+        playBattlePartSound(part?.type || part?.displayName || '')
     } catch (error) {
         clearPendingClicks(key)
         errorMessage.value = error.message || '点击失败，请稍后重试。'
@@ -2965,6 +2879,7 @@ async function clickButton(key, options = {}) {
 }
 
 async function toggleItemEquip(instanceId, equipped) {
+    if (blockBattleChange()) return
     if (!nickname.value || !instanceId) {
         return
     }
@@ -2997,6 +2912,8 @@ async function toggleItemEquip(instanceId, equipped) {
 }
 
 async function salvageItem(instanceId) {
+    const equipped = equippedItems.value.some((item) => (item.instanceId || item.itemId) === instanceId)
+    if (equipped && blockBattleChange()) return
     if (!nickname.value || !instanceId) {
         return
     }
@@ -3089,6 +3006,7 @@ async function salvageUnequippedItems() {
 }
 
 async function enhanceItem(instanceId, levels = 1) {
+    if (blockBattleChange()) return {ok: false, message: errorMessage.value}
     if (!nickname.value || !instanceId) {
         return
     }
@@ -3125,6 +3043,7 @@ async function enhanceItem(instanceId, levels = 1) {
 }
 
 async function inscribeItem(instanceId) {
+    if (blockBattleChange()) return {ok: false, message: errorMessage.value}
     if (!nickname.value || !instanceId) {
         return {ok: false, message: '昵称或装备不存在'}
     }
@@ -3199,19 +3118,18 @@ async function submitNickname(turnstileToken = '') {
         const payload = await response.json()
         const resolvedNickname = normalizeNickname(payload?.nickname || nextNickname)
 
+        battle.reset()
         nickname.value = resolvedNickname
         nicknameDraft.value = resolvedNickname
         passwordDraft.value = ''
-        await reportPresence(true)
         try {
-            await refreshProfileAndLoadAfkSettlement()
+            await loadPlayerProfile()
         } catch (error) {
             errorMessage.value = error.message || '资料加载失败，请稍后重试。'
         }
         if (currentPublicPage.value === 'shop') {
             await loadShopItems()
         }
-        startPresenceHeartbeat()
         startTaskPolling()
         await loadRooms()
         connectRealtime(resolvedNickname)
@@ -3231,8 +3149,6 @@ async function resetNickname() {
         // 忽略异常，继续清理本地状态。
     }
 
-    stopPresenceHeartbeat()
-    await reportPresence(false)
     clearPlayerSessionState()
     if (currentPublicPage.value === 'shop') {
         void loadShopItems()
@@ -3242,14 +3158,15 @@ async function resetNickname() {
 }
 
 function clearPlayerSessionState() {
-    stopPresenceHeartbeat()
+    roomRequest++
+    roomSwitching.value = false
+    battle.reset()
     stopTaskPolling()
     nickname.value = ''
     nicknameDraft.value = ''
     passwordDraft.value = ''
     resetHallLeaderboardSnapshot()
     clearUserRealtimeState()
-    clearAutoClickLocalState()
     clearPendingClicks()
 }
 
@@ -3270,52 +3187,18 @@ async function loadPlayerSession() {
 
         nickname.value = resolvedNickname
         nicknameDraft.value = resolvedNickname
-        await reportPresence(true)
         try {
-            await refreshProfileAndLoadAfkSettlement()
+            await loadPlayerProfile()
         } catch (error) {
             errorMessage.value = error.message || '资料加载失败，请稍后重试。'
         }
         if (currentPublicPage.value === 'shop') {
             await loadShopItems()
         }
-        startPresenceHeartbeat()
         startTaskPolling()
     } catch {
         clearPlayerSessionState()
     }
-}
-
-async function reportPresence(visible) {
-    if (!nickname.value) {
-        return
-    }
-    try {
-        await fetch('/api/player/presence', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({visible}),
-        })
-    } catch {
-        // Presence 上报失败不阻断主流程。
-    }
-}
-
-function stopPresenceHeartbeat() {
-    if (!presenceHeartbeatTimer) {
-        return
-    }
-    window.clearInterval(presenceHeartbeatTimer)
-    presenceHeartbeatTimer = 0
-}
-
-function startPresenceHeartbeat() {
-    if (!nickname.value || document.visibilityState !== 'visible' || presenceHeartbeatTimer) {
-        return
-    }
-    presenceHeartbeatTimer = window.setInterval(() => {
-        void reportPresence(true)
-    }, AFK_HEARTBEAT_INTERVAL_MS)
 }
 
 function startTalentTick() {
@@ -3327,53 +3210,14 @@ function startTalentTick() {
     }, 200)
 }
 
-async function loadAfkSettlement() {
-    if (!nickname.value) {
-        return
-    }
-    try {
-        const response = await fetch('/api/player/afk/settlement')
-        if (!response.ok) {
-            return
-        }
-        const payload = await response.json()
-        const kills = Number(payload?.kills ?? 0)
-        const goldTotal = Number(payload?.goldTotal ?? 0)
-        const stoneTotal = Number(payload?.stoneTotal ?? 0)
-        const rewards = normalizeRewardList(payload?.rewards)
-        if (kills <= 0 && goldTotal <= 0 && stoneTotal <= 0 && rewards.length === 0) {
-            return
-        }
-        afkSettlement.value = {
-            kills,
-            goldTotal,
-            stoneTotal,
-            startedAt: Number(payload?.startedAt ?? 0),
-            endedAt: Number(payload?.endedAt ?? 0),
-            rewards,
-        }
-        openAfkRewardModal(afkSettlement.value)
-    } catch {
-        // 忽略结算拉取失败。
-    }
-}
-
-function closeAfkSettlementModal() {
-    afkSettlement.value = null
-    closeRewardModal()
-}
-
 function registerPublicPageLifecycle() {
     const handleVisibilityChange = () => {
-        const visible = document.visibilityState === 'visible'
-        if (visible) {
-            startPresenceHeartbeat()
-        } else {
-            stopPresenceHeartbeat()
-        }
-        void reportPresence(visible)
-        if (visible) {
-            void refreshProfileAndLoadAfkSettlement()
+        if (document.visibilityState === 'visible' && nickname.value && !battle.loginRequired.value) {
+            void battle.refresh()
+            if (battle.session.value) realtimeTransport?.requestSync()
+            void loadPlayerProfile().catch((error) => {
+                errorMessage.value = error.message || '资料加载失败，请稍后重试。'
+            })
         }
     }
 
@@ -3382,14 +3226,11 @@ function registerPublicPageLifecycle() {
         window.addEventListener('popstate', handlePublicRouteChange)
         startTalentTick()
         await loadPlayerSession()
-        await loadState()
         await loadRooms()
+        await loadState()
         await activatePublicPage(currentPublicPage.value)
         connectRealtime(nickname.value)
         document.addEventListener('visibilitychange', handleVisibilityChange)
-        startPresenceHeartbeat()
-        void reportPresence(true)
-        void refreshProfileAndLoadAfkSettlement()
 
         // 实时通道建立前先给出保守值，连接后会被实时在线人数事件覆盖。
         onlineCount.value = 1
@@ -3400,8 +3241,9 @@ function registerPublicPageLifecycle() {
         document.removeEventListener('visibilitychange', handleVisibilityChange)
         window.clearInterval(talentTickTimer)
         talentTickTimer = 0
-        stopPresenceHeartbeat()
         stopTaskPolling()
+        roomRequest++
+        battle.reset()
         realtimeTransport?.close()
         burstTimers.forEach((timer) => window.clearTimeout(timer))
         burstTimers.clear()
@@ -3416,7 +3258,6 @@ export function usePublicPageState() {
     return {
         ANNOUNCEMENT_READ_KEY,
         ANNOUNCEMENT_CACHE_KEY,
-        AUTO_CLICK_RATE_LABEL,
         EQUIPMENT_ENHANCE_COST,
         GROWTH_FORMULA_TEXT,
         publicPages,
@@ -3429,6 +3270,10 @@ export function usePublicPageState() {
         boss,
         currentRoomId,
         currentRoom,
+        battle,
+        battleLocked,
+        canAttack,
+        cycleEnabled,
         rooms,
         roomSwitching,
         roomError,
@@ -3499,8 +3344,6 @@ export function usePublicPageState() {
         postingMessage,
         messageDraft,
         messageError,
-        autoClickEnabled,
-        autoClickTargetKey,
         formatItemAffixLine,
         shopItems,
         loadingShopItems,
@@ -3508,15 +3351,12 @@ export function usePublicPageState() {
         stones,
         inscriptionStones,
         talentPoints,
-        stamina,
         equippedBattleClickSkinId,
         equippedBattleClickCursorImagePath,
-        afkSettlement,
         rewardModal,
         currentPublicPage,
         lastBossResourceVersion,
         burstTimers,
-        pendingClickSources,
         totalVotes,
         syncLabel,
         onlineCount,
@@ -3531,8 +3371,6 @@ export function usePublicPageState() {
         effectiveIncrement,
         normalDamage,
         criticalDamage,
-        canStartAutoClick,
-        autoClickStatus,
         bossStatusLabel,
         bossProgress,
         equippedItems,
@@ -3553,7 +3391,6 @@ export function usePublicPageState() {
         formatPercentWithDelta,
         readErrorMessage,
         closeAnnouncementModal,
-        closeAfkSettlementModal,
         closeRewardModal,
         loadHallLeaderboardSnapshot,
         loadMessages,
@@ -3561,11 +3398,8 @@ export function usePublicPageState() {
         submitMessage,
         claimTask,
         purchaseShopItem,
-        purchaseStaminaFull,
-        upgradeStaminaCap,
         equipShopItem,
         unequipShopItem,
-        toggleAutoClick,
         resetHallLeaderboardSnapshot,
         loadRooms,
         joinRoom,

@@ -1,3 +1,6 @@
+import {createCommandId} from '../../utils/commandId'
+import {adminErrorMessage} from './request'
+
 export function createAdminPageActions(state) {
     const {
         activeTab,
@@ -22,7 +25,7 @@ export function createAdminPageActions(state) {
         equipmentPrompt,
         errorMessage,
         fetchAdminState,
-        fetchAdminRooms,
+        fetchWithTimeout,
         fetchAnnouncements,
         fetchBlacklist,
         fetchAdminRoomSettings,
@@ -76,6 +79,68 @@ export function createAdminPageActions(state) {
         }
     }
 
+    // 网络中断时只允许手动重试同一条命令，避免误创建第二个房间。
+    const pendingRoomCommands = new Map()
+    async function submitRoomCommand(url, payload, successTip) {
+        if (saving.value) return false
+        saving.value = true
+        const key = JSON.stringify([url, payload])
+        try {
+            const commandId = pendingRoomCommands.get(key) || createCommandId()
+            pendingRoomCommands.set(key, commandId)
+            const response = await fetchWithTimeout(url, {
+                method: payload.open === undefined ? 'POST' : 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({...payload, commandId}),
+            })
+            if (!response.ok) {
+                const failure = await response.json().catch(() => ({}))
+                if (response.status < 500 || failure.error === 'ROOM_START_FAILED') pendingRoomCommands.delete(key)
+                errorMessage.value = adminErrorMessage(failure, '房间操作未确认，请刷新状态。')
+                return false
+            }
+            const room = await response.json()
+            if (!room?.id) throw new Error('房间操作未确认')
+            pendingRoomCommands.delete(key)
+            if (room.state === 'failed') {
+                errorMessage.value = room.lastError || `房间 ${room.id} 运行异常，请检查状态。`
+                return false
+            }
+            setSuccess(successTip(room))
+            return true
+        } catch {
+            errorMessage.value = '房间操作结果未确认，请核对列表。同一操作可安全重试。'
+            return false
+        } finally {
+            await fetchAdminRoomSettings()
+            saving.value = false
+        }
+    }
+
+    function createRoom(displayName) {
+        return submitRoomCommand('/api/admin/rooms', {displayName: displayName.trim()},
+            (room) => `房间 ${room.id} 已创建，默认关闭。`)
+    }
+
+    function setRoomOpen(room, open) {
+        if (saving.value || !room.generation) return false
+        if (!open) {
+            const prompt = room.state === 'waiting'
+                ? `确定取消房间 ${room.id} 的开房排队？`
+                : `确定关闭房间 ${room.id}？将结束战斗并清退房内 ${room.memberCount || 0} 名玩家。`
+            if (!window.confirm(prompt)) return false
+        }
+        return submitRoomCommand(`/api/admin/rooms/${encodeURIComponent(room.id)}/desired-state`, {
+            open,
+            expectedGeneration: room.generation,
+        }, (result) => {
+            if (result.state === 'open') return `房间 ${room.id} 已开放。`
+            if (result.state === 'waiting') return `房间 ${room.id} 正在等待容量，有空位后自动启动。`
+            if (result.state === 'closed') return `房间 ${room.id} 已关闭。`
+            return open ? `房间 ${room.id} 正在启动。` : `房间 ${room.id} 正在清退玩家。`
+        })
+    }
+
     async function saveRoomDisplayName(roomId, displayName) {
         saving.value = true
         try {
@@ -98,7 +163,6 @@ export function createAdminPageActions(state) {
             }
             adminRoomSettings.value = nextList
             setSuccess('房间名已保存。')
-            await fetchAdminRooms()
             await fetchAdminRoomSettings()
         } catch (error) {
             errorMessage.value = error.message || '保存房间名失败'
@@ -950,6 +1014,8 @@ export function createAdminPageActions(state) {
         saveButton,
         saveEquipment,
         saveLoot,
+        createRoom,
+        setRoomOpen,
         saveRoomDisplayName,
         saveShopItem,
         saveTaskDefinition,

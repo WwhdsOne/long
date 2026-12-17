@@ -1,4 +1,5 @@
 <script setup>
+import './BattleFxGalleryPage.css'
 import PixelEffectCanvas from '../components/PixelEffectCanvas.vue'
 
 const smallEffects = [

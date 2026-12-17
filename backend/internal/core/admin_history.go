@@ -2,14 +2,13 @@ package core
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bytedance/sonic"
 	"github.com/redis/go-redis/v9"
-
-	"long/internal/xlog"
 )
 
 // SaveBossToHistory 将 Boss 快照存入历史列表。
@@ -19,20 +18,20 @@ func (s *Store) SaveBossToHistory(ctx context.Context, boss *Boss) error {
 	}
 
 	values := map[string]any{
-		"id":                    boss.ID,
-		"name":                  boss.Name,
-		"room_id":               boss.RoomID,
-		"queue_id":              boss.QueueID,
-		"status":                boss.Status,
-		"max_hp":                strconv.FormatInt(boss.MaxHP, 10),
-		"current_hp":            strconv.FormatInt(boss.CurrentHP, 10),
-		"gold_on_kill":          strconv.FormatInt(maxInt64(0, boss.GoldOnKill), 10),
-		"stone_on_kill":         strconv.FormatInt(maxInt64(0, boss.StoneOnKill), 10),
+		"id":                                  boss.ID,
+		"name":                                boss.Name,
+		"room_id":                             boss.RoomID,
+		"queue_id":                            boss.QueueID,
+		"status":                              boss.Status,
+		"max_hp":                              strconv.FormatInt(boss.MaxHP, 10),
+		"current_hp":                          strconv.FormatInt(boss.CurrentHP, 10),
+		"gold_on_kill":                        strconv.FormatInt(maxInt64(0, boss.GoldOnKill), 10),
+		"stone_on_kill":                       strconv.FormatInt(maxInt64(0, boss.StoneOnKill), 10),
 		"inscription_stone_drop_rate_percent": strconv.FormatFloat(clampFloat(boss.InscriptionStoneDropRatePercent, 0, 100), 'f', -1, 64),
 		"inscription_stone_drop_count_min":    strconv.FormatInt(maxInt64(0, boss.InscriptionStoneDropCountMin), 10),
 		"inscription_stone_drop_count_max":    strconv.FormatInt(maxInt64(maxInt64(0, boss.InscriptionStoneDropCountMin), boss.InscriptionStoneDropCountMax), 10),
-		"talent_points_on_kill": strconv.FormatInt(maxInt64(0, boss.TalentPointsOnKill), 10),
-		"started_at":            strconv.FormatInt(boss.StartedAt, 10),
+		"talent_points_on_kill":               strconv.FormatInt(maxInt64(0, boss.TalentPointsOnKill), 10),
+		"started_at":                          strconv.FormatInt(boss.StartedAt, 10),
 	}
 	if strings.TrimSpace(boss.TemplateID) != "" {
 		values["template_id"] = boss.TemplateID
@@ -64,16 +63,24 @@ func (s *Store) SaveBossToHistory(ctx context.Context, boss *Boss) error {
 		},
 	}
 	loot, err := s.loadBossLoot(ctx, boss.ID)
-	if err == nil {
-		entry.Loot = loot
+	if err != nil {
+		return err
 	}
+	entry.Loot = loot
 	damage, err := s.ListBossLeaderboard(ctx, boss.ID, 20)
-	if err == nil {
-		entry.Damage = damage
+	if err != nil {
+		return err
 	}
+	entry.Damage = damage
 
+	// 击杀结算等待持久化成功。按实例编号幂等覆盖，失败时保留收据，由原窗口重试。
+	if s.roomLifecycle != nil && boss.Status == bossStatusDefeated && s.bossHistoryStore != nil {
+		return s.bossHistoryStore.SaveBossHistory(ctx, entry)
+	}
 	if s.bossHistoryArchiver != nil {
-		s.enqueueBossHistoryArchive(ctx, entry)
+		if !s.bossHistoryArchiver.Enqueue(entry) {
+			return errors.New("战斗历史归档队列已满")
+		}
 		return nil
 	}
 
@@ -110,7 +117,10 @@ func (s *Store) ListBossHistory(ctx context.Context) ([]BossHistoryEntry, error)
 	entries := make([]BossHistoryEntry, 0, len(ids))
 	for _, id := range ids {
 		values, err := s.client.HGetAll(ctx, s.bossHistoryPrefix+id).Result()
-		if err != nil || len(values) == 0 {
+		if err != nil {
+			return nil, err
+		}
+		if len(values) == 0 {
 			continue
 		}
 
@@ -119,8 +129,14 @@ func (s *Store) ListBossHistory(ctx context.Context) ([]BossHistoryEntry, error)
 			continue
 		}
 
-		loot, _ := s.loadBossLoot(ctx, id)
-		damage, _ := s.ListBossLeaderboard(ctx, id, 20)
+		loot, err := s.loadBossLoot(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		damage, err := s.ListBossLeaderboard(ctx, id, 20)
+		if err != nil {
+			return nil, err
+		}
 
 		entries = append(entries, BossHistoryEntry{
 			Boss:   *boss,
@@ -130,14 +146,4 @@ func (s *Store) ListBossHistory(ctx context.Context) ([]BossHistoryEntry, error)
 	}
 
 	return entries, nil
-}
-
-func (s *Store) enqueueBossHistoryArchive(ctx context.Context, entry BossHistoryEntry) {
-	if s.bossHistoryArchiver == nil {
-		return
-	}
-	_ = ctx
-	if ok := s.bossHistoryArchiver.Enqueue(entry); !ok {
-		xlog.L().Error("enqueue boss history archive failed")
-	}
 }

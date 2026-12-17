@@ -55,7 +55,7 @@ func registerBattleRoutes(router route.IRouter, options Options) {
 			payload["bossStoneRange"] = resources.StoneRange
 			payload["bossTalentPointsOnKill"] = resources.TalentPointsOnKill
 		}
-		writeJSON(c, consts.StatusOK, payload)
+		writeBattleJSON(c, payload)
 	})
 
 }

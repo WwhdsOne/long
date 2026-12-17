@@ -117,6 +117,10 @@ func (s *Store) ClaimTaskReward(ctx context.Context, nickname string, taskID str
 		return UserState{}, ErrTaskNotClaimable
 	}
 	cycleKey := currentTaskCycleKey(*taskDef, nowTime)
+	change, err := s.beginAssetWrite(ctx, normalizedNickname)
+	if err != nil {
+		return UserState{}, err
+	}
 	progress, status, completedAt, _, err := s.taskProgressForPlayer(ctx, normalizedNickname, *taskDef, cycleKey)
 	if err != nil {
 		return UserState{}, err
@@ -171,9 +175,9 @@ func (s *Store) ClaimTaskReward(ctx context.Context, nickname string, taskID str
 		}
 	}
 	progressKey := s.taskProgressKey(normalizedNickname, taskDef.TaskID, cycleKey)
+	change.claimKey, change.claimTarget = progressKey, taskDef.TargetValue
 	pipe.HSet(ctx, progressKey, map[string]any{
 		"status":       string(TaskPlayerStatusClaimed),
-		"progress":     strconv.FormatInt(progress, 10),
 		"target_value": strconv.FormatInt(taskDef.TargetValue, 10),
 		"completed_at": strconv.FormatInt(completedAt, 10),
 		"claimed_at":   strconv.FormatInt(nowUnix, 10),
@@ -188,7 +192,7 @@ func (s *Store) ClaimTaskReward(ctx context.Context, nickname string, taskID str
 	if ttl := taskCycleTTL(*taskDef, nowUnix); ttl > 0 {
 		pipe.Expire(ctx, progressKey, ttl)
 	}
-	if _, err := pipe.Exec(ctx); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, change); err != nil {
 		return UserState{}, err
 	}
 
@@ -274,48 +278,33 @@ func currentTaskCycleKey(task TaskDefinition, nowTime time.Time) string {
 	}
 }
 
+// 与战斗进度一样，一次提交计数和状态。不得用先前读到的进度覆盖其他事件或已领取标记。
+var incrementTaskProgressScript = redis.NewScript(`
+local kind=redis.call('TYPE',KEYS[2]).ok
+if kind~='none' and kind~='set' then return redis.error_reply('任务参与记录类型异常') end
+local progress=redis.call('HINCRBY',KEYS[1],'progress',ARGV[1])
+redis.call('HSET',KEYS[1],'target_value',ARGV[2])
+if redis.call('HGET',KEYS[1],'status')~='claimed' and
+   (redis.call('HGET',KEYS[1],'claimed_at') or '0')=='0' then
+ if tonumber(ARGV[2])>0 and progress>=tonumber(ARGV[2]) then
+  redis.call('HSET',KEYS[1],'status','completed_unclaimed')
+  if (redis.call('HGET',KEYS[1],'completed_at') or '0')=='0' then
+   redis.call('HSET',KEYS[1],'completed_at',ARGV[3])
+  end
+ else redis.call('HSET',KEYS[1],'status','in_progress') end
+end
+redis.call('SADD',KEYS[2],ARGV[4])
+if tonumber(ARGV[5])>0 then
+ redis.call('PEXPIRE',KEYS[1],ARGV[5])
+ redis.call('PEXPIRE',KEYS[2],ARGV[5])
+end
+return 1`)
+
 func (s *Store) incrementTaskProgress(ctx context.Context, nickname string, task TaskDefinition, cycleKey string, delta int64, nowUnix int64) error {
 	progressKey := s.taskProgressKey(nickname, task.TaskID, cycleKey)
 	participantKey := s.taskParticipantsKey(task.TaskID, cycleKey)
-
-	pipe := s.client.TxPipeline()
-	progressCmd := pipe.HIncrBy(ctx, progressKey, "progress", delta)
-	pipe.HSet(ctx, progressKey, "target_value", strconv.FormatInt(task.TargetValue, 10))
-	pipe.SAdd(ctx, participantKey, nickname)
-	if ttl := taskCycleTTL(task, nowUnix); ttl > 0 {
-		pipe.Expire(ctx, progressKey, ttl)
-		pipe.Expire(ctx, participantKey, ttl)
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		return err
-	}
-
-	progress := progressCmd.Val()
-	_, status, completedAt, claimedAt, err := s.taskProgressForPlayer(ctx, nickname, task, cycleKey)
-	if err != nil {
-		return err
-	}
-	if status == TaskPlayerStatusClaimed {
-		return nil
-	}
-
-	nextStatus := TaskPlayerStatusInProgress
-	if progress >= task.TargetValue && task.TargetValue > 0 {
-		nextStatus = TaskPlayerStatusCompletedUnclaimed
-		if completedAt == 0 {
-			completedAt = nowUnix
-		}
-	}
-	values := map[string]any{
-		"status":       string(nextStatus),
-		"progress":     strconv.FormatInt(progress, 10),
-		"target_value": strconv.FormatInt(task.TargetValue, 10),
-		"completed_at": strconv.FormatInt(completedAt, 10),
-	}
-	if claimedAt > 0 {
-		values["claimed_at"] = strconv.FormatInt(claimedAt, 10)
-	}
-	return s.client.HSet(ctx, progressKey, values).Err()
+	return incrementTaskProgressScript.Run(ctx, s.client, []string{progressKey, participantKey},
+		delta, task.TargetValue, nowUnix, nickname, taskCycleTTL(task, nowUnix).Milliseconds()).Err()
 }
 
 func (s *Store) taskProgressForPlayer(ctx context.Context, nickname string, task TaskDefinition, cycleKey string) (int64, TaskPlayerStatus, int64, int64, error) {
@@ -334,7 +323,9 @@ func (s *Store) taskProgressForPlayer(ctx context.Context, nickname string, task
 	}
 	completedAt := int64Value(values, 2)
 	claimedAt := int64Value(values, 3)
-	if claimedAt == 0 && s.taskClaimLogStore != nil {
+	if claimedAt > 0 {
+		status = TaskPlayerStatusClaimed
+	} else if s.taskClaimLogStore != nil {
 		claimed, claimErr := s.taskClaimLogStore.HasTaskClaimed(ctx, task.TaskID, cycleKey, nickname)
 		if claimErr != nil {
 			return 0, TaskPlayerStatusInProgress, 0, 0, claimErr

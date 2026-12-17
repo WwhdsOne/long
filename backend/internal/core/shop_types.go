@@ -44,19 +44,6 @@ type ShopPurchaseLog struct {
 	Equipped    bool         `json:"equipped" bson:"equipped"`
 }
 
-// StaminaPurchaseLog 记录一次体力购买尝试。
-type StaminaPurchaseLog struct {
-	Nickname            string `json:"nickname" bson:"nickname"`
-	PriceGold           int64  `json:"priceGold" bson:"price_gold"`
-	PurchasedAt         int64  `json:"purchasedAt" bson:"purchased_at"`
-	Succeeded           bool   `json:"succeeded" bson:"succeeded"`
-	FailureReason       string `json:"failureReason,omitempty" bson:"failure_reason,omitempty"`
-	CurrentStamina      int64  `json:"currentStamina" bson:"current_stamina"`
-	MaxStamina          int64  `json:"maxStamina" bson:"max_stamina"`
-	DailyBuyCountBefore int64  `json:"dailyBuyCountBefore" bson:"daily_buy_count_before"`
-	DailyBuyCountAfter  int64  `json:"dailyBuyCountAfter" bson:"daily_buy_count_after"`
-}
-
 // ShopActionResult 用于返回购买/切换后的玩家态。
 type ShopActionResult struct {
 	ItemID    string    `json:"itemId"`

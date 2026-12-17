@@ -1,4 +1,4 @@
-import {mergeBossState} from './bossState'
+import {exactCounter, mergeBossState} from './bossState'
 
 export function mergeClickFallbackState(currentState, payload) {
     const nextState = {
@@ -7,7 +7,7 @@ export function mergeClickFallbackState(currentState, payload) {
         bossLeaderboard: Array.isArray(currentState.bossLeaderboard) ? currentState.bossLeaderboard : [],
         bossLeaderboardCount: Number.isFinite(currentState.bossLeaderboardCount) ? currentState.bossLeaderboardCount : (Array.isArray(currentState.bossLeaderboard) ? currentState.bossLeaderboard.length : 0),
         myBossStats: currentState.myBossStats ?? null,
-        myBossDamage: Number.isFinite(currentState.myBossDamage) ? currentState.myBossDamage : (currentState.myBossStats?.damage ?? 0),
+        myBossDamage: currentState.myBossDamage ?? currentState.myBossStats?.damage ?? 0,
         recentRewards: Array.isArray(currentState.recentRewards) ? currentState.recentRewards : [],
     }
 
@@ -16,6 +16,9 @@ export function mergeClickFallbackState(currentState, payload) {
     }
     if ('userStats' in payload) {
         nextState.userStats = payload.userStats ?? null
+    }
+    if ('clickCount' in payload) {
+        nextState.userStats = {...nextState.userStats, clickCount: exactCounter(payload.clickCount)}
     }
     if ('boss' in payload) {
         nextState.boss = mergeBossState(nextState.boss, payload.boss)
@@ -32,7 +35,7 @@ export function mergeClickFallbackState(currentState, payload) {
         nextState.myBossDamage = nextState.myBossStats?.damage ?? nextState.myBossDamage
     }
     if ('myBossDamage' in payload) {
-        nextState.myBossDamage = Math.max(0, Number(payload.myBossDamage ?? 0))
+        nextState.myBossDamage = exactCounter(payload.myBossDamage)
     }
     if ('recentRewards' in payload) {
         nextState.recentRewards = Array.isArray(payload.recentRewards) ? payload.recentRewards : []

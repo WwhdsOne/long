@@ -1,0 +1,10 @@
+.player-hud__message-form {
+    display: grid;
+    gap: 12px;
+    margin-top: 0;
+}
+
+.player-hud__message-form textarea {
+    resize: vertical;
+    min-height: 120px;
+}

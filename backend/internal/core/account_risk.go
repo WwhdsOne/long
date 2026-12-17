@@ -14,26 +14,21 @@ import (
 type AccountRiskEvent string
 
 const (
-	AccountRiskEventClickRateLimitHit        AccountRiskEvent = "click_rate_limit_hit"
-	AccountRiskEventLoginTurnstileInvalid    AccountRiskEvent = "login_turnstile_invalid"
-	AccountRiskEventStaminaTurnstileInvalid  AccountRiskEvent = "stamina_turnstile_invalid"
-	AccountRiskEventPostStaminaPurchaseClick AccountRiskEvent = "post_stamina_purchase_click"
+	AccountRiskEventClickRateLimitHit     AccountRiskEvent = "click_rate_limit_hit"
+	AccountRiskEventLoginTurnstileInvalid AccountRiskEvent = "login_turnstile_invalid"
 )
 
 type AccountRiskPoints struct {
-	ClickRateLimitHit        int64
-	LoginTurnstileInvalid    int64
-	StaminaTurnstileInvalid  int64
-	PostStaminaPurchaseClick int64
+	ClickRateLimitHit     int64
+	LoginTurnstileInvalid int64
 }
 
 type AccountRiskConfig struct {
-	ScoreWindow           time.Duration
-	PurchaseClickCooldown time.Duration
-	BanThreshold8h        int64
-	BanThreshold24h       int64
-	BanThreshold72h       int64
-	Points                AccountRiskPoints
+	ScoreWindow     time.Duration
+	BanThreshold8h  int64
+	BanThreshold24h int64
+	BanThreshold72h int64
+	Points          AccountRiskPoints
 }
 
 type AccountRiskState struct {
@@ -45,9 +40,6 @@ type AccountRiskState struct {
 func normalizeAccountRiskConfig(cfg AccountRiskConfig) AccountRiskConfig {
 	if cfg.ScoreWindow <= 0 {
 		cfg.ScoreWindow = 24 * time.Hour
-	}
-	if cfg.PurchaseClickCooldown < 0 {
-		cfg.PurchaseClickCooldown = 0
 	}
 	if cfg.BanThreshold8h <= 0 {
 		cfg.BanThreshold8h = 6
@@ -64,12 +56,6 @@ func normalizeAccountRiskConfig(cfg AccountRiskConfig) AccountRiskConfig {
 	if cfg.Points.LoginTurnstileInvalid <= 0 {
 		cfg.Points.LoginTurnstileInvalid = 3
 	}
-	if cfg.Points.StaminaTurnstileInvalid <= 0 {
-		cfg.Points.StaminaTurnstileInvalid = 3
-	}
-	if cfg.Points.PostStaminaPurchaseClick <= 0 {
-		cfg.Points.PostStaminaPurchaseClick = 4
-	}
 	return cfg
 }
 
@@ -79,10 +65,6 @@ func (s *Store) accountRiskEventPoint(event AccountRiskEvent) int64 {
 		return s.accountRiskConfig.Points.ClickRateLimitHit
 	case AccountRiskEventLoginTurnstileInvalid:
 		return s.accountRiskConfig.Points.LoginTurnstileInvalid
-	case AccountRiskEventStaminaTurnstileInvalid:
-		return s.accountRiskConfig.Points.StaminaTurnstileInvalid
-	case AccountRiskEventPostStaminaPurchaseClick:
-		return s.accountRiskConfig.Points.PostStaminaPurchaseClick
 	default:
 		return 0
 	}
@@ -174,7 +156,6 @@ func (s *Store) ClearAccountRiskState(ctx context.Context, nickname string) erro
 		s.accountRiskEventSeqKey(normalizedNickname),
 		s.accountRiskBanKey(normalizedNickname),
 		s.accountRiskBanStartKey(normalizedNickname),
-		s.accountRiskLastStaminaPurchaseKey(normalizedNickname),
 	).Result()
 	if err != nil {
 		return err
@@ -229,35 +210,6 @@ func (s *Store) ListAccountRiskEntries(ctx context.Context) ([]AccountRiskState,
 		return strings.Compare(a.Nickname, b.Nickname)
 	})
 	return entries, nil
-}
-
-func (s *Store) MarkStaminaPurchase(ctx context.Context, nickname string) error {
-	normalizedNickname, err := s.validatedNickname(nickname)
-	if err != nil {
-		return err
-	}
-	return s.client.Set(ctx, s.accountRiskLastStaminaPurchaseKey(normalizedNickname), strconv.FormatInt(s.now().Unix(), 10), s.accountRiskConfig.ScoreWindow).Err()
-}
-
-func (s *Store) shouldRecordPostStaminaPurchaseClick(ctx context.Context, nickname string) (bool, error) {
-	if s.accountRiskConfig.PurchaseClickCooldown <= 0 {
-		return false, nil
-	}
-	raw, err := s.client.Get(ctx, s.accountRiskLastStaminaPurchaseKey(nickname)).Result()
-	if err != nil {
-		if err == redis.Nil {
-			return false, nil
-		}
-		return false, err
-	}
-	lastPurchaseAt, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-	if err != nil {
-		return false, nil
-	}
-	if lastPurchaseAt <= 0 {
-		return false, nil
-	}
-	return s.now().Unix()-lastPurchaseAt <= int64(s.accountRiskConfig.PurchaseClickCooldown.Seconds()), nil
 }
 
 func (s *Store) recalculateAccountRiskState(ctx context.Context, nickname string) (AccountRiskState, error) {
@@ -359,10 +311,6 @@ func (s *Store) accountRiskBanStartKey(nickname string) string {
 
 func (s *Store) accountRiskEventSeqKey(nickname string) string {
 	return s.accountRiskEventSeqPrefix + strings.TrimSpace(nickname)
-}
-
-func (s *Store) accountRiskLastStaminaPurchaseKey(nickname string) string {
-	return s.accountRiskLastPurchasePrefix + strings.TrimSpace(nickname)
 }
 
 func (s *Store) writeAccountRiskEventLog(ctx context.Context, item AccountRiskEventLog) {

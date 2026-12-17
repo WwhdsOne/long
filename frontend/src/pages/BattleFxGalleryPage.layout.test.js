@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url'
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const pageSource = readFileSync(path.resolve(currentDir, './BattleFxGalleryPage.vue'), 'utf8')
 const canvasSource = readFileSync(path.resolve(currentDir, '../components/PixelEffectCanvas.vue'), 'utf8')
-const styleSource = readFileSync(path.resolve(currentDir, '../style.css'), 'utf8')
+const styleSource = readFileSync(path.resolve(currentDir, './BattleFxGalleryPage.css'), 'utf8')
 const compactPageSource = pageSource.replace(/\s+/g, ' ')
 
 describe('BattleFxGalleryPage 页面结构', () => {

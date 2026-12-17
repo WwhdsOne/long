@@ -19,9 +19,9 @@ const pageSource = [
 describe('PublicPage 三合一边界', () => {
     it('提供战斗、天赋、三合一资料分区和消息导航，并默认进入战斗页', () => {
         expect(pageSource).toContain("import BattlePage from './BattlePage.vue'")
-        expect(pageSource).toContain("import ArmoryPage from './ArmoryPage.vue'")
-        expect(pageSource).toContain("import TaskPage from './TaskPage.vue'")
-        expect(pageSource).toContain("import MessagesPage from './MessagesPage.vue'")
+        for (const page of ['ArmoryPage', 'TaskPage', 'MessagesPage', 'TalentsPage']) {
+            expect(pageSource).toContain(`const ${page} = lazyPage(() => import('./${page}.vue'))`)
+        }
         expect(pageSource).toContain("id: 'battle'")
         expect(pageSource).toContain("id: 'talents'")
         expect(pageSource).toContain("id: 'resources'")
@@ -57,12 +57,12 @@ describe('PublicPage 三合一边界', () => {
         expect(armorySource).not.toContain('activeHudTab')
     })
 
-    it('击杀与挂机共用战利品弹窗，并提供装备网格', () => {
+    it('在线击杀战利品弹窗展示装备网格', () => {
         const battleSource = readFileSync(path.resolve(currentDir, './BattlePage.vue'), 'utf8')
         const stateSource = readFileSync(path.resolve(currentDir, './publicPageState.js'), 'utf8')
         expect(stateSource).toContain('const rewardModal = ref(null)')
         expect(stateSource).toContain('openOnlineRewardModal')
-        expect(stateSource).toContain('openAfkRewardModal')
+        expect(stateSource).not.toContain('openAfkRewardModal')
         expect(battleSource).toContain('v-if="rewardModal"')
         expect(battleSource).toContain('class="reward-grid"')
     })

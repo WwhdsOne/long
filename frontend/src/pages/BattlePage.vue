@@ -1,11 +1,11 @@
 <script setup>
-import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {computed, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue'
 import {usePublicPageState} from './publicPageState'
-import PixelEffectCanvas from '../components/PixelEffectCanvas.vue'
+import AssetRetry from '../components/AssetRetry.vue'
 import RoomSelector from '../components/RoomSelector.vue'
-import RoomSwitchCooldownTag from '../components/RoomSwitchCooldownTag.vue'
-import {formatCompact, formatIntegerExact, ratioPercent} from '../utils/formatNumber.js'
-import wechatGroupImage from '../assets/community/wechat-group.png'
+import {formatCompact, formatIntegerExact} from '../utils/formatNumber.js'
+import {buildBossGrid} from '../utils/battleGrid.js'
+import CommunityCard from '../components/CommunityCard.vue'
 
 const {
   boss,
@@ -15,6 +15,8 @@ const {
   bossStoneRange,
   bossInscriptionStoneRange,
   bossTalentPointsOnKill,
+  canAttack,
+  battleLocked,
   currentRoomId,
   currentRoom,
   rooms,
@@ -51,7 +53,6 @@ const {
   myBossDamage,
   bossLeaderboardCount,
   combatStats,
-  stamina,
   bossStatusLabel,
   bossProgress,
   formatDropRate,
@@ -59,7 +60,6 @@ const {
   formatItemStatLines,
   equipmentNameParts,
   equipmentNameClass,
-  navigatePublicPage,
   rewardModal,
   closeRewardModal,
   loadHallLeaderboardSnapshot,
@@ -89,9 +89,23 @@ const HALL_ROOM_ID = 'hall'
 const HALL_LEADERBOARD_START_RANK = 11
 const HALL_LEADERBOARD_PAGE_SIZE = 40
 const HALL_LEADERBOARD_COLUMN_COUNT = 4
-const STAMINA_RECOVER_INTERVAL_SECONDS = 300
 const bossSwordCursorUrl = computed(() => equippedBattleClickCursorImagePath.value || DEFAULT_BOSS_SWORD_CURSOR_URL)
 const isHallRoom = computed(() => String(currentRoomId.value || '') === HALL_ROOM_ID)
+// 入房时预载一次，特效触发时直接挂载组件。画布不可用也不阻断战斗输入。
+const PixelEffectCanvas = shallowRef(null)
+const effectsUnavailable = ref(false)
+watch(isHallRoom, async (hall, _, onCleanup) => {
+  if (hall || PixelEffectCanvas.value) return
+  let active = true
+  onCleanup(() => { active = false })
+  effectsUnavailable.value = false
+  try {
+    const page = await import('../components/PixelEffectCanvas.vue')
+    if (active) PixelEffectCanvas.value = page.default
+  } catch {
+    if (active) effectsUnavailable.value = true
+  }
+}, {immediate: true})
 const currentRoomDisplay = computed(() => {
   if (isHallRoom.value) return '大厅'
   const displayName = String(currentRoom.value?.displayName || '').trim()
@@ -107,61 +121,6 @@ const myBattlePower = computed(() => (
 const battlePowerLabel = computed(() => (
     isLoggedIn.value ? formatCompact(myBattlePower.value) : '登录后激活'
 ))
-const staminaRecoveryPreview = computed(() => {
-  void nowTick.value
-  const state = stamina.value || {}
-  const max = Math.max(1, Number(state.max || 50))
-  const current = Math.max(0, Number(state.current || 0))
-  const nextRecoverAt = Number(state.nextRecoverAt || 0)
-  if (!nextRecoverAt || current >= max) {
-    return {
-      current,
-      nextRecoverAt: 0,
-      countdown: '已满',
-    }
-  }
-  const nowUnix = Date.now() / 1000
-  const elapsed = nowUnix - nextRecoverAt
-  if (elapsed < 0) {
-    const seconds = Math.max(0, Math.ceil(nextRecoverAt - nowUnix))
-    return {
-      current,
-      nextRecoverAt,
-      countdown: formatStaminaRecoverCountdown(seconds),
-    }
-  }
-  const recoveredPoints = 1 + Math.floor(elapsed / STAMINA_RECOVER_INTERVAL_SECONDS)
-  const previewCurrent = Math.min(max, current + recoveredPoints)
-  if (previewCurrent >= max) {
-    return {
-      current: max,
-      nextRecoverAt: 0,
-      countdown: '已满',
-    }
-  }
-  const previewNextRecoverAt = nextRecoverAt + (recoveredPoints * STAMINA_RECOVER_INTERVAL_SECONDS)
-  const seconds = Math.max(0, Math.ceil(previewNextRecoverAt - nowUnix))
-  return {
-    current: previewCurrent,
-    nextRecoverAt: previewNextRecoverAt,
-    countdown: formatStaminaRecoverCountdown(seconds),
-  }
-})
-const recoveredStamina = computed(() => staminaRecoveryPreview.value.current)
-const staminaRecoverCountdown = computed(() => {
-  return staminaRecoveryPreview.value.countdown
-})
-const staminaTooltipText = computed(() => {
-  if (recoveredStamina.value >= Number(stamina.value?.max || 50)) {
-    return '体力已满'
-  }
-  return `下一点恢复还需要 ${staminaRecoverCountdown.value}`
-})
-const isStaminaRiskBanned = computed(() => {
-  void nowTick.value
-  return Number(stamina.value?.riskBanUntil || 0) > Date.now() / 1000
-})
-const staminaFloatLabel = computed(() => `${recoveredStamina.value}/${stamina.value?.max || 50}`)
 const hallLeaderboardPageEntries = computed(() => {
   const start = hallLeaderboardPage.value * HALL_LEADERBOARD_PAGE_SIZE
   return hallLeaderboardSnapshot.value.slice(start, start + HALL_LEADERBOARD_PAGE_SIZE)
@@ -207,7 +166,6 @@ const bossBattlePower = computed(() => {
 
 const comboMilestoneText = ref('')
 const comboMilestoneTick = ref(0)
-const pendingScrollToTopAfterExit = ref(false)
 let comboMilestoneTimer = 0
 
 watch(() => comboCount.value, (next, prev) => {
@@ -222,23 +180,13 @@ watch(() => comboCount.value, (next, prev) => {
   }, 900)
 })
 
-watch(() => currentRoomId.value, (next, prev) => {
-  if (!pendingScrollToTopAfterExit.value) return
-  if (String(prev || '') === HALL_ROOM_ID) {
-    pendingScrollToTopAfterExit.value = false
-    return
-  }
-  if (String(next || '') !== HALL_ROOM_ID) return
-  pendingScrollToTopAfterExit.value = false
-  window.scrollTo({top: 0, behavior: 'smooth'})
-})
-
 watch(() => currentRoomId.value, async (next, prev) => {
   if (String(next || '') === HALL_ROOM_ID && String(prev || '') !== HALL_ROOM_ID) {
+    if (prev) window.scrollTo({top: 0, behavior: 'smooth'})
     await loadHallLeaderboardSnapshot()
     return
   }
-  if (String(next || '') !== HALL_ROOM_ID && String(prev || '') === HALL_ROOM_ID) {
+  if (String(next || '') !== HALL_ROOM_ID) {
     resetHallLeaderboardSnapshot()
   }
 }, {immediate: true})
@@ -266,18 +214,6 @@ const roomJoinCooldownRemainingSeconds = computed(() => {
   return Math.max(0, Math.ceil((endsAt - Date.now()) / 1000))
 })
 
-function formatStaminaRecoverCountdown(seconds) {
-  const minutes = Math.floor(seconds / 60)
-  const remain = seconds % 60
-  return `${minutes} 分 ${remain} 秒`
-}
-
-function exitCurrentRoom() {
-  if (roomSwitching.value) return
-  pendingScrollToTopAfterExit.value = true
-  joinRoom(HALL_ROOM_ID)
-}
-
 function showPreviousHallLeaderboardPage() {
   hallLeaderboardPage.value = Math.max(0, hallLeaderboardPage.value - 1)
 }
@@ -285,10 +221,6 @@ function showPreviousHallLeaderboardPage() {
 function showNextHallLeaderboardPage() {
   const lastPage = Math.max(0, hallLeaderboardTotalPages.value - 1)
   hallLeaderboardPage.value = Math.min(lastPage, hallLeaderboardPage.value + 1)
-}
-
-function openStaminaShop() {
-  void navigatePublicPage('shop')
 }
 
 function applyBossCursorTransform() {
@@ -429,22 +361,23 @@ function detectCellType(el) {
 }
 
 const sparks = []
+const fadedSparks = []
 let sparksRunning = false
 let particleRaf = 0
 
 function spawnSparks(cx, cy, cellType) {
   const preset = sparkPresets[cellType] || sparkPresets.soft
   for (let i = 0; i < preset.count; i++) {
-    const el = document.createElement('div')
+    const el = fadedSparks.pop() || document.createElement('div')
     el.className = 'sword-spark'
     const angle = Math.PI * 0.1 + Math.random() * Math.PI * 0.5
     const speed = 4 + Math.random() * 10
     const sz = 4 + Math.floor(Math.random() * 8)
     el.style.width = el.style.height = sz + 'px'
     el.style.background = preset.colors[Math.floor(Math.random() * preset.colors.length)]
-    el.style.left = cx + 'px';
-    el.style.top = cy + 'px'
-    document.body.appendChild(el)
+    el.style.opacity = '1'
+    el.style.transform = `translate(${cx}px, ${cy}px) translate(-50%, -50%)`
+    if (!el.isConnected) document.body.appendChild(el)
     sparks.push({
       el,
       x: cx,
@@ -469,17 +402,21 @@ function updateSparks() {
     s.y += s.vy;
     s.vy += s.gravity;
     s.life -= s.decay
-    s.el.style.left = s.x + 'px';
-    s.el.style.top = s.y + 'px';
-    s.el.style.opacity = s.life
     if (s.life <= 0) {
-      s.el.remove();
+      // 连击期间复用隐形粒子，整轮动画结束后统一移除，避免逐帧触发布局。
+      s.el.style.opacity = '0'
+      fadedSparks.push(s.el)
       sparks.splice(i, 1)
+      continue
     }
+    s.el.style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -50%)`
+    s.el.style.opacity = s.life
   }
   if (sparks.length > 0) {
     particleRaf = requestAnimationFrame(updateSparks)
   } else {
+    fadedSparks.forEach(el => el.remove())
+    fadedSparks.length = 0
     sparksRunning = false;
     particleRaf = 0
   }
@@ -491,21 +428,10 @@ function doCursorAttack(e) {
   if (now - lastAttackTime < 16) return
   lastAttackTime = now
   e.preventDefault()
-  const swordCursorImage = swordCursorImageRef.value
-  if (!swordCursorImage) return
-
+  if (!swordCursorImageRef.value) return
   clearTimeout(recoverTimer)
-  swordCursorImage.classList.remove('swinging', 'recovering')
-  void swordCursorImage.offsetWidth // 强制重排，连续点击动画重新触发
   setBossCursorRotation(60)
-  swordCursorImage.classList.add('swinging')
-
-  recoverTimer = setTimeout(() => {
-    if (!swordCursorImage) return
-    swordCursorImage.classList.remove('swinging')
-    swordCursorImage.classList.add('recovering')
-    setBossCursorRotation(0)
-  }, 50)
+  recoverTimer = setTimeout(() => setBossCursorRotation(0), 50)
 
   spawnSparks(e.clientX, e.clientY, detectCellType(e.target))
 }
@@ -566,22 +492,17 @@ onBeforeUnmount(() => {
   clearTimeout(comboMilestoneTimer)
   sparks.forEach(s => s.el.remove())
   sparks.length = 0
+  fadedSparks.forEach(el => el.remove())
+  fadedSparks.length = 0
 })
 
-const bossZones = computed(() => {
-  if (!boss.value?.parts || !Array.isArray(boss.value.parts)) return []
-  const grid = Array.from({length: 5}, () => Array(5).fill(null))
-  boss.value.parts.forEach((part) => {
-    if (part.x >= 0 && part.x < 5 && part.y >= 0 && part.y < 5) {
-      grid[part.y][part.x] = {
-        ...part,
-        healthPercent: getPartHealthPercent(part),
-        zoneKey: `${part.x}-${part.y}`,
-      }
-    }
-  })
-  return grid
-})
+const bossZones = computed((previous) => buildBossGrid(boss.value?.parts, {
+  pendingKeys: pendingKeys.value,
+  damageBursts: damageBursts.value,
+  bleedBursts: bleedBursts.value,
+  collapsePartKeys: talentVisualState.value.collapsePartKeys,
+  doomMarks: talentVisualState.value.doomMarks,
+}, previous))
 
 const partTypeLabels = {
   soft: '软组织',
@@ -614,50 +535,26 @@ function closeBossDropPool() {
   bossDropModalOpen.value = false
 }
 
-function getPartHealthPercent(part) {
-  if (!part?.maxHp) return 0
-  return ratioPercent(part.currentHp, part.maxHp)
-}
-
-function getBossZoneButtonKey(zone) {
-  if (!zone) return ''
-  return `boss-part:${zone.x}-${zone.y}`
-}
-
-// 纯点击
 function clickBossZone(zone) {
-  const key = getBossZoneButtonKey(zone)
-  if (!key) return
-  const el = findBossZoneElement(zone.x, zone.y)
-  if (el) {
-    el.classList.remove('hit-flash')
-    void el.offsetWidth
-    el.classList.add('hit-flash')
-  }
-  clickButton(key)
+  if (canAttack.value && zone?.buttonKey) clickButton(zone.buttonKey)
 }
 
 function isBossZoneDisabled(zone) {
-  const key = getBossZoneButtonKey(zone)
-  return !key || !isLoggedIn.value || !zone?.alive || pendingKeys.value.has(key)
+  return !canAttack.value || !zone?.alive || zone.pending
 }
 
 function bossZoneAriaLabel(zone) {
   if (!zone) return '空 Boss 分区'
   const label = zone.displayName || partTypeLabels[zone.type] || zone.type
-  return `${label} 分区，血量 ${formatIntegerExact(zone.currentHp)}/${formatIntegerExact(zone.maxHp)}`
+  return `${label} 分区，血量 ${zone.healthText}`
 }
 
 function zoneDamageBursts(zone) {
-  const key = getBossZoneButtonKey(zone)
-  if (!key) return []
-  return damageBursts.value?.[key] || []
+  return zone?.damage || []
 }
 
 function zoneBleedBursts(zone) {
-  const key = getBossZoneButtonKey(zone)
-  if (!key) return []
-  return bleedBursts.value?.[key] || []
+  return zone?.bleed || []
 }
 
 // 天赋视觉状态
@@ -699,10 +596,10 @@ function recentBleedTriggers(windowMs = BLEED_EFFECT_WINDOW_MS) {
 }
 
 function isTriggerFresh(entry, windowMs = TALENT_EFFECT_WINDOW_MS) {
-  void nowTick.value
   if (!entry) return false
   const at = Number(entry.triggeredAt || 0)
   if (!Number.isFinite(at) || at <= 0) return false
+  void nowTick.value
   return Date.now() - at <= windowMs
 }
 
@@ -784,16 +681,6 @@ function isPartFractured(zone) {
   return hpRatio < 0.25 && hpRatio > 0
 }
 
-function isPartCollapsed(zone) {
-  if (!zone) return false
-  return talentVisualState.value.collapsePartKeys.includes(`${zone.x}-${zone.y}`)
-}
-
-function isPartDoomMarked(zone) {
-  if (!zone) return false
-  return talentVisualState.value.doomMarks.includes(`${zone.x}-${zone.y}`)
-}
-
 const silverStormCountdown = computed(() => {
   void nowTick.value
   const endsAt = talentVisualState.value.silverStormEndsAt
@@ -835,13 +722,7 @@ const silverStormActive = computed(() => {
           <strong class="power-glory-card__value">{{ battlePowerLabel }}</strong>
         </article>
         <div class="hero__link-grid battle-page-hud__link-grid" aria-label="项目相关入口">
-          <article class="hero-info-card hero-info-card--community" aria-label="游戏交流群">
-            <span class="hero-info-card__eyebrow">游戏交流群</span>
-            <strong class="hero-info-card__value">鼠标悬停查看微信群</strong>
-            <div class="hero-info-card__preview" role="img" aria-label="微信群二维码预览">
-              <img :src="wechatGroupImage" alt="Hai-World 微信群二维码"/>
-            </div>
-          </article>
+          <CommunityCard/>
           <a
               class="hero-info-card hero-info-card--github"
               href="https://github.com/WwhdsOne/long"
@@ -880,11 +761,12 @@ const silverStormActive = computed(() => {
 
         <p v-if="errorMessage" class="feedback feedback--error">{{ errorMessage }}</p>
 
+        <AssetRetry v-if="!isHallRoom && effectsUnavailable" label="战斗特效"/>
         <RoomSelector
             v-if="isHallRoom"
             :rooms="rooms"
             :current-room-id="currentRoomId"
-            :switching="roomSwitching"
+            :switching="roomSwitching || battleLocked"
             :error="roomError"
             :logged-in="isLoggedIn"
             :cooldown-remaining-seconds="roomJoinCooldownRemainingSeconds"
@@ -1080,12 +962,12 @@ const silverStormActive = computed(() => {
                   @pointerdown="handleBossGridPointerDown"
                   @click="handleBossGridClick"
               >
-                <div v-for="(row, yi) in bossZones" :key="yi" class="boss-part-grid__row">
+                <div v-for="(row, yi) in bossZones" :key="yi" v-memo="[row, canAttack]" class="boss-part-grid__row">
                   <button
                       v-for="(zone, xi) in row"
                       :key="yi + '-' + xi"
                       class="boss-part-cell boss-zone-button"
-                      :data-zone-key="zone ? `${zone.x}-${zone.y}` : ''"
+                      :data-zone-key="zone?.zoneKey || ''"
                       :class="{
             'boss-part-cell--alive': zone?.alive,
             'boss-part-cell--dead': zone && !zone.alive,
@@ -1095,11 +977,11 @@ const silverStormActive = computed(() => {
             'boss-part-cell--arcane': zone?.type === 'arcane',
             'boss-part-cell--low': zone?.alive && zone.healthPercent < 25,
             'boss-zone-button--empty': !zone,
-            'boss-zone-button--pending': pendingKeys.has(getBossZoneButtonKey(zone)),
+            'boss-zone-button--pending': zone?.pending,
             'boss-zone-button--damage': zoneDamageBursts(zone).length > 0,
             'boss-part-cell--fracture': zone && isPartFractured(zone),
             'boss-part-cell--center': xi === 2 && yi === 2,
-            'talent-hammer-strike': zone && isPartCollapsed(zone),
+            'talent-hammer-strike': zone?.collapsed,
           }"
                       :style="zone ? { '--part-color': partTypeColors[zone.type] || '#64748b' } : {}"
                       type="button"
@@ -1181,7 +1063,7 @@ const silverStormActive = computed(() => {
                         </template>
                       </div>
                       <span
-                          v-if="isPartDoomMarked(zone)"
+                          v-if="zone.marked"
                           class="boss-part-cell__doom-mark"
                           aria-label="末日审判标记"
                       ></span>
@@ -1196,10 +1078,8 @@ const silverStormActive = computed(() => {
               ></span>
                       </div>
                       <div class="boss-zone-button__meta">
-                        <span>血量 : {{ formatIntegerExact(zone.currentHp) }}/{{
-                            formatIntegerExact(zone.maxHp)
-                          }}</span><br>
-                        <span>护甲 : {{ isPartCollapsed(zone) ? '0' : formatCompact(zone.armor) }}</span>
+                        <span>血量 : {{ zone.healthText }}</span><br>
+                        <span>护甲 : {{ zone.collapsed ? '0' : zone.armorText }}</span>
                       </div>
                     </template>
                     <span v-else class="boss-part-cell__empty"></span>
@@ -1284,7 +1164,7 @@ const silverStormActive = computed(() => {
 
           </div>
           <!-- 天赋瞬发特效覆盖层（Canvas 像素粒子） -->
-          <div ref="talentEffectOverlayRef" class="talent-effect-overlay" aria-hidden="true">
+          <div v-if="PixelEffectCanvas" ref="talentEffectOverlayRef" class="talent-effect-overlay" aria-hidden="true">
             <div v-if="hasRecentTrigger('storm_combo')"
                  :key="triggerKey('storm_combo')"
                  class="talent-canvas-fx"
@@ -1358,13 +1238,9 @@ const silverStormActive = computed(() => {
             </div>
           </div>
           <div class="vote-stage__boss-note vote-stage__boss-note--rules">
-            <strong>挂机规则</strong>
-            <span>开启条件：<strong>离开页面 60 秒后自动开始挂机。</strong></span>
-            <span>战斗效果：每秒自动攻击 1 次，无技能效果，仅仅基础伤害。</span>
-            <span>奖励说明：金币和强化石获取减半，天赋点和装备正常掉落。</span>
-            <span>结算方式：回到页面后自动弹出结算窗口，显示击杀数与收益。</span>
-            <span>温馨提示：挂机最多持续 8 小时；<strong>关闭页面</strong>后挂机仍会继续，服务器维护不会丢失挂机状态。</span>
-            <span>体力相关：挂机时伤害不会受到<strong>体力系统为0时锁定为1</strong>的限制。</span>
+            <strong>战斗规则</strong>
+            <span>本场结束前不能退出或换房。中途停止攻击或断线，仍保留你的席位。</span>
+            <span>击杀后有 30 秒选择继续或退出。未选择继续时，倒计时结束后自动返回大厅。</span>
           </div>
           <div v-if="talentTriggerFeed.length > 0" class="vote-stage__boss-note vote-stage__boss-note--rules">
             <strong>天赋触发</strong>
@@ -1444,19 +1320,7 @@ const silverStormActive = computed(() => {
         <section v-else class="feedback-panel feedback-panel--compact">
           <p>当前战线：{{ currentRoomDisplay }}。我的战力 {{ formatCompact(myBattlePower) }}，Boss战力
             {{ formatCompact(bossBattlePower) }}。</p>
-          <RoomSwitchCooldownTag :cooldown-remaining-seconds="roomJoinCooldownRemainingSeconds"/>
-          <button
-              class="nickname-form__submit nickname-form__submit--ghost"
-              type="button"
-              :disabled="roomSwitching"
-              :style="{
-              position: 'relative',
-              minWidth: '172px',
-            }"
-              @click="exitCurrentRoom"
-          >
-            <span>退出当前房间</span>
-          </button>
+          <p>击败 Boss 后可在 30 秒内选择退出或继续。战斗中长时间不操作也会保留席位。</p>
         </section>
 
       </section>
@@ -1567,7 +1431,7 @@ const silverStormActive = computed(() => {
         <article class="boss-drop-modal__card">
           <div class="boss-drop-modal__head">
             <div>
-              <p class="vote-stage__eyebrow">{{ rewardModal.mode === 'afk' ? '挂机结算' : '击杀结算' }}</p>
+              <p class="vote-stage__eyebrow">击杀结算</p>
               <strong>{{ rewardModal.title }}</strong>
             </div>
             <button class="nickname-form__ghost" type="button" @click="closeRewardModal">关闭</button>
@@ -1660,36 +1524,5 @@ const silverStormActive = computed(() => {
 
 
     </section>
-
-    <aside
-        class="stamina-float"
-        :class="{ 'stamina-float--danger': isStaminaRiskBanned }"
-        :title="staminaTooltipText"
-        aria-label="体力悬浮入口"
-    >
-      <div class="stamina-float__bubble">
-        <span class="stamina-float__value">{{ staminaFloatLabel }}</span>
-        <button
-            class="stamina-float__plus"
-            type="button"
-            :aria-label="`打开商店购买体力，${staminaTooltipText}`"
-            @click="openStaminaShop"
-        >
-          +
-        </button>
-      </div>
-      <div class="stamina-float__tooltip">
-        <span>{{ staminaTooltipText }}</span>
-        <span v-if="recoveredStamina <= 0">手点伤害固定为 1</span>
-        <span>挂机伤害不受体力系统限制</span>
-        <span v-if="isStaminaRiskBanned">账号异常，当前不可手点/挂机/购买体力</span>
-      </div>
-      <div class="stamina-float__rule-card" aria-label="体力规则说明">
-        <strong>体力规则</strong>
-        <span>1 点体力 = 20 次点击</span>
-        <span>每 5 分钟恢复 1 点</span>
-        <span>体力耗尽后，点击伤害锁定为1</span>
-      </div>
-    </aside>
   </div>
 </template>

@@ -313,7 +313,10 @@ func (e *BossHistoryEntry) UnmarshalJSON(data []byte) error {
 }
 
 func (r RoomInfo) MarshalJSON() ([]byte, error) {
+	// 操作编号、运维错误和结算摘要仅由已鉴权的后台视图提供。
+	r.OperationID, r.LastError = "", ""
 	type roomInfoJSON struct {
+		RoomStatus
 		ID                 string `json:"id"`
 		DisplayName        string `json:"displayName"`
 		Current            bool   `json:"current"`
@@ -330,6 +333,7 @@ func (r RoomInfo) MarshalJSON() ([]byte, error) {
 		CooldownRemainingS int64  `json:"cooldownRemainingSeconds,omitempty"`
 	}
 	return sonic.Marshal(roomInfoJSON{
+		RoomStatus:         r.RoomStatus,
 		ID:                 r.ID,
 		DisplayName:        r.DisplayName,
 		Current:            r.Current,

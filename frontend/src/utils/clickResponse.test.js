@@ -2,6 +2,13 @@ import {describe, expect, it} from 'vitest'
 
 import {mergeClickFallbackState} from './clickResponse'
 
+it('最新点击次数用回执绝对值，不因重复回执自增或丢失低位', () => {
+    const state = {userStats: {nickname: '小明', clickCount: 2}}
+    const result = {clickCount: '9007199254740993'}
+    const applied = mergeClickFallbackState(mergeClickFallbackState(state, result), result)
+    expect(applied.userStats).toEqual({nickname: '小明', clickCount: result.clickCount})
+})
+
 describe('clickResponse', () => {
     it('SSE 正常时只用最小响应，不覆盖现有用户态', () => {
         const current = {

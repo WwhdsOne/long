@@ -50,17 +50,21 @@ func TestAccountRiskThresholdsAndBanDurations(t *testing.T) {
 		t.Fatalf("expected 6 points with 8h ban, got %+v", state)
 	}
 
-	state, err = store.RecordAccountRiskEvent(ctx, nickname, AccountRiskEventPostStaminaPurchaseClick)
-	if err != nil {
-		t.Fatalf("record third risk event: %v", err)
+	for range 2 {
+		state, err = store.RecordAccountRiskEvent(ctx, nickname, AccountRiskEventClickRateLimitHit)
+		if err != nil {
+			t.Fatalf("记录点击限速事件失败 %v", err)
+		}
 	}
 	if state.Score != 10 || state.BanUntil != baseTime.Add(24*time.Hour).Unix() {
 		t.Fatalf("expected 10 points with 24h ban, got %+v", state)
 	}
 
-	state, err = store.RecordAccountRiskEvent(ctx, nickname, AccountRiskEventPostStaminaPurchaseClick)
-	if err != nil {
-		t.Fatalf("record fourth risk event: %v", err)
+	for range 2 {
+		state, err = store.RecordAccountRiskEvent(ctx, nickname, AccountRiskEventClickRateLimitHit)
+		if err != nil {
+			t.Fatalf("记录点击限速事件失败 %v", err)
+		}
 	}
 	if state.Score != 14 || state.BanUntil != baseTime.Add(72*time.Hour).Unix() {
 		t.Fatalf("expected 14 points with 72h ban, got %+v", state)
@@ -126,9 +130,11 @@ func TestAccountRiskBanUsesMaxRule(t *testing.T) {
 		t.Fatalf("expected same tier not to extend ban, got %+v", state)
 	}
 
-	state, err = store.RecordAccountRiskEvent(ctx, nickname, AccountRiskEventPostStaminaPurchaseClick)
-	if err != nil {
-		t.Fatalf("record tier-up risk event: %v", err)
+	for range 2 {
+		state, err = store.RecordAccountRiskEvent(ctx, nickname, AccountRiskEventClickRateLimitHit)
+		if err != nil {
+			t.Fatalf("记录点击限速事件失败 %v", err)
+		}
 	}
 	if state.Score != 12 {
 		t.Fatalf("expected score 12, got %+v", state)
@@ -177,7 +183,7 @@ func TestListAndClearAccountRiskEntries(t *testing.T) {
 	baseTime := time.Unix(1_700_000_000, 0)
 	store.now = func() time.Time { return baseTime }
 
-	if _, err := store.RecordAccountRiskEvent(ctx, "高分账号", AccountRiskEventPostStaminaPurchaseClick); err != nil {
+	if _, err := store.RecordAccountRiskEvent(ctx, "高分账号", AccountRiskEventLoginTurnstileInvalid); err != nil {
 		t.Fatalf("record high score risk event: %v", err)
 	}
 	if _, err := store.RecordAccountRiskEvent(ctx, "普通账号", AccountRiskEventClickRateLimitHit); err != nil {
@@ -204,45 +210,13 @@ func TestListAndClearAccountRiskEntries(t *testing.T) {
 	}
 }
 
-func TestManualClickAfterRecentStaminaPurchaseAddsRiskButStillSucceeds(t *testing.T) {
-	store, _, _, cleanup := newShopTestStore(t, nil)
-	defer cleanup()
-
-	ctx := context.Background()
-	nickname := "阿明"
-	baseTime := time.Unix(1_700_000_000, 0)
-	store.now = func() time.Time { return baseTime }
-	seedActiveBossForStaminaTest(t, store, ctx, "1")
-
-	if err := store.MarkStaminaPurchase(ctx, nickname); err != nil {
-		t.Fatalf("mark stamina purchase: %v", err)
-	}
-	result, err := store.ClickButton(ctx, "boss-part:1-0", nickname, 0)
-	if err != nil {
-		t.Fatalf("click after stamina purchase: %v", err)
-	}
-	if result.BossDamage <= 0 {
-		t.Fatalf("expected click success, got %+v", result)
-	}
-	state, err := store.GetAccountRiskState(ctx, nickname)
-	if err != nil {
-		t.Fatalf("get account risk state: %v", err)
-	}
-	if state.Score != store.accountRiskConfig.Points.PostStaminaPurchaseClick {
-		t.Fatalf("expected post purchase click points, got %+v", state)
-	}
-}
-
 func TestRecordAccountRiskEventWritesHistoryLog(t *testing.T) {
 	baseStore, cleanup := newTestStore(t)
 	defer cleanup()
 
 	logStore := &stubAccountRiskEventLogStore{}
 	store := NewStore(baseStore.client, "hai-world:", StoreOptions{
-		CriticalChancePercent: 5,
-		AccountRisk: AccountRiskConfig{
-			PurchaseClickCooldown: 3 * time.Second,
-		},
+		CriticalChancePercent:    5,
 		AccountRiskEventLogStore: logStore,
 	}, baseStore.validator)
 
@@ -275,10 +249,7 @@ func TestClearAccountRiskStateWritesHistoryLog(t *testing.T) {
 
 	logStore := &stubAccountRiskEventLogStore{}
 	store := NewStore(baseStore.client, "hai-world:", StoreOptions{
-		CriticalChancePercent: 5,
-		AccountRisk: AccountRiskConfig{
-			PurchaseClickCooldown: 3 * time.Second,
-		},
+		CriticalChancePercent:    5,
 		AccountRiskEventLogStore: logStore,
 	}, baseStore.validator)
 

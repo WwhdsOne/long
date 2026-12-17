@@ -1,4 +1,5 @@
 <script setup>
+import './TalentBuffDemoPage.css'
 import {computed, onBeforeUnmount, ref} from 'vue'
 
 const nowSec = ref(Date.now() / 1000)

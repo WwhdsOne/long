@@ -64,7 +64,6 @@ export function useAdminPage() {
     const lootRows = ref(emptyLootRows())
     const selectedBossTemplateId = ref('')
     const adminRoomId = ref('1')
-    const adminRooms = ref([])
     const adminRoomSettings = ref([])
 
     const adminState = ref(emptyAdminState())
@@ -125,33 +124,20 @@ export function useAdminPage() {
         return bossTemplates.value.find((entry) => entry.id === templateId) ?? null
     }
 
-    async function fetchAdminRooms() {
-        try {
-            const response = await fetchWithTimeout('/api/rooms')
-            if (!response.ok) {
-                return
-            }
-            const payload = await response.json()
-            adminRooms.value = Array.isArray(payload?.rooms) ? payload.rooms : []
-            if (!adminRoomId.value && payload?.currentRoomId) {
-                adminRoomId.value = String(payload.currentRoomId)
-            }
-        } catch {
-            adminRooms.value = []
-        }
-    }
-
+    let roomRequest = 0
     async function fetchAdminRoomSettings() {
+        const request = ++roomRequest
         try {
             const response = await fetchWithTimeout('/api/admin/rooms')
             if (!response.ok) {
                 throw new Error(await readErrorMessage(response, '房间配置加载失败'))
             }
             const payload = await response.json()
-            adminRoomSettings.value = Array.isArray(payload) ? payload : []
+            if (request === roomRequest) {
+                adminRoomSettings.value = Array.isArray(payload) ? payload : []
+            }
         } catch (error) {
-            errorMessage.value = error.message || '房间配置加载失败'
-            adminRoomSettings.value = []
+            if (request === roomRequest) errorMessage.value = error.message || '房间配置加载失败'
         }
     }
 
@@ -438,7 +424,6 @@ export function useAdminPage() {
 
     async function refreshAll() {
         await Promise.all([
-            fetchAdminRooms(),
             fetchAdminRoomSettings(),
             fetchAdminState(),
             fetchBlacklist(),
@@ -458,7 +443,6 @@ export function useAdminPage() {
                 return
             }
 
-            await fetchAdminRooms()
             await fetchAdminRoomSettings()
             await fetchAdminState()
             await Promise.all([
@@ -492,7 +476,6 @@ export function useAdminPage() {
             authenticated.value = true
             checkingSession.value = false
             setSuccess('后台已解锁。')
-            await fetchAdminRooms()
             await fetchAdminRoomSettings()
             await fetchAdminState()
             await Promise.all([fetchBlacklist(), fetchPlayerPage(), fetchEquipmentPage(), fetchShopItems(), fetchTasks()])
@@ -508,7 +491,7 @@ export function useAdminPage() {
         authenticated.value = false
         adminState.value = emptyAdminState()
         adminRoomId.value = '1'
-        adminRooms.value = []
+        roomRequest++
         adminRoomSettings.value = []
         buttonPage.value = emptyButtonPage()
         equipmentPage.value = emptyEquipmentPage()
@@ -560,7 +543,6 @@ export function useAdminPage() {
         addLootRow,
         adminState,
         adminRoomId,
-        adminRooms,
         adminRoomSettings,
         announcementForm,
         announcements,
@@ -590,7 +572,6 @@ export function useAdminPage() {
         equipmentPrompt,
         errorMessage,
         fetchAdminState,
-        fetchAdminRooms,
         fetchAdminRoomSettings,
         fetchAnnouncements,
         fetchBlacklist,
@@ -657,7 +638,6 @@ export function useAdminPage() {
         addLootRow,
         adminState,
         adminRoomId,
-        adminRooms,
         adminRoomSettings,
         announcementForm,
         announcements,
@@ -709,7 +689,6 @@ export function useAdminPage() {
         selectedTaskId,
         checkSession,
         fetchAdminState,
-        fetchAdminRooms,
         fetchAdminRoomSettings,
         fetchAnnouncements,
         fetchBlacklist,

@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"sort"
 	"sync"
 	"time"
 )
@@ -18,6 +19,7 @@ type Config struct {
 
 type clientState struct {
 	hits []time.Time
+	head int
 }
 
 // Limiter 仅负责命中异常窗口探测，不执行封禁。
@@ -85,41 +87,43 @@ func NewLimiter(config Config) *Limiter {
 	}
 }
 
-func countHitsInWindow(hits []time.Time, cutoff time.Time) int {
+// 只在本次请求令窗口计数首次从 limit 变为 limit+1 时触发。
+// 历史按时间有序，所以只需检查倒数第 limit 和第 limit+1 条记录。
+func crossedWindows(hits []time.Time, now time.Time, rules []WindowConfig) int {
 	count := 0
-	for _, hit := range hits {
-		if !hit.Before(cutoff) {
+	for _, rule := range rules {
+		index := len(hits) - rule.Limit
+		if index < 0 {
+			continue
+		}
+		cutoff := now.Add(-rule.Window)
+		if !hits[index].Before(cutoff) && (index == 0 || hits[index-1].Before(cutoff)) {
 			count++
 		}
 	}
 	return count
 }
 
-func exceedsWindowLimit(hits []time.Time, now time.Time, window WindowConfig) bool {
-	if window.Limit <= 0 || window.Window <= 0 {
-		return false
+func (state *clientState) record(now, cutoff time.Time, rules []WindowConfig) int {
+	// 最长窗口外的记录只丢弃一次，积累足够的空槽后再整体收拢。
+	for state.head < len(state.hits) && state.hits[state.head].Before(cutoff) {
+		state.head++
 	}
-	return countHitsInWindow(hits, now.Add(-window.Window)) > window.Limit
-}
-
-func exceedsAnyWindowLimit(hits []time.Time, now time.Time, rules []WindowConfig) bool {
-	for _, rule := range rules {
-		if exceedsWindowLimit(hits, now, rule) {
-			return true
-		}
+	if state.head > 0 && state.head >= len(state.hits)-state.head {
+		n := copy(state.hits, state.hits[state.head:])
+		state.hits, state.head = state.hits[:n], 0
 	}
-	return false
-}
-
-func countNewlyExceededWindows(prevHits []time.Time, currentHits []time.Time, now time.Time, rules []WindowConfig) int {
-	count := 0
-	for _, rule := range rules {
-		if exceedsWindowLimit(prevHits, now, rule) {
-			continue
-		}
-		if exceedsWindowLimit(currentHits, now, rule) {
-			count++
-		}
+	live := state.hits[state.head:]
+	count := crossedWindows(live, now, rules)
+	pos := len(state.hits)
+	if len(live) != 0 && live[len(live)-1].After(now) {
+		// 时钟回拨时保留在未来的历史命中，与原来逐条计数的语义一致。
+		pos = state.head + sort.Search(len(live), func(i int) bool { return live[i].After(now) })
+	}
+	state.hits = append(state.hits, now)
+	if pos != len(state.hits)-1 {
+		copy(state.hits[pos+1:], state.hits[pos:])
+		state.hits[pos] = now
 	}
 	return count
 }
@@ -135,18 +139,7 @@ func (l *Limiter) DetectCount(clientID string) (int, error) {
 		l.clients[clientID] = state
 	}
 
-	cutoff := now.Add(-l.maxWindow)
-	filtered := state.hits[:0]
-	for _, hit := range state.hits {
-		if !hit.Before(cutoff) {
-			filtered = append(filtered, hit)
-		}
-	}
-	state.hits = filtered
-	prevHits := append([]time.Time(nil), state.hits...)
-	state.hits = append(state.hits, now)
-
-	return countNewlyExceededWindows(prevHits, state.hits, now, l.rules), nil
+	return state.record(now, now.Add(-l.maxWindow), l.rules), nil
 }
 
 func (l *Limiter) Detect(clientID string) (bool, error) {

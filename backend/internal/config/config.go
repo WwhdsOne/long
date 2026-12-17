@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -13,8 +14,6 @@ import (
 
 	"github.com/bytedance/sonic"
 	"gopkg.in/yaml.v3"
-
-	"long/internal/xlog"
 )
 
 // RedisConfig holds the connection settings for the Redis instance.
@@ -35,10 +34,8 @@ type RateLimitWindowConfig struct {
 }
 
 type AntiScriptPointsConfig struct {
-	ClickRateLimitHit        int64
-	LoginTurnstileInvalid    int64
-	StaminaTurnstileInvalid  int64
-	PostStaminaPurchaseClick int64
+	ClickRateLimitHit     int64
+	LoginTurnstileInvalid int64
 }
 
 type AntiScriptClickRateLimitConfig struct {
@@ -47,13 +44,12 @@ type AntiScriptClickRateLimitConfig struct {
 }
 
 type AntiScriptConfig struct {
-	ScoreWindow           time.Duration
-	PurchaseClickCooldown time.Duration
-	BanThreshold8h        int64
-	BanThreshold24h       int64
-	BanThreshold72h       int64
-	Points                AntiScriptPointsConfig
-	ClickRateLimit        AntiScriptClickRateLimitConfig
+	ScoreWindow     time.Duration
+	BanThreshold8h  int64
+	BanThreshold24h int64
+	BanThreshold72h int64
+	Points          AntiScriptPointsConfig
+	ClickRateLimit  AntiScriptClickRateLimitConfig
 }
 
 // AdminConfig 管理后台鉴权配置
@@ -94,13 +90,12 @@ type RealtimeConfig struct {
 	DebounceMs int
 }
 
-// TurnstileConfig 控制购买体力的人机验证。
+// TurnstileConfig 控制玩家登录时的人机验证。
 type TurnstileConfig struct {
-	Enabled                   bool
-	SiteKey                   string
-	SecretKey                 string
-	PurchaseStaminaSampleRate float64
-	VerifyTimeoutMS           int
+	Enabled         bool
+	SiteKey         string
+	SecretKey       string
+	VerifyTimeoutMS int
 }
 
 // LogConfig 控制结构化日志输出行为。
@@ -163,16 +158,13 @@ type fileConfig struct {
 	} `yaml:"redis"`
 	RedisPrefix string `yaml:"redis_prefix"`
 	AntiScript  struct {
-		ScoreWindowSeconds           int64 `yaml:"score_window_seconds"`
-		PurchaseClickCooldownSeconds int64 `yaml:"purchase_click_cooldown_seconds"`
-		BanThreshold8h               int64 `yaml:"ban_threshold_8h"`
-		BanThreshold24h              int64 `yaml:"ban_threshold_24h"`
-		BanThreshold72h              int64 `yaml:"ban_threshold_72h"`
-		Points                       struct {
-			ClickRateLimitHit        int64 `yaml:"click_rate_limit_hit"`
-			LoginTurnstileInvalid    int64 `yaml:"login_turnstile_invalid"`
-			StaminaTurnstileInvalid  int64 `yaml:"stamina_turnstile_invalid"`
-			PostStaminaPurchaseClick int64 `yaml:"post_stamina_purchase_click"`
+		ScoreWindowSeconds int64 `yaml:"score_window_seconds"`
+		BanThreshold8h     int64 `yaml:"ban_threshold_8h"`
+		BanThreshold24h    int64 `yaml:"ban_threshold_24h"`
+		BanThreshold72h    int64 `yaml:"ban_threshold_72h"`
+		Points             struct {
+			ClickRateLimitHit     int64 `yaml:"click_rate_limit_hit"`
+			LoginTurnstileInvalid int64 `yaml:"login_turnstile_invalid"`
 		} `yaml:"points"`
 		ClickRateLimit struct {
 			NicknameWhitelist []string `yaml:"nickname_whitelist"`
@@ -208,14 +200,13 @@ type fileConfig struct {
 		TimeoutMS int    `yaml:"timeout_ms"`
 	} `yaml:"llm"`
 	Realtime struct {
-		DebounceMs int `yaml:"debounce_ms"`
+		DebounceMs *int `yaml:"debounce_ms"`
 	} `yaml:"realtime"`
 	Turnstile struct {
-		Enabled                   bool    `yaml:"enabled"`
-		SiteKey                   string  `yaml:"site_key"`
-		SecretKey                 string  `yaml:"secret_key"`
-		PurchaseStaminaSampleRate float64 `yaml:"purchase_stamina_sample_rate"`
-		VerifyTimeoutMS           int     `yaml:"verify_timeout_ms"`
+		Enabled         bool   `yaml:"enabled"`
+		SiteKey         string `yaml:"site_key"`
+		SecretKey       string `yaml:"secret_key"`
+		VerifyTimeoutMS int    `yaml:"verify_timeout_ms"`
 	} `yaml:"turnstile"`
 	Room struct {
 		Enabled               bool   `yaml:"enabled"`
@@ -243,46 +234,61 @@ type consulKV struct {
 	Value string `json:"Value"`
 }
 
-var exitProcess = os.Exit
-
-// Load 从 Consul 加载运行时配置
+// Load 只读取一次。显式指定文件时，读取或校验失败不得回退至另一套配置。
 func Load() (Config, error) {
-	cfg, source, err := loadFromConsul()
+	if file := FilePath(); file != "" {
+		payload, err := readFilePayload(file)
+		if err != nil {
+			return Config{}, err
+		}
+		return decodeConfig(payload, true)
+	}
+	source, err := consulSourceFromEnv()
 	if err != nil {
 		return Config{}, err
 	}
-
-	go watchConsulConfig(source.addr, source.key, source.index)
-
-	return cfg, nil
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	payload, _, err := fetchConfigPayload(ctx, source.addr, source.key, "")
+	if err != nil {
+		return Config{}, err
+	}
+	return decodeConfig(payload, false)
 }
 
-// LoadTest reads configuration from Consul without starting the watcher.
-func LoadTest() (Config, error) {
-	cfg, _, err := loadFromConsul()
-	return cfg, err
-}
+// LoadTest 与命令行工具只做一次加载，不启动后台监听。
+func LoadTest() (Config, error) { return Load() }
 
 type consulSource struct {
-	addr  string
-	key   string
-	index string
+	addr string
+	key  string
 }
 
-func loadFromConsul() (Config, consulSource, error) {
-	source, err := consulSourceFromEnv()
-	if err != nil {
-		return Config{}, consulSource{}, err
-	}
-
-	payload, index, err := fetchConfigPayload(context.Background(), source.addr, source.key, "")
-	if err != nil {
-		return Config{}, consulSource{}, err
-	}
-
+func decodeConfig(payload []byte, strict bool) (Config, error) {
 	var parsed fileConfig
-	if err := yaml.Unmarshal(payload, &parsed); err != nil {
-		return Config{}, consulSource{}, fmt.Errorf("parse consul config: %w", err)
+	decoder := yaml.NewDecoder(bytes.NewReader(payload))
+	decoder.KnownFields(strict)
+	// yaml 原始错误可能包含密码或 URI，禁止透传。
+	if decoder.Decode(&parsed) != nil {
+		return Config{}, errors.New("YAML 配置无效，请检查语法、字段名和字段类型")
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return Config{}, errors.New("YAML 必须只包含一份配置")
+	}
+	if strict {
+		applySecretEnv(&parsed)
+	}
+	debounce := 50
+	if parsed.Realtime.DebounceMs != nil {
+		debounce = *parsed.Realtime.DebounceMs
+		if debounce <= 0 || int64(debounce) > int64((1<<63-1)/time.Millisecond) {
+			return Config{}, errors.New("realtime.debounce_ms 必须为有效的正毫秒数")
+		}
+	}
+	for _, rule := range parsed.AntiScript.ClickRateLimit.Rules {
+		if int64(rule.WindowMS) > int64((1<<63-1)/time.Millisecond) {
+			return Config{}, errors.New("anti_script.click_rate_limit.rules.window_ms 超出范围")
+		}
 	}
 
 	config := Config{
@@ -298,16 +304,13 @@ func loadFromConsul() (Config, consulSource, error) {
 			TLSEnabled:   parsed.Redis.TLSEnabled,
 		},
 		AntiScript: AntiScriptConfig{
-			ScoreWindow:           time.Duration(parsed.AntiScript.ScoreWindowSeconds) * time.Second,
-			PurchaseClickCooldown: time.Duration(parsed.AntiScript.PurchaseClickCooldownSeconds) * time.Second,
-			BanThreshold8h:        parsed.AntiScript.BanThreshold8h,
-			BanThreshold24h:       parsed.AntiScript.BanThreshold24h,
-			BanThreshold72h:       parsed.AntiScript.BanThreshold72h,
+			ScoreWindow:     time.Duration(parsed.AntiScript.ScoreWindowSeconds) * time.Second,
+			BanThreshold8h:  parsed.AntiScript.BanThreshold8h,
+			BanThreshold24h: parsed.AntiScript.BanThreshold24h,
+			BanThreshold72h: parsed.AntiScript.BanThreshold72h,
 			Points: AntiScriptPointsConfig{
-				ClickRateLimitHit:        parsed.AntiScript.Points.ClickRateLimitHit,
-				LoginTurnstileInvalid:    parsed.AntiScript.Points.LoginTurnstileInvalid,
-				StaminaTurnstileInvalid:  parsed.AntiScript.Points.StaminaTurnstileInvalid,
-				PostStaminaPurchaseClick: parsed.AntiScript.Points.PostStaminaPurchaseClick,
+				ClickRateLimitHit:     parsed.AntiScript.Points.ClickRateLimitHit,
+				LoginTurnstileInvalid: parsed.AntiScript.Points.LoginTurnstileInvalid,
 			},
 			ClickRateLimit: AntiScriptClickRateLimitConfig{
 				NicknameWhitelist: normalizeStringList(parsed.AntiScript.ClickRateLimit.NicknameWhitelist),
@@ -340,14 +343,13 @@ func loadFromConsul() (Config, consulSource, error) {
 			Timeout: time.Duration(parsed.LLM.TimeoutMS) * time.Millisecond,
 		},
 		Realtime: RealtimeConfig{
-			DebounceMs: parsed.Realtime.DebounceMs,
+			DebounceMs: debounce,
 		},
 		Turnstile: TurnstileConfig{
-			Enabled:                   parsed.Turnstile.Enabled,
-			SiteKey:                   strings.TrimSpace(parsed.Turnstile.SiteKey),
-			SecretKey:                 strings.TrimSpace(parsed.Turnstile.SecretKey),
-			PurchaseStaminaSampleRate: parsed.Turnstile.PurchaseStaminaSampleRate,
-			VerifyTimeoutMS:           parsed.Turnstile.VerifyTimeoutMS,
+			Enabled:         parsed.Turnstile.Enabled,
+			SiteKey:         strings.TrimSpace(parsed.Turnstile.SiteKey),
+			SecretKey:       strings.TrimSpace(parsed.Turnstile.SecretKey),
+			VerifyTimeoutMS: parsed.Turnstile.VerifyTimeoutMS,
 		},
 		Log: LogConfig{
 			Level:         normalizeLogLevel(parsed.Log.Level),
@@ -371,8 +373,13 @@ func loadFromConsul() (Config, consulSource, error) {
 		Archive:     ArchiveConfig{},
 		RedisPrefix: parsed.RedisPrefix,
 	}
-	if config.Realtime.DebounceMs <= 0 {
-		config.Realtime.DebounceMs = 50
+	switch config.Log.Level {
+	case "debug", "info", "warn", "error":
+	default:
+		return Config{}, errors.New("log.level 必须是 debug、info、warn 或 error")
+	}
+	if config.Log.Format != "json" && config.Log.Format != "console" {
+		return Config{}, errors.New("log.format 必须是 json 或 console")
 	}
 	if config.Turnstile.VerifyTimeoutMS <= 0 {
 		config.Turnstile.VerifyTimeoutMS = 3000
@@ -380,14 +387,10 @@ func loadFromConsul() (Config, consulSource, error) {
 	config.Room = normalizeRoomConfig(config.Room)
 
 	if err := validate(config); err != nil {
-		return Config{}, consulSource{}, fmt.Errorf("validate consul config: %w", err)
+		return Config{}, fmt.Errorf("配置校验失败 %w", err)
 	}
 
-	return config, consulSource{
-		addr:  source.addr,
-		key:   source.key,
-		index: index,
-	}, nil
+	return config, nil
 }
 
 func validate(config Config) error {
@@ -403,6 +406,10 @@ func validate(config Config) error {
 		}
 	}
 	switch {
+	case config.Port > 65535 || config.Redis.Port > 65535:
+		return errors.New("服务端口或 redis.port 超出范围")
+	case config.Redis.DB < 0 || config.Redis.PoolSize < 0 || config.Redis.MinIdleConns < 0:
+		return errors.New("请使用非负的 Redis 库号和连接池参数")
 	case config.Port <= 0:
 		return errors.New("port must be greater than 0")
 	case config.Redis.Host == "":
@@ -413,8 +420,6 @@ func validate(config Config) error {
 		return errors.New("redis_prefix is required")
 	case config.AntiScript.ScoreWindow <= 0:
 		return errors.New("anti_script.score_window_seconds must be greater than 0")
-	case config.AntiScript.PurchaseClickCooldown < 0:
-		return errors.New("anti_script.purchase_click_cooldown_seconds must be greater than or equal to 0")
 	case config.AntiScript.BanThreshold8h <= 0:
 		return errors.New("anti_script.ban_threshold_8h must be greater than 0")
 	case config.AntiScript.BanThreshold24h <= config.AntiScript.BanThreshold8h:
@@ -425,10 +430,6 @@ func validate(config Config) error {
 		return errors.New("anti_script.points.click_rate_limit_hit must be greater than 0")
 	case config.AntiScript.Points.LoginTurnstileInvalid <= 0:
 		return errors.New("anti_script.points.login_turnstile_invalid must be greater than 0")
-	case config.AntiScript.Points.StaminaTurnstileInvalid <= 0:
-		return errors.New("anti_script.points.stamina_turnstile_invalid must be greater than 0")
-	case config.AntiScript.Points.PostStaminaPurchaseClick <= 0:
-		return errors.New("anti_script.points.post_stamina_purchase_click must be greater than 0")
 	case strings.TrimSpace(config.Admin.Username) == "":
 		return errors.New("admin.username is required")
 	case strings.TrimSpace(config.Admin.Password) == "":
@@ -459,8 +460,6 @@ func validate(config Config) error {
 		return errors.New("turnstile.site_key is required when turnstile is enabled")
 	case config.Turnstile.Enabled && strings.TrimSpace(config.Turnstile.SecretKey) == "":
 		return errors.New("turnstile.secret_key is required when turnstile is enabled")
-	case config.Turnstile.PurchaseStaminaSampleRate < 0 || config.Turnstile.PurchaseStaminaSampleRate > 1:
-		return errors.New("turnstile.purchase_stamina_sample_rate must be between 0 and 1")
 	case config.Turnstile.VerifyTimeoutMS <= 0:
 		return errors.New("turnstile.verify_timeout_ms must be greater than 0")
 	case config.Mongo.Enabled && strings.TrimSpace(config.Mongo.URI) == "":
@@ -579,12 +578,12 @@ func fetchConfigPayload(ctx context.Context, consulAddr, configKey, index string
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
-		return nil, "", fmt.Errorf("build consul request: %w", err)
+		return nil, "", errors.New("无法解析 Consul 请求地址")
 	}
 
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return nil, "", fmt.Errorf("fetch consul config: %w", err)
+		return nil, "", errors.New("无法读取 Consul 配置")
 	}
 	defer response.Body.Close()
 
@@ -592,14 +591,17 @@ func fetchConfigPayload(ctx context.Context, consulAddr, configKey, index string
 		return nil, "", fmt.Errorf("consul returned status %d", response.StatusCode)
 	}
 
-	body, err := io.ReadAll(response.Body)
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxConfigBytes*2+1))
 	if err != nil {
-		return nil, "", fmt.Errorf("read consul response: %w", err)
+		return nil, "", errors.New("读取 Consul 响应失败")
+	}
+	if len(body) > maxConfigBytes*2 {
+		return nil, "", errors.New("无法读取过大的 Consul 配置")
 	}
 
 	var kvs []consulKV
 	if err := sonic.Unmarshal(body, &kvs); err != nil {
-		return nil, "", fmt.Errorf("decode consul response: %w", err)
+		return nil, "", errors.New("无法解析 Consul 响应")
 	}
 	if len(kvs) == 0 {
 		return nil, "", errors.New("consul response is empty")
@@ -607,28 +609,10 @@ func fetchConfigPayload(ctx context.Context, consulAddr, configKey, index string
 
 	decoded, err := base64.StdEncoding.DecodeString(kvs[0].Value)
 	if err != nil {
-		return nil, "", fmt.Errorf("decode consul config value: %w", err)
+		return nil, "", errors.New("无法解码 Consul 配置")
 	}
 
 	return decoded, response.Header.Get("X-Consul-Index"), nil
-}
-
-func watchConsulConfig(consulAddr, configKey, lastIndex string) {
-	for {
-		_, nextIndex, err := fetchConfigPayload(context.Background(), consulAddr, configKey, lastIndex)
-		if err != nil {
-			xlog.L().Error("watch consul config failed", xlog.Err(err))
-			time.Sleep(10 * time.Second)
-			continue
-		}
-
-		if nextIndex == "" || nextIndex == lastIndex {
-			continue
-		}
-
-		xlog.L().Info("consul config changed, exiting for restart")
-		exitProcess(0)
-	}
 }
 
 func normalizeRateLimitRules(rules []struct {

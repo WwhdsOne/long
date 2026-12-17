@@ -1,4 +1,5 @@
 <script setup>
+import './TaskPage.css'
 import {computed, ref} from 'vue'
 
 import {getRarityClassName} from '../utils/rarity'
@@ -7,6 +8,7 @@ import {usePublicPageState} from './publicPageState'
 const {
   tasks,
   claimTask,
+  battleLocked,
   formatItemStatLines,
   formatRarityLabel,
   equipmentNameClass,
@@ -173,7 +175,7 @@ function claimButtonLabel(task) {
         <button
             class="nickname-form__submit"
             type="button"
-            :disabled="claimableTasks.length === 0 || claimingAllTasks"
+            :disabled="battleLocked || claimableTasks.length === 0 || claimingAllTasks"
             @click="handleClaimAllTasks"
         >
           {{ claimingAllTasks ? '领取中...' : '一键领取' }}
@@ -252,7 +254,7 @@ function claimButtonLabel(task) {
                     class="nickname-form__submit"
                     :class="{ 'nickname-form__submit--claimed': task.status === 'claimed' }"
                     type="button"
-                    :disabled="!task.canClaim || claimingTaskId === task.taskId || claimingAllTasks"
+                    :disabled="battleLocked || !task.canClaim || claimingTaskId === task.taskId || claimingAllTasks"
                     @click="handleClaimTask(task.taskId)"
                 >
                   {{ claimButtonLabel(task) }}

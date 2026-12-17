@@ -1,4 +1,5 @@
 import {decodeRealtimeBinaryMessage, encodeRealtimeClickRequest} from './realtimeProto'
+import {createCommandId} from './commandId'
 
 function trimNickname(value) {
     return String(value ?? '').trim()
@@ -52,10 +53,18 @@ export function createRealtimeTransport(options = {}) {
 
     let ws = null
     let wsOpen = false
+    let combatV2 = false
+    let serverClock = 0
+    let snapshotTick = 0
+    let syncPending = false
+    let syncTimeout = 0
+    let ackTimeout = 0
+    const pendingCommands = new Map()
     let sse = null
     let currentNickname = ''
     let closed = false
     let reconnectTimer = 0
+    let retry = 0
     let state = {
         connected: false,
         degraded: false,
@@ -63,11 +72,15 @@ export function createRealtimeTransport(options = {}) {
     }
 
     function updateState(nextState) {
+        if (state.connected === nextState.connected && state.degraded === nextState.degraded && state.mode === nextState.mode) return
         state = {...state, ...nextState}
         onTransportState({...state})
     }
 
     function closeWebSocket() {
+        combatV2 = false
+        resetSync()
+        resetCommands()
         if (!ws) {
             wsOpen = false
             return
@@ -98,13 +111,61 @@ export function createRealtimeTransport(options = {}) {
         reconnectTimer = 0
     }
 
+    function resetSync() {
+        globalThis.clearTimeout(syncTimeout)
+        syncTimeout = 0
+        syncPending = false
+    }
+
+    function resetCommands() {
+        globalThis.clearTimeout(ackTimeout)
+        ackTimeout = 0
+        pendingCommands.clear()
+    }
+
+    function armAckTimeout() {
+        if (ackTimeout || !pendingCommands.size) return
+        const first = pendingCommands.values().next().value
+        ackTimeout = globalThis.setTimeout(() => {
+            ackTimeout = 0
+            const oldest = pendingCommands.values().next().value
+            if (!oldest) return
+            if (oldest.deadline > performance.now()) {
+                armAckTimeout()
+                return
+            }
+            // 命令可能已提交。只核实权威状态，不自动重放。
+            resetCommands()
+            requestSync()
+            onTransportError('攻击结果未确认，正在同步战况。')
+        }, Math.max(0, Math.ceil(first.deadline - performance.now())))
+    }
+
+    function requestSync() {
+        if (!ws || !wsOpen) return false
+        if (syncPending) return true
+        try {
+            ws.send(JSON.stringify({type: 'sync_request'}))
+            syncPending = true
+            globalThis.clearTimeout(syncTimeout)
+            syncTimeout = globalThis.setTimeout(() => {
+                startEventSourceFallback('战斗同步超时，正在恢复连接。')
+            }, 5000)
+            return true
+        } catch {
+            startEventSourceFallback('实时主链路暂时不可用，已切回兼容模式。')
+            return false
+        }
+    }
+
     function handleSocketMessage(raw) {
         if (typeof raw !== 'string') {
             try {
                 const message = decodeRealtimeBinaryMessage(raw)
                 applyRealtimeMessage(message)
             } catch {
-                onTransportError('实时二进制消息解析失败，请刷新页面后重试。')
+                requestSync()
+                onTransportError('实时消息有误，正在重新同步。')
             }
             return
         }
@@ -124,6 +185,13 @@ export function createRealtimeTransport(options = {}) {
         switch (message?.type) {
             case 'snapshot':
                 clearReconnectTimer()
+                closeEventSource()
+                resetSync()
+                resetCommands()
+                retry = 0
+                combatV2 = message.combatV2 === true
+                serverClock = Number.isSafeInteger(message.serverTime) && message.serverTime > 0 ? message.serverTime : Date.now()
+                snapshotTick = performance.now()
                 onSnapshot(message.public ?? {}, message.user ?? null)
                 if (message.roomState) {
                     onRoomState(message.roomState)
@@ -144,6 +212,11 @@ export function createRealtimeTransport(options = {}) {
                 })
                 return
             case 'boss_delta':
+                if (syncPending) return
+                if (message.payload?.baseVersion != null && !combatV2) {
+                    requestSync()
+                    return
+                }
                 clearReconnectTimer()
                 onBossDelta(message.payload ?? {})
                 updateState({
@@ -189,6 +262,16 @@ export function createRealtimeTransport(options = {}) {
                 })
                 return
             case 'click_ack':
+                if (combatV2 || message.payload?.commandId) {
+                    const commandId = message.payload?.commandId
+                    const command = pendingCommands.get(commandId)
+                    if (!command) return
+                    if (message.payload.button?.key && message.payload.button.key !== command.slug) {
+                        requestSync()
+                        return
+                    }
+                    pendingCommands.delete(commandId)
+                }
                 clearReconnectTimer()
                 onClickAck(message.payload ?? {})
                 updateState({
@@ -197,9 +280,19 @@ export function createRealtimeTransport(options = {}) {
                     mode: 'ws',
                 })
                 return
-            case 'error':
-                onTransportError(message.message || '实时消息处理失败，请稍后重试。')
+            case 'error': {
+                const command = pendingCommands.get(message.commandId)
+                if (message.commandId && !command) return
+                if (command) pendingCommands.delete(message.commandId)
+                else resetCommands()
+                onTransportError(message.message || '实时消息处理失败，请稍后重试。', message.code, command?.slug)
+                if (message.code === 'STATE_FETCH_FAILED') {
+                    startEventSourceFallback('战斗快照暂时不可用，正在恢复连接。')
+                } else if (['ROOM_GENERATION_CONFLICT', 'ROOM_COMMAND_CONFLICT', 'INCREMENT_FAILED'].includes(message.code)) {
+                    requestSync()
+                }
                 return
+            }
             case 'pong':
                 return
             default:
@@ -213,6 +306,10 @@ export function createRealtimeTransport(options = {}) {
         }
 
         closeWebSocket()
+        if (!reconnectTimer) {
+            const delay = Math.min(30000, 1000 * 2 ** Math.min(retry++, 5))
+            reconnectTimer = globalThis.setTimeout(connectWebSocket, delay + Math.random() * 500)
+        }
         if (sse) {
             return
         }
@@ -256,6 +353,7 @@ export function createRealtimeTransport(options = {}) {
         }
 
         const handleNamedEvent = (applier) => (event) => {
+            if (sse !== source) return
             try {
                 const payload = JSON.parse(event.data)
                 applier(payload)
@@ -278,22 +376,22 @@ export function createRealtimeTransport(options = {}) {
 
     function connectWebSocket() {
         clearReconnectTimer()
-        closeEventSource()
-        updateState({
-            connected: false,
-            degraded: false,
-            mode: 'ws',
-        })
+        if (closed) return
+        if (!sse) updateState({connected: false, degraded: false, mode: 'ws'})
 
         let socket
         try {
-            socket = createWebSocket(buildWebSocketUrl())
+            const url = buildWebSocketUrl()
+            socket = createWebSocket(url + (url.includes('?') ? '&' : '?') + 'combat=v2')
         } catch {
             startEventSourceFallback('实时主链路暂时不可用，已切回兼容模式。')
             return
         }
 
         ws = socket
+        syncTimeout = globalThis.setTimeout(() => {
+            if (ws === socket) startEventSourceFallback('战斗握手超时，正在重新连接。')
+        }, 8000)
         socket.binaryType = 'arraybuffer'
         socket.onopen = () => {
             if (ws !== socket) {
@@ -303,6 +401,7 @@ export function createRealtimeTransport(options = {}) {
             socket.send(JSON.stringify({
                 type: 'hello',
                 nickname: currentNickname,
+                combatV2: true,
             }))
         }
         socket.onmessage = (event) => {
@@ -337,37 +436,33 @@ export function createRealtimeTransport(options = {}) {
             closeWebSocket()
             connectWebSocket()
         },
-        sendClick(slug, comboCount = 0) {
-            if (!ws || !wsOpen) {
+        sendClick(slug, comboCount = 0, {roomId, bossId, sessionId} = {}) {
+            if (!ws || !wsOpen || syncPending || sse) {
                 return false
             }
 
             try {
-                ws.send(encodeRealtimeClickRequest({
-                    slug,
-                    comboCount,
-                }))
+                if (combatV2) {
+                    const match = /^boss-part:([0-4])-([0-4])$/.exec(slug)
+                    if (!match || !bossId || !roomId || roomId === 'hall' || !sessionId) return false
+                    const slotPlusOne = 1 + Number(match[1]) + Number(match[2]) * 5
+                    for (const command of pendingCommands.values()) {
+                        if (command.slug === slug) return false
+                    }
+                    const commandId = `${serverClock + Math.floor(performance.now() - snapshotTick)}.${createCommandId()}`
+                    pendingCommands.set(commandId, {slug, deadline: performance.now() + 5000})
+                    armAckTimeout()
+                    ws.send(encodeRealtimeClickRequest({slotPlusOne, comboCount, commandId, roomId, bossId, sessionId}))
+                } else {
+                    ws.send(encodeRealtimeClickRequest({slug, comboCount}))
+                }
                 return true
             } catch {
                 startEventSourceFallback('实时主链路暂时不可用，已切回兼容模式。')
                 return false
             }
         },
-        requestSync() {
-            if (!ws || !wsOpen) {
-                return false
-            }
-
-            try {
-                ws.send(JSON.stringify({
-                    type: 'sync_request',
-                }))
-                return true
-            } catch {
-                startEventSourceFallback('实时主链路暂时不可用，已切回兼容模式。')
-                return false
-            }
-        },
+        requestSync,
         close() {
             closed = true
             clearReconnectTimer()

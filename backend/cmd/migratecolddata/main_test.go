@@ -49,19 +49,19 @@ func TestCollectCleanupKeys包含历史Boss残留键且不误删当前Boss(t *te
 		"hai-world:boss:history-1:loot",
 		"hai-world:boss:history-1:reward-lock",
 	}
-	for _, key := range historyKeys {
-		if err := client.Set(ctx, key, "1", 0).Err(); err != nil {
-			t.Fatalf("seed key %s: %v", key, err)
-		}
-	}
 	currentKeys := []string{
 		"hai-world:boss:current-1:damage",
 		"hai-world:boss:current-1:loot",
 		"hai-world:boss:current-1:reward-lock",
 	}
-	for _, key := range currentKeys {
-		if err := client.Set(ctx, key, "1", 0).Err(); err != nil {
-			t.Fatalf("seed current key %s: %v", key, err)
+	// 使用实际的贡献榜、掉落池和奖励锁类型。读取归档时必须能完整核对贡献。
+	for _, keys := range [][]string{historyKeys, currentKeys} {
+		pipe := client.TxPipeline()
+		pipe.ZAdd(ctx, keys[0], redis.Z{Score: 100, Member: "旧玩家"})
+		pipe.ZAdd(ctx, keys[1], redis.Z{Score: 5, Member: "旧装备"})
+		pipe.Set(ctx, keys[2], "1", 0)
+		if _, err := pipe.Exec(ctx); err != nil {
+			t.Fatalf("写入旧版场次失败 %v", err)
 		}
 	}
 

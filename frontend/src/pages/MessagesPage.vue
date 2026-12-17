@@ -1,4 +1,5 @@
 <script setup>
+import './MessagesPage.css'
 import {usePublicPageState} from './publicPageState'
 
 const {
@@ -28,8 +29,8 @@ const {
               <strong>{{ messages.length }} 条</strong>
             </div>
 
-            <form class="admin-form player-hud__message-form" @submit.prevent="submitMessage">
-              <textarea v-model="messageDraft" class="nickname-form__input admin-textarea" rows="4" maxlength="200"
+            <form class="player-hud__message-form" @submit.prevent="submitMessage">
+              <textarea v-model="messageDraft" class="nickname-form__input" rows="4" maxlength="200"
                         placeholder="说点什么，所有人都能看到。"></textarea>
               <button class="nickname-form__submit" type="submit" :disabled="postingMessage || !isLoggedIn">
                 {{ postingMessage ? '发送中...' : '发送留言' }}

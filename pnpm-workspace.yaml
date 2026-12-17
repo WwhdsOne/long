@@ -1,6 +1,0 @@
-packages:
-  - frontend
-
-# 保留迁移前已锁定的 Vite 版本，后续版本仍遵循 pnpm 的发布等待期。
-minimumReleaseAgeExclude:
-  - vite@8.4.3

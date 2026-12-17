@@ -4,24 +4,26 @@ on:
   push:
     branches:
       - main
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: deploy-main
-  cancel-in-progress: true
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      IMAGE_NAME: long
-      CONTAINER_NAME: long
-      DEPLOY_PATH: /home/docker-images/long
-      CONSUL_ADDR: ${{ secrets.CONSUL_ADDR }}
-      CONSUL_CONFIG_KEY: ${{ secrets.CONSUL_CONFIG_KEY }}
+    timeout-minutes: 24
 
     steps:
-      - name: Check out repository code
+      - name: 检出源码
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: 按后端模块配置安装 Go
         uses: actions/setup-go@v5
@@ -30,23 +32,44 @@ jobs:
           cache: true
           cache-dependency-path: backend/go.sum
 
-      - name: 按 package.json 安装 pnpm
-        uses: pnpm/action-setup@v4
-
       - name: 按 .nvmrc 安装 Node.js
         uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
 
-      - name: Install dependencies
+      - name: 安装前端指定的 Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: frontend/package.json
+
+      - name: 按 bun.lock 冻结安装
         run: make deps-ci
 
-      - name: Build frontend release assets
-        run: make build
+      - name: 构建前端并校验脚本
+        run: |
+          bun --cwd=frontend run proto
+          git diff --exit-code -- frontend/src/proto/realtime.js
+          make build frontend-lint frontend-test
 
-      - name: Build backend release binary
+      - name: 构建独立房间并校验跨语言回放
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y protobuf-compiler musl-tools redis-server python3-yaml shellcheck sshpass
+          rustup target add x86_64-unknown-linux-musl
+          cargo fmt --manifest-path room-worker/Cargo.toml --check
+          cargo test --locked --manifest-path room-worker/Cargo.toml
+          cargo clippy --locked --manifest-path room-worker/Cargo.toml --all-targets -- -D warnings
+          cargo build --locked --release --target x86_64-unknown-linux-musl --manifest-path room-worker/Cargo.toml
+          cp room-worker/target/x86_64-unknown-linux-musl/release/long-room backend/long-room
+          if readelf -l backend/long-room | grep -q INTERP; then exit 1; fi
+          db=$(mktemp -d)
+          redis-server --save "" --appendonly no --port 0 --unixsocket "$db/test.sock" --dir "$db" --pidfile "$db/pid" --daemonize yes
+          trap 'redis-cli -s "$db/test.sock" shutdown nosave || true' EXIT
+          export LONG_ROOM_BENCH_REDIS="$db/test.sock"
+          LONG_ROOM_TEST_BINARY="$PWD/backend/long-room" LONG_COMBAT_RUST_TEST=1 LONG_BROWSER_INTEROP=1 go -C backend test -count=1 -skip "^TestRoom(Load|Capacity)$" ./...
+          go -C backend vet ./...
+
+      - name: 构建 Go 发布程序
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
             go -C backend build \
@@ -55,42 +78,43 @@ jobs:
               -ldflags "-w -s -buildid=" \
               -o long \
               ./cmd/server
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C backend build -trimpath -buildvcs=false -ldflags "-w -s -buildid=" -o roomrunner ./cmd/roomrunner
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C backend build -trimpath -buildvcs=false -ldflags "-w -s -buildid=" -o "$PWD/printcfg" ./cmd/printcfg
 
-      - name: Prepare release bundle
+      - name: 打包并校验网关、执行器和战斗房间
         run: |
-          rm -rf release release.tar.gz
-          mkdir -p release
-
-          cp Dockerfile .dockerignore docker-compose.yml release/
-          cp backend/long release/long
-
+          mkdir release
+          cp Dockerfile .dockerignore docker-compose.yml backend/long backend/long-room backend/roomrunner printcfg release/
+          cp deploy/{long-roomrunner.service,deploy.sh} /etc/ssl/certs/ca-certificates.crt /usr/share/zoneinfo/Asia/Shanghai release/
+          for script in deploy/*.sh; do bash -n "$script"; done
+          shellcheck -S error deploy/*.sh
+          (cd release && docker compose config --quiet && sha256sum Dockerfile .dockerignore docker-compose.yml long long-room roomrunner printcfg long-roomrunner.service deploy.sh Shanghai ca-certificates.crt > SHA256SUMS)
           tar -C release -czf release.tar.gz .
 
-      - name: Upload to server
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.SERVER_IP }}
-          username: ${{ secrets.SSH_USER }}
-          password: ${{ secrets.SSH_PASSWORD }}
-          port: ${{ secrets.SERVER_PORT }}
-          source: "release.tar.gz"
-          target: ${{ env.DEPLOY_PATH }}
+      - name: 演练部署、三人实战与故障回退
+        run: timeout --kill-after=30s 6m bash deploy/ci-smoke.sh
 
-      - name: Deploy on server
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.SERVER_IP }}
-          username: ${{ secrets.SSH_USER }}
-          password: ${{ secrets.SSH_PASSWORD }}
-          port: ${{ secrets.SERVER_PORT }}
-          script: |
-            cd ${{ env.DEPLOY_PATH }}
-            tar -xzf release.tar.gz
-            docker network inspect docker-compose_app-net >/dev/null 2>&1 || \
-              docker network create docker-compose_app-net
-            docker compose down --remove-orphans 2>/dev/null || true
-            docker rm -f ${{ env.CONTAINER_NAME }} >/dev/null 2>&1 || true
-            CONSUL_ADDR='${{ secrets.CONSUL_ADDR }}' \
-            CONSUL_CONFIG_KEY='${{ secrets.CONSUL_CONFIG_KEY }}' \
-              docker compose up -d --build --force-recreate
-            docker image prune -f
+      - name: 将同一校验包发布到主机
+        if: github.ref == 'refs/heads/main'
+        env:
+          SERVER_IP: ${{ secrets.SERVER_IP }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+          DEPLOY_KNOWN_HOST: ${{ vars.DEPLOY_KNOWN_HOST }}
+        run: |
+          set -euo pipefail
+          test -n "$SSHPASS"
+          SERVER_PORT=${SERVER_PORT:-22}
+          [[ $SERVER_PORT =~ ^[0-9]{1,5}$ && $SSH_USER =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]
+          known="$RUNNER_TEMP/known_hosts"
+          printf '%s\n' "$DEPLOY_KNOWN_HOST" > "$known"
+          ssh-keygen -F long-production -f "$known" >/dev/null
+          digest=$(sha256sum release.tar.gz | cut -d' ' -f1)
+          installer=$(base64 -w0 deploy/install.sh)
+          receiver=$(base64 -w0 deploy/receive.sh)
+          [[ $SSHPASS != *$'\n'* && $SSHPASS != *$'\r'* ]]
+          { printf '%s\n' "$SSHPASS"; cat release.tar.gz; } |
+            sshpass -e ssh -T -p "$SERVER_PORT" -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+              -o HostKeyAlias=long-production -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" \
+              "$SSH_USER@$SERVER_IP" "exec bash -c \"\$(echo '$receiver' | base64 -d)\" receive '$installer' $GITHUB_SHA $digest"

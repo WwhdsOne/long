@@ -13,12 +13,22 @@ import (
 
 	adminauth "long/internal/admin"
 	"long/internal/core"
+	"long/internal/events"
 	playerauth "long/internal/playerauth"
 	"long/internal/xlog"
 )
 
 func writeJSON(c *app.RequestContext, status int, payload any) {
 	c.JSON(status, payload)
+}
+
+func writeBattleJSON(c *app.RequestContext, payload any) {
+	raw, err := events.MarshalBrowserJSON(payload)
+	if err != nil {
+		writeJSON(c, consts.StatusInternalServerError, map[string]string{"error": "BATTLE_ENCODE_FAILED"})
+		return
+	}
+	c.Data(consts.StatusOK, "application/json; charset=utf-8", raw)
 }
 
 func bindJSON(c *app.RequestContext, body any, invalidPayload map[string]string) bool {
@@ -30,6 +40,14 @@ func bindJSON(c *app.RequestContext, body any, invalidPayload map[string]string)
 }
 
 func writeNicknameError(c *app.RequestContext, err error) bool {
+	if errors.Is(err, core.ErrAssetChanged) {
+		writeJSON(c, consts.StatusConflict, map[string]string{"error": "ASSET_CHANGED", "message": core.ErrAssetChanged.Error()})
+		return true
+	}
+	if errors.Is(err, core.ErrBattleLocked) {
+		writeJSON(c, consts.StatusConflict, map[string]string{"error": "BATTLE_LOCKED", "message": "请在战斗结束后退出房间再操作。"})
+		return true
+	}
 	if errors.Is(err, core.ErrInvalidNickname) {
 		writeJSON(c, consts.StatusBadRequest, map[string]string{
 			"error":   "INVALID_NICKNAME",

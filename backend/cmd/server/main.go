@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	ossupload "long/internal/oss"
 	"long/internal/playerauth"
 	"long/internal/ratelimit"
+	"long/internal/roomcontrol"
 	"long/internal/xlog"
 )
 
@@ -38,8 +40,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Println("演示CI/CD")
-	fmt.Println("7.7下午14.14")
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -77,6 +77,7 @@ func run() error {
 	}
 
 	redisClient := redis.NewClient(redisOptions)
+	defer redisClient.Close()
 	startupCtx, startupCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer startupCancel()
 
@@ -93,7 +94,6 @@ func run() error {
 	var taskCycleArchiveStore *mongostore.TaskCycleArchiveStore
 	var shopItemStore *mongostore.ShopItemStore
 	var shopPurchaseLogStore *mongostore.ShopPurchaseLogStore
-	var staminaPurchaseLogStore *mongostore.StaminaPurchaseLogStore
 	var accountRiskEventWriter accountRiskEventQueueWriter
 	var equipmentDraftFailureWriter httpapi.EquipmentDraftFailureWriter
 	var adminAuditWriter httpapi.AdminAuditWriter
@@ -150,10 +150,6 @@ func run() error {
 		shopPurchaseLogStore = mongostore.NewShopPurchaseLogStore(mongoDB, cfg.Mongo.WriteTimeout)
 		if err := shopPurchaseLogStore.EnsureIndexes(startupCtx); err != nil {
 			return fmt.Errorf("ensure mongo shop purchase log indexes: %w", err)
-		}
-		staminaPurchaseLogStore = mongostore.NewStaminaPurchaseLogStore(mongoDB, cfg.Mongo.WriteTimeout)
-		if err := staminaPurchaseLogStore.EnsureIndexes(startupCtx); err != nil {
-			return fmt.Errorf("ensure mongo stamina purchase log indexes: %w", err)
 		}
 		accountRiskEventStore := mongostore.NewAccountRiskEventStore(mongoDB, cfg.Mongo.WriteTimeout)
 		if err := accountRiskEventStore.EnsureIndexes(startupCtx); err != nil {
@@ -246,16 +242,13 @@ func run() error {
 	store := core.NewStore(redisClient, cfg.RedisPrefix, core.StoreOptions{
 		CriticalChancePercent: 5,
 		AccountRisk: core.AccountRiskConfig{
-			ScoreWindow:           cfg.AntiScript.ScoreWindow,
-			PurchaseClickCooldown: cfg.AntiScript.PurchaseClickCooldown,
-			BanThreshold8h:        cfg.AntiScript.BanThreshold8h,
-			BanThreshold24h:       cfg.AntiScript.BanThreshold24h,
-			BanThreshold72h:       cfg.AntiScript.BanThreshold72h,
+			ScoreWindow:     cfg.AntiScript.ScoreWindow,
+			BanThreshold8h:  cfg.AntiScript.BanThreshold8h,
+			BanThreshold24h: cfg.AntiScript.BanThreshold24h,
+			BanThreshold72h: cfg.AntiScript.BanThreshold72h,
 			Points: core.AccountRiskPoints{
-				ClickRateLimitHit:        cfg.AntiScript.Points.ClickRateLimitHit,
-				LoginTurnstileInvalid:    cfg.AntiScript.Points.LoginTurnstileInvalid,
-				StaminaTurnstileInvalid:  cfg.AntiScript.Points.StaminaTurnstileInvalid,
-				PostStaminaPurchaseClick: cfg.AntiScript.Points.PostStaminaPurchaseClick,
+				ClickRateLimitHit:     cfg.AntiScript.Points.ClickRateLimitHit,
+				LoginTurnstileInvalid: cfg.AntiScript.Points.LoginTurnstileInvalid,
 			},
 		},
 		Room: core.RoomConfig{
@@ -272,9 +265,24 @@ func run() error {
 		TaskCycleArchiveStore:    taskCycleArchiveStore,
 		ShopCatalogStore:         shopItemStore,
 		ShopPurchaseLogStore:     shopPurchaseLogStore,
-		StaminaPurchaseLogStore:  staminaPurchaseLogStore,
 		AccountRiskEventLogStore: accountRiskEventWriter,
 	}, nicknameValidator)
+	workerRoot := os.Getenv("LONG_ROOM_ROOT")
+	if workerRoot == "" {
+		workerRoot = "/run/long-rooms"
+	}
+	rooms, err := roomcontrol.New(redisClient, cfg.RedisPrefix, workerRoot, os.Getenv("LONG_ROOM_WORKER"))
+	if err != nil {
+		return fmt.Errorf("初始化战斗房间: %w", err)
+	}
+	defer rooms.Close()
+	store.SetRoomLifecycle(rooms)
+	if ids, initErr := store.OpenRoomIDs(startupCtx); initErr != nil {
+		if ids == nil {
+			return fmt.Errorf("初始化房间目录: %w", initErr)
+		}
+		logger.Warn("部分房间暂时不可用", zap.Error(initErr))
+	}
 	hub := events.NewHub()
 	stateCache := events.NewCache(store)
 	dispatcher := events.NewDispatcher(stateCache, hub, cfg.Realtime.DebounceMs)
@@ -299,8 +307,6 @@ func run() error {
 			return rules
 		}(),
 	})
-	afkService := httpapi.NewAfkService(store, changeBus, redisClient, cfg.RedisPrefix)
-	defer afkService.Close()
 	var ossSigner *ossupload.Signer
 	if cfg.OSS.Enabled() {
 		ossSigner = ossupload.NewSigner(ossupload.Config{
@@ -322,13 +328,6 @@ func run() error {
 			Timeout: cfg.LLM.Timeout,
 		})
 	}
-	staminaPurchaseTurnstile := httpapi.NewStaminaPurchaseTurnstile(httpapi.StaminaPurchaseTurnstileConfig{
-		Enabled:                   cfg.Turnstile.Enabled,
-		SiteKey:                   cfg.Turnstile.SiteKey,
-		SecretKey:                 cfg.Turnstile.SecretKey,
-		PurchaseStaminaSampleRate: cfg.Turnstile.PurchaseStaminaSampleRate,
-		VerifyTimeoutMS:           cfg.Turnstile.VerifyTimeoutMS,
-	})
 	playerLoginTurnstile := httpapi.NewPlayerLoginTurnstile(httpapi.PlayerLoginTurnstileConfig{
 		Enabled:         cfg.Turnstile.Enabled,
 		SiteKey:         cfg.Turnstile.SiteKey,
@@ -339,12 +338,10 @@ func run() error {
 		Store:                       store,
 		StateView:                   stateCache,
 		ChangePublisher:             changeBus,
-		StaminaPurchaseTurnstile:    staminaPurchaseTurnstile,
 		PlayerLoginTurnstile:        playerLoginTurnstile,
 		ClickRiskDetector:           clickLimiter,
 		AccountRisk:                 store,
 		RateLimitNicknameWhitelist:  cfg.AntiScript.ClickRateLimit.NicknameWhitelist,
-		Afk:                         afkService,
 		PlayerAuthenticator:         playerAuthenticator,
 		Events:                      eventHandler,
 		RealtimeHub:                 hub,
@@ -362,56 +359,31 @@ func run() error {
 		AdminBossHistoryReader: bossHistoryStore,
 	}, serverTLSConfig)
 
+	if _, err := stateCache.RefreshSnapshot(startupCtx); err != nil {
+		return fmt.Errorf("预热大厅状态: %w", err)
+	}
+	pollCtx, pollCancel := context.WithCancel(context.Background())
+	var jobs sync.WaitGroup
+	defer func() { pollCancel(); jobs.Wait() }()
+	jobs.Go(func() { rooms.Run(pollCtx, store.OpenRoomIDs) })
+	jobs.Go(func() { watchRuntimeConfig(pollCtx, cfg, dispatcher, clickLimiter) })
+	jobs.Go(func() { processBattleTimers(pollCtx, store, changeBus) })
+	jobs.Go(func() { processRoomWindows(pollCtx, store, changeBus) })
+	jobs.Go(func() {
+		runBackground(pollCtx, "订阅实时状态", func() error { return changeBus.Listen(pollCtx, dispatcher.HandleChange) })
+	})
+	jobs.Go(func() {
+		runBackground(pollCtx, "刷新排行榜", func() error { return broadcastLeaderboardOnMinute(pollCtx, dispatcher) })
+	})
+	jobs.Go(func() {
+		runBackground(pollCtx, "归档任务周期", func() error { return archiveExpiredTaskCyclesLoop(pollCtx, store) })
+	})
+
 	errCh := make(chan error, 1)
 	go func() {
-		xlog.L().Info("🌟hai-world🌟 listening", zap.String("listen_addr", listenAddr))
-		if err := httpServer.Run(); err != nil {
-			errCh <- err
-		}
+		logger.Info("游戏服务已启动", zap.String("listen_addr", listenAddr))
+		errCh <- httpServer.Run()
 	}()
-
-	pollCtx, pollCancel := context.WithCancel(context.Background())
-	defer pollCancel()
-
-	go func() {
-		if err := changeBus.Listen(pollCtx, dispatcher.HandleChange); err != nil && !errors.Is(err, context.Canceled) {
-			select {
-			case errCh <- fmt.Errorf("listen realtime changes: %w", err):
-			default:
-			}
-		}
-	}()
-
-	go func() {
-		if err := broadcastLeaderboardOnMinute(pollCtx, dispatcher); err != nil && !errors.Is(err, context.Canceled) {
-			select {
-			case errCh <- fmt.Errorf("broadcast leaderboard every minute: %w", err):
-			default:
-			}
-		}
-	}()
-
-	go func() {
-		if err := processTalentBleedLoop(pollCtx, store, changeBus); err != nil && !errors.Is(err, context.Canceled) {
-			select {
-			case errCh <- fmt.Errorf("process talent bleed loop: %w", err):
-			default:
-			}
-		}
-	}()
-
-	go func() {
-		if err := archiveExpiredTaskCyclesLoop(pollCtx, store); err != nil && !errors.Is(err, context.Canceled) {
-			select {
-			case errCh <- fmt.Errorf("archive expired task cycles: %w", err):
-			default:
-			}
-		}
-	}()
-
-	if _, err := stateCache.RefreshSnapshot(startupCtx); err != nil {
-		return fmt.Errorf("warm snapshot cache: %w", err)
-	}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -419,23 +391,15 @@ func run() error {
 
 	select {
 	case err := <-errCh:
-		pollCancel()
-		_ = redisClient.Close()
 		return err
 	case <-sigCh:
 	}
-
-	pollCancel()
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shutdown http server: %w", err)
-	}
-
-	if err := redisClient.Close(); err != nil {
-		return fmt.Errorf("close redis client: %w", err)
 	}
 
 	return nil
@@ -550,32 +514,62 @@ func broadcastLeaderboardOnMinute(ctx context.Context, dispatcher *events.Dispat
 		case <-timer.C:
 		}
 
-		if err := dispatcher.BroadcastLeaderboard(context.Background()); err != nil {
+		if err := dispatcher.BroadcastLeaderboard(ctx); err != nil {
 			return err
 		}
 	}
 }
 
-func processTalentBleedLoop(ctx context.Context, store *core.Store, changeBus *events.RedisChangeBus) error {
+// 后台依赖短时不可用时独立恢复，不能让一间房或一次广播失败终止整个网关。
+func runBackground(ctx context.Context, name string, run func() error) {
+	for ctx.Err() == nil {
+		err := run()
+		if ctx.Err() != nil {
+			return
+		}
+		xlog.L().Warn(name+"中断，稍后重试", zap.Error(err))
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func processBattleTimers(ctx context.Context, store *core.Store, bus *events.RedisChangeBus) {
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
-
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return
 		case <-ticker.C:
 		}
-
-		changes, err := store.ProcessTalentBleedTicks(context.Background())
-		if err != nil {
-			return err
-		}
+		changes, err := store.ProcessTalentBleedTicks(ctx)
 		for _, change := range changes {
-			if err := changeBus.PublishChange(context.Background(), change); err != nil {
-				return err
-			}
+			publishBattleChange(ctx, bus, change)
 		}
+		if err != nil && ctx.Err() == nil {
+			xlog.L().Warn("部分房间定时战斗等待重试", zap.Error(err))
+		}
+	}
+}
+
+func processRoomWindows(ctx context.Context, store *core.Store, bus *events.RedisChangeBus) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	store.RunRoomSessions(ctx, ticker.C, func(change core.StateChange) {
+		publishBattleChange(ctx, bus, change)
+	}, func(err error) {
+		if ctx.Err() == nil {
+			xlog.L().Warn("部分房间结算等待重试", zap.Error(err))
+		}
+	})
+}
+
+func publishBattleChange(ctx context.Context, bus *events.RedisChangeBus, change core.StateChange) {
+	if err := bus.PublishChange(ctx, change); err != nil && ctx.Err() == nil {
+		xlog.L().Warn("发布房间状态失败", zap.Error(err))
 	}
 }
 
@@ -588,7 +582,7 @@ func archiveExpiredTaskCyclesLoop(ctx context.Context, store *core.Store) error 
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if _, err := store.ArchiveExpiredTaskCycles(context.Background(), time.Now()); err != nil {
+			if _, err := store.ArchiveExpiredTaskCycles(ctx, time.Now()); err != nil {
 				return err
 			}
 		}

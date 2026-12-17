@@ -89,7 +89,6 @@ type realtimeUserDeltaPayload struct {
 	RecentRewards                      []core.Reward             `json:"recentRewards,omitempty"`
 	TalentEvents                       []core.TalentTriggerEvent `json:"talentEvents,omitempty"`
 	TalentCombatState                  *core.TalentCombatState   `json:"talentCombatState,omitempty"`
-	Stamina                            *core.StaminaState        `json:"stamina,omitempty"`
 	EquippedBattleClickSkinID          string                    `json:"equippedBattleClickSkinId,omitempty"`
 	EquippedBattleClickCursorImagePath string                    `json:"equippedBattleClickCursorImagePath,omitempty"`
 }
@@ -131,19 +130,15 @@ const (
 	realtimeBinaryTypeRoomState    byte = 5
 	realtimeBinaryTypePublicMeta   byte = 6
 	realtimeBinaryTypeBossDelta    byte = 7
+	realtimeBinaryTypeBossDeltaV2  byte = 8
 )
 
 var errRealtimeBinaryFrameInvalid = errors.New("invalid realtime binary frame")
 
 func packRealtimeBinaryMessage(messageType byte, message proto.Message) ([]byte, error) {
-	body, err := proto.Marshal(message)
-	if err != nil {
-		return nil, err
-	}
-	frame := make([]byte, 1+len(body))
+	frame := make([]byte, 1, 1+proto.Size(message))
 	frame[0] = messageType
-	copy(frame[1:], body)
-	return frame, nil
+	return proto.MarshalOptions{}.MarshalAppend(frame, message)
 }
 
 func unpackRealtimeBinaryMessage(frame []byte, messageType byte, message proto.Message) error {
@@ -163,6 +158,8 @@ func decodeRealtimeBinaryClickRequest(frame []byte) (*realtimepb.ClickRequest, e
 
 func encodeRealtimeBinaryClickAck(payload realtimeClickAckPayload) ([]byte, error) {
 	return packRealtimeBinaryMessage(realtimeBinaryTypeClickAck, &realtimepb.ClickAck{
+		ClickCount:           payload.ClickCount,
+		CommandId:            payload.CommandID,
 		Delta:                payload.Delta,
 		Critical:             payload.Critical,
 		BossDamage:           payload.BossDamage,
@@ -223,7 +220,6 @@ func encodeRealtimeBinaryUserDelta(payload realtimeUserDeltaPayload) ([]byte, er
 		RecentRewards:                      toProtoRewards(payload.RecentRewards),
 		TalentEvents:                       toProtoTalentTriggerEvents(payload.TalentEvents),
 		TalentCombatState:                  toProtoTalentCombatState(payload.TalentCombatState),
-		Stamina:                            toProtoStaminaState(payload.Stamina),
 		EquippedBattleClickSkinId:          payload.EquippedBattleClickSkinID,
 		EquippedBattleClickCursorImagePath: payload.EquippedBattleClickCursorImagePath,
 	})
@@ -334,36 +330,7 @@ func toProtoUserDeltaPatch(delta *realtimeUserDelta) *realtimepb.UserDeltaPatch 
 	if delta.TalentPoints != nil {
 		message.TalentPoints = *delta.TalentPoints
 	}
-	if delta.StaminaCurrent != nil {
-		message.StaminaCurrent = *delta.StaminaCurrent
-	}
-	if delta.StaminaMax != nil {
-		message.StaminaMax = *delta.StaminaMax
-	}
-	if delta.StaminaNextRecover != nil {
-		message.StaminaNextRecoverAt = *delta.StaminaNextRecover
-	}
-	if delta.StaminaRiskBan != nil {
-		message.StaminaRiskBanUntil = *delta.StaminaRiskBan
-	}
 	return message
-}
-
-func toProtoStaminaState(state *core.StaminaState) *realtimepb.StaminaState {
-	if state == nil {
-		return nil
-	}
-	return &realtimepb.StaminaState{
-		Current:            state.Current,
-		MaxLevel:           state.MaxLevel,
-		Max:                state.Max,
-		ClickProgress:      state.ClickProgress,
-		NextRecoverAt:      state.NextRecoverAt,
-		DailyFullBuyCount:  state.DailyFullBuyCount,
-		NextFullBuyPrice:   state.NextFullBuyPrice,
-		NextCapUpgradeCost: state.NextCapUpgradeCost,
-		RiskBanUntil:       state.RiskBanUntil,
-	}
 }
 
 func toProtoUserStats(stats *core.UserStats) *realtimepb.UserStats {
