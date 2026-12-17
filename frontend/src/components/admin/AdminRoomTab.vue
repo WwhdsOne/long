@@ -1,5 +1,5 @@
 <script setup>
-import {reactive, watch} from 'vue'
+import {reactive, ref, watch} from 'vue'
 
 const props = defineProps({
   rooms: {
@@ -14,21 +14,35 @@ const props = defineProps({
     type: Function,
     required: true,
   },
+  createRoom: {type: Function, required: true},
+  setRoomOpen: {type: Function, required: true},
+  refreshRooms: {type: Function, required: true},
 })
 
 const draftNames = reactive({})
+const newRoomName = ref('')
+const stateLabels = {open: '开放', closed: '关闭', starting: '启动中', draining: '清退中', failed: '运行异常'}
+const phaseLabels = {idle: '待机', fighting: '战斗中', settling: '结算中', intermission: '场间选择', awaiting_settlement: '等待结算'}
+
+async function createClosedRoom() {
+  if (await props.createRoom(newRoomName.value)) newRoomName.value = ''
+}
 
 watch(
     () => props.rooms,
-    (nextRooms) => {
-      for (const key of Object.keys(draftNames)) {
-        delete draftNames[key]
-      }
+    (nextRooms, previousRooms = [], onCleanup) => {
+      const previousNames = new Map(previousRooms.map(room => [room.id, room.displayName || '']))
       for (const room of nextRooms) {
-        draftNames[String(room?.id || '')] = String(room?.displayName || '')
+        if (!previousNames.has(room.id) || draftNames[room.id] === previousNames.get(room.id)) {
+          draftNames[room.id] = room.displayName || ''
+        }
+      }
+      if (nextRooms.some(room => room.state === 'starting' || room.state === 'draining')) {
+        const timer = setTimeout(props.refreshRooms, 3000)
+        onCleanup(() => clearTimeout(timer))
       }
     },
-    {immediate: true, deep: true},
+    {immediate: true},
 )
 </script>
 
@@ -36,34 +50,48 @@ watch(
   <section class="admin-stack">
     <div class="social-card__head">
       <p class="vote-stage__eyebrow">房间管理</p>
-      <strong>房间显示名</strong>
+      <button type="button" class="nickname-form__ghost" :disabled="saving" @click="refreshRooms">刷新状态</button>
     </div>
-    <p class="social-card__copy">未命名时默认显示 `房间 N`，这里只改显示名，不改真实房间 ID。</p>
+    <p class="social-card__copy">新房间默认关闭，未命名时默认显示「房间 N」。开房将启动战斗服务，就绪后玩家才可进入。</p>
+    <form class="admin-room-card__body" @submit.prevent="createClosedRoom">
+      <input v-model="newRoomName" class="nickname-form__input" type="text" maxlength="64" :disabled="saving"
+             placeholder="新房间名称（可选）" aria-label="新房间名称">
+      <button class="nickname-form__submit" type="submit" :disabled="saving">创建房间</button>
+    </form>
 
     <div class="admin-room-list">
       <article v-for="room in rooms" :key="room.id" class="admin-room-card">
         <div class="admin-room-card__head">
-          <strong>房间 ID {{ room.id }}</strong>
-          <span>{{ room.displayName || `房间 ${room.id}` }}</span>
+          <strong>房间 ID {{ room.id }} · {{ room.displayName || `房间 ${room.id}` }}</strong>
+          <span class="admin-room-card__state" :data-state="room.state">{{ stateLabels[room.state] || '未就绪' }}</span>
         </div>
         <div class="admin-room-card__meta">
+          <span>{{ phaseLabels[room.phase] || '待机' }} · {{ room.memberCount || 0 }} 人</span>
           <span>当前 Boss：{{ room.currentBossName || '暂无 Boss' }}</span>
           <span>循环状态：{{ room.cycleEnabled ? '开启' : '关闭' }}</span>
         </div>
-        <div class="admin-room-card__body">
+        <p v-if="room.lastError" class="feedback feedback--error">{{ room.lastError }}</p>
+        <form class="admin-room-card__body" @submit.prevent="saveRoomDisplayName(room.id, draftNames[room.id])">
           <input
               v-model="draftNames[room.id]"
               class="nickname-form__input"
+              :aria-label="`房间 ${room.id} 的显示名`"
+              maxlength="64"
               type="text"
               placeholder="输入房间显示名"
           />
-          <button
-              class="nickname-form__submit"
-              type="button"
-              :disabled="saving"
-              @click="saveRoomDisplayName(room.id, draftNames[room.id])"
-          >
-            {{ saving ? '保存中...' : '保存房间名' }}
+          <button class="nickname-form__ghost" type="submit" :disabled="saving">
+            保存房间名
+          </button>
+        </form>
+        <div class="admin-room-card__actions">
+          <button v-if="room.state === 'closed' || (room.state === 'failed' && room.open)" class="nickname-form__submit"
+                  type="button" :disabled="saving || !room.generation" @click="setRoomOpen(room, true)">
+            {{ room.state === 'failed' ? '重试启动' : '开房' }}
+          </button>
+          <button v-if="room.open || room.state === 'failed'" class="nickname-form__ghost"
+                  type="button" :disabled="saving || !room.generation" @click="setRoomOpen(room, false)">
+            {{ room.open ? '关房并清退' : '重试关闭' }}
           </button>
         </div>
       </article>
@@ -96,12 +124,38 @@ watch(
   justify-content: space-between;
   gap: 12px;
   align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.admin-room-card__state {
+  flex: none;
+  font-size: .92rem;
+  color: #a4b9d5;
+}
+
+.admin-room-card__state[data-state="open"] {
+  color: #7de4ac;
+}
+
+.admin-room-card__state[data-state="failed"] {
+  color: #ffafa2;
+}
+
+.admin-room-card__actions {
+  display: flex;
+  gap: 10px;
+  justify-content: end;
+  flex-wrap: wrap;
 }
 
 .admin-room-card__body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
+}
+
+.admin-room-card__body input {
+  min-width: 0;
 }
 
 .admin-room-card__meta {

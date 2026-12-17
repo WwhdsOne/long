@@ -70,8 +70,8 @@ const admin = reactive(useAdminPage())
             <span>房间</span>
             <select class="nickname-form__input" :value="admin.adminRoomId"
                     @change="admin.switchAdminRoom($event.target.value)">
-              <option v-if="!admin.adminRooms.length" :value="admin.adminRoomId">房间 {{ admin.adminRoomId }}</option>
-              <option v-for="room in admin.adminRooms" :key="room.id" :value="room.id">
+              <option v-if="!admin.adminRoomSettings.length" :value="admin.adminRoomId">房间 {{ admin.adminRoomId }}</option>
+              <option v-for="room in admin.adminRoomSettings" :key="room.id" :value="room.id">
                 {{ room.displayName || `房间 ${room.id}` }}{{ room.cycleEnabled ? ' · 循环中' : '' }}
               </option>
             </select>
@@ -185,6 +185,9 @@ const admin = reactive(useAdminPage())
             :rooms="admin.adminRoomSettings"
             :saving="admin.saving"
             :save-room-display-name="admin.saveRoomDisplayName"
+            :create-room="admin.createRoom"
+            :set-room-open="admin.setRoomOpen"
+            :refresh-rooms="admin.fetchAdminRoomSettings"
         />
         <AdminContentTab
             v-else-if="admin.activeTab === 'content'"

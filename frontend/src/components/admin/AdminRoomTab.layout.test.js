@@ -16,4 +16,15 @@ describe('AdminRoomTab 布局', () => {
         expect(source).toContain('当前 Boss')
         expect(source).toContain('循环状态')
     })
+
+    it('展示运行状态和战斗阶段，允许重试异常操作', () => {
+        expect(source).toContain('room.state')
+        expect(source).toContain('room.phase')
+        expect(source).toContain('room.memberCount')
+        expect(source).toContain('重试启动')
+        expect(source).toContain('重试关闭')
+        expect(source).toContain('room.lastError')
+        expect(source).toContain('创建房间')
+        expect(source).toContain('关房')
+    })
 })
