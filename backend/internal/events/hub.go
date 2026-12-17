@@ -50,6 +50,7 @@ type publicStatePayload struct {
 	Boss        *core.Boss          `json:"boss,omitempty"`
 	BossID      string              `json:"bossId,omitempty"`
 	BossVersion int64               `json:"bossVersion,omitempty"`
+	Epoch       int64               `json:"epoch,omitempty"`
 	BossStatic  *bossStaticPayload  `json:"bossStatic,omitempty"`
 	BossRuntime *bossRuntimePayload `json:"bossRuntime,omitempty"`
 }
@@ -70,15 +71,20 @@ type StateReader interface {
 	ListRooms(context.Context, string) (core.RoomList, error)
 }
 
-// ServerEvent 是发往浏览器的一条 SSE 事件。
+// ServerEvent 为同房浏览器共享的数据。纯 WebSocket 战斗广播可以不携带 JSON。
 type ServerEvent struct {
 	Name    string
 	Payload []byte
+	Combat  *CombatFrame
+	Resync  bool
+	frames  *sharedFrames
 }
 
 type subscriber struct {
-	nickname string
-	ch       chan ServerEvent
+	nickname  string
+	ch        chan ServerEvent
+	websocket bool
+	mu        sync.Mutex
 }
 
 type bossStaticPayload struct {
@@ -119,41 +125,59 @@ type bossPartRuntimePayload struct {
 	Alive     bool  `json:"alive"`
 }
 
-type bossVersionState struct {
-	signature string
-	version   int64
-}
-
 // Hub 按事件类型向浏览器广播公共态和个人态。
 type Hub struct {
 	mu           sync.RWMutex
-	clients      map[*subscriber]struct{}
+	clients      map[string]map[*subscriber]struct{}
+	count        int
 	bossVersionM sync.RWMutex
-	bossVersions map[string]bossVersionState
+	bossVersions map[string]int64
+	roomFrames   map[string]*CombatFrame
 }
 
 func NewHub() *Hub {
 	return &Hub{
-		clients:      make(map[*subscriber]struct{}),
-		bossVersions: make(map[string]bossVersionState),
+		clients:      make(map[string]map[*subscriber]struct{}),
+		bossVersions: make(map[string]int64),
+		roomFrames:   make(map[string]*CombatFrame),
 	}
 }
 
 func (h *Hub) Subscribe(nickname string) (<-chan ServerEvent, func()) {
+	return h.subscribe(nickname, false)
+}
+
+// SubscribeWebSocket 注册可重建快照的二进制连接。
+func (h *Hub) SubscribeWebSocket(nickname string) (<-chan ServerEvent, func()) {
+	return h.subscribe(nickname, true)
+}
+
+func (h *Hub) subscribe(nickname string, websocket bool) (<-chan ServerEvent, func()) {
 	client := &subscriber{
-		nickname: strings.TrimSpace(nickname),
-		ch:       make(chan ServerEvent, 4),
+		nickname:  strings.TrimSpace(nickname),
+		ch:        make(chan ServerEvent, 4),
+		websocket: websocket,
 	}
 
 	h.mu.Lock()
-	h.clients[client] = struct{}{}
+	byName := h.clients[client.nickname]
+	if byName == nil {
+		byName = make(map[*subscriber]struct{})
+		h.clients[client.nickname] = byName
+	}
+	byName[client] = struct{}{}
+	h.count++
 	h.broadcastOnlineCountLocked()
 	h.mu.Unlock()
 
 	unsubscribe := func() {
 		h.mu.Lock()
-		if _, ok := h.clients[client]; ok {
-			delete(h.clients, client)
+		if _, ok := byName[client]; ok {
+			delete(byName, client)
+			h.count--
+			if len(byName) == 0 {
+				delete(h.clients, client.nickname)
+			}
 			close(client.ch)
 			h.broadcastOnlineCountLocked()
 		}
@@ -168,21 +192,7 @@ func (h *Hub) BroadcastPublic(snapshot core.Snapshot) error {
 }
 
 func (h *Hub) BroadcastPublicWithVersion(snapshot core.Snapshot, bossVersion int64) error {
-	payload, err := sonic.Marshal(h.buildPublicStatePayloadWithVersion(snapshot, bossVersion))
-	if err != nil {
-		return err
-	}
-
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for client := range h.clients {
-		if client.nickname != "" {
-			continue
-		}
-		deliverEvent(client.ch, ServerEvent{Name: PublicStateEventName, Payload: payload})
-	}
-
-	return nil
+	return h.broadcastJSON("", PublicStateEventName, h.buildPublicStatePayloadWithVersion(snapshot, bossVersion))
 }
 
 func (h *Hub) BroadcastPublicTo(nickname string, snapshot core.Snapshot) error {
@@ -190,75 +200,58 @@ func (h *Hub) BroadcastPublicTo(nickname string, snapshot core.Snapshot) error {
 }
 
 func (h *Hub) BroadcastPublicToWithVersion(nickname string, snapshot core.Snapshot, bossVersion int64) error {
-	normalizedNickname := strings.TrimSpace(nickname)
-	if normalizedNickname == "" {
+	name := strings.TrimSpace(nickname)
+	if name == "" {
 		return nil
 	}
-	payload, err := sonic.Marshal(h.buildPublicStatePayloadWithVersion(snapshot, bossVersion))
-	if err != nil {
-		return err
-	}
-
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for client := range h.clients {
-		if client.nickname != normalizedNickname {
-			continue
-		}
-		deliverEvent(client.ch, ServerEvent{Name: PublicStateEventName, Payload: payload})
-	}
-
-	return nil
+	return h.broadcastJSON(name, PublicStateEventName, h.buildPublicStatePayloadWithVersion(snapshot, bossVersion))
 }
 
 func (h *Hub) BroadcastPublicMeta(snapshot core.Snapshot, includeLeaderboard bool) error {
-	payload, err := sonic.Marshal(buildPublicMetaPayload(snapshot, includeLeaderboard))
-	if err != nil {
-		return err
-	}
-
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for client := range h.clients {
-		if client.nickname != "" {
-			continue
-		}
-		deliverEvent(client.ch, ServerEvent{Name: PublicMetaEventName, Payload: payload})
-	}
-
-	return nil
+	return h.broadcastJSON("", PublicMetaEventName, buildPublicMetaPayload(snapshot, includeLeaderboard))
 }
 
 func (h *Hub) BroadcastPublicMetaTo(nickname string, snapshot core.Snapshot, includeLeaderboard bool) error {
-	normalizedNickname := strings.TrimSpace(nickname)
-	if normalizedNickname == "" {
+	name := strings.TrimSpace(nickname)
+	if name == "" {
 		return nil
 	}
-	payload, err := sonic.Marshal(buildPublicMetaPayload(snapshot, includeLeaderboard))
+	return h.broadcastJSON(name, PublicMetaEventName, buildPublicMetaPayload(snapshot, includeLeaderboard))
+}
+
+func (h *Hub) broadcastJSON(name, eventName string, value any) error {
+	data, err := sonic.Marshal(value)
 	if err != nil {
 		return err
 	}
-
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for client := range h.clients {
-		if client.nickname != normalizedNickname {
-			continue
-		}
-		deliverEvent(client.ch, ServerEvent{Name: PublicMetaEventName, Payload: payload})
-	}
-
+	h.sendTo(name, ServerEvent{Name: eventName, Payload: data, frames: &sharedFrames{}})
 	return nil
 }
 
+func (h *Hub) sendTo(name string, event ServerEvent) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for client := range h.clients[name] {
+		// 采集订阅者到分发之间新建的 SSE 连接通过自己的初始快照建立基准。
+		if !client.websocket && event.Payload == nil {
+			continue
+		}
+		client.deliver(event)
+	}
+}
+
 func (h *Hub) buildPublicStatePayload(snapshot core.Snapshot) publicStatePayload {
-	return h.buildPublicStatePayloadWithVersion(snapshot, h.CurrentBossVersion(currentBossID(snapshot.Boss)))
+	snapshot, version, epoch := h.SnapshotBaseline(snapshot)
+	payload := h.buildPublicStatePayloadWithVersion(snapshot, version)
+	payload.Epoch = epoch
+	return payload
 }
 
 func (h *Hub) buildPublicStatePayloadWithVersion(snapshot core.Snapshot, bossVersion int64) publicStatePayload {
 	payload := publicStatePayload{
 		TotalVotes: snapshot.TotalVotes,
 		RoomID:     snapshot.RoomID,
+		Epoch:      h.CurrentRoomEpoch(snapshot.RoomID),
 		Boss:       snapshot.Boss,
 	}
 	if snapshot.Boss == nil {
@@ -330,47 +323,13 @@ func currentBossID(boss *core.Boss) string {
 	return strings.TrimSpace(boss.ID)
 }
 
-func bossVersionSignature(boss *core.Boss) string {
-	if boss == nil {
-		return ""
-	}
-	signatureBody, _ := sonic.Marshal(buildBossRuntimePayload(boss))
-	return string(signatureBody)
-}
-
-func (h *Hub) AdvanceBossVersion(snapshot core.Snapshot) int64 {
-	return h.advanceBossVersion(snapshot.Boss)
-}
-
-func (h *Hub) advanceBossVersion(boss *core.Boss) int64 {
-	if h == nil || boss == nil {
-		return 0
-	}
-	signature := bossVersionSignature(boss)
-	h.bossVersionM.Lock()
-	defer h.bossVersionM.Unlock()
-
-	current := h.bossVersions[boss.ID]
-	if current.signature == signature {
-		return current.version
-	}
-	if current.version <= 0 {
-		current.version = 1
-	} else {
-		current.version++
-	}
-	current.signature = signature
-	h.bossVersions[boss.ID] = current
-	return current.version
-}
-
 func (h *Hub) CurrentBossVersion(bossID string) int64 {
 	if h == nil || strings.TrimSpace(bossID) == "" {
 		return 0
 	}
 	h.bossVersionM.RLock()
 	defer h.bossVersionM.RUnlock()
-	return h.bossVersions[bossID].version
+	return h.bossVersions[bossID]
 }
 
 func buildPublicMetaPayload(snapshot core.Snapshot, includeLeaderboard bool) publicMetaPayload {
@@ -392,45 +351,15 @@ func buildPublicMetaPayload(snapshot core.Snapshot, includeLeaderboard bool) pub
 }
 
 func (h *Hub) BroadcastUser(nickname string, state core.UserState, includeProfile bool) error {
-	normalizedNickname := strings.TrimSpace(nickname)
-	if normalizedNickname == "" {
+	name := strings.TrimSpace(nickname)
+	if name == "" {
 		return nil
 	}
-
-	payload, err := sonic.Marshal(buildRealtimeUserStatePayload(state, includeProfile))
-	if err != nil {
-		return err
-	}
-
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for client := range h.clients {
-		if client.nickname != normalizedNickname {
-			continue
-		}
-		deliverEvent(client.ch, ServerEvent{Name: UserStateEventName, Payload: payload})
-	}
-
-	return nil
+	return h.broadcastJSON(name, UserStateEventName, buildRealtimeUserStatePayload(state, includeProfile))
 }
 
 func (h *Hub) BroadcastRoomState(nickname string, rooms core.RoomList) error {
-	normalizedNickname := strings.TrimSpace(nickname)
-	payload, err := sonic.Marshal(roomStatePayload(rooms))
-	if err != nil {
-		return err
-	}
-
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for client := range h.clients {
-		if client.nickname != normalizedNickname {
-			continue
-		}
-		deliverEvent(client.ch, ServerEvent{Name: RoomStateEventName, Payload: payload})
-	}
-
-	return nil
+	return h.broadcastJSON(strings.TrimSpace(nickname), RoomStateEventName, roomStatePayload(rooms))
 }
 
 func buildRealtimeUserStatePayload(state core.UserState, includeProfile bool) realtimeUserStatePayload {
@@ -461,35 +390,51 @@ func buildRealtimeUserStatePayload(state core.UserState, includeProfile bool) re
 func (h *Hub) SubscriberCount() int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return len(h.clients)
+	return h.count
 }
 
 func (h *Hub) ActiveNicknames() []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-
-	seen := make(map[string]struct{}, len(h.clients))
-	for client := range h.clients {
-		if client.nickname == "" {
-			continue
+	names := make([]string, 0, len(h.clients))
+	for name := range h.clients {
+		if name != "" {
+			names = append(names, name)
 		}
-		seen[client.nickname] = struct{}{}
 	}
+	return names
+}
 
-	nicknames := make([]string, 0, len(seen))
-	for nickname := range seen {
-		nicknames = append(nicknames, nickname)
+// 收集同一批订阅关系，避免取 Redis 快照或序列化期间持有订阅锁。
+func (h *Hub) targets() (names []string, needJSON map[string]bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	names = make([]string, 0, len(h.clients))
+	needJSON = make(map[string]bool)
+	for name, clients := range h.clients {
+		if name != "" {
+			names = append(names, name)
+		}
+		for client := range clients {
+			if !client.websocket {
+				needJSON[name] = true
+				break
+			}
+		}
 	}
-	return nicknames
+	return names, needJSON
 }
 
 func (h *Hub) broadcastOnlineCountLocked() {
-	payload, err := sonic.Marshal(onlineCountPayload{Count: len(h.clients)})
+	payload, err := sonic.Marshal(onlineCountPayload{Count: h.count})
 	if err != nil {
 		return
 	}
-	for client := range h.clients {
-		deliverEvent(client.ch, ServerEvent{Name: OnlineCountEventName, Payload: payload})
+	event := ServerEvent{Name: OnlineCountEventName, Payload: payload, frames: &sharedFrames{}}
+	for _, clients := range h.clients {
+		for client := range clients {
+			client.deliver(event)
+		}
 	}
 }
 
@@ -501,13 +446,16 @@ func NewHandler(hub *Hub, reader StateReader, resolveNickname func(context.Conte
 			nickname = strings.TrimSpace(resolveNickname(ctx, c))
 		}
 
-		snapshot, err := reader.GetSnapshot(ctx)
-		if nickname != "" {
-			if roomReader, ok := reader.(interface {
-				GetSnapshotForNickname(context.Context, string) (core.Snapshot, error)
-			}); ok {
-				snapshot, err = roomReader.GetSnapshotForNickname(ctx, nickname)
-			}
+		client, unsubscribe := hub.Subscribe(nickname)
+		defer unsubscribe()
+		var snapshot core.Snapshot
+		var err error
+		if roomReader, ok := reader.(interface {
+			GetSnapshotForNickname(context.Context, string) (core.Snapshot, error)
+		}); ok && nickname != "" {
+			snapshot, err = roomReader.GetSnapshotForNickname(ctx, nickname)
+		} else {
+			snapshot, err = reader.GetSnapshot(ctx)
 		}
 		if err != nil {
 			c.JSON(consts.StatusInternalServerError, map[string]string{"error": "STATE_FETCH_FAILED"})
@@ -541,9 +489,6 @@ func NewHandler(hub *Hub, reader StateReader, resolveNickname func(context.Conte
 			}
 		}
 
-		client, unsubscribe := hub.Subscribe(nickname)
-		defer unsubscribe()
-
 		heartbeat := time.NewTicker(25 * time.Second)
 		defer heartbeat.Stop()
 
@@ -555,7 +500,7 @@ func NewHandler(hub *Hub, reader StateReader, resolveNickname func(context.Conte
 				if !ok {
 					return
 				}
-				if err := writer.WriteEvent("", event.Name, event.Payload); err != nil {
+				if err := writer.WriteEvent("", event.Name, event.browserJSON()); err != nil {
 					return
 				}
 			case <-heartbeat.C:
@@ -567,24 +512,38 @@ func NewHandler(hub *Hub, reader StateReader, resolveNickname func(context.Conte
 	}
 }
 
-func deliverEvent(client chan ServerEvent, event ServerEvent) {
+func (client *subscriber) deliver(event ServerEvent) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
 	select {
-	case client <- event:
+	case client.ch <- event:
+		return
 	default:
-		select {
-		case <-client:
-		default:
-		}
-
-		select {
-		case client <- event:
-		default:
-		}
 	}
+	// 在线人数是低优先级信息，不能挤掉最后一次击杀或让加入潮触发全员补包。
+	if event.Name == OnlineCountEventName {
+		return
+	}
+	var discarded ServerEvent
+	select {
+	case discarded = <-client.ch:
+	default:
+	}
+	if client.websocket && (discarded.Resync || (discarded.Name != "" && discarded.Name != OnlineCountEventName)) {
+		for range len(client.ch) {
+			select {
+			case <-client.ch:
+			default:
+			}
+		}
+		event = ServerEvent{Resync: true}
+	}
+	// 同一队列只允许一个生产者执行丢弃和写入，读端只会腾出更多容量。
+	client.ch <- event
 }
 
 func writeEvent(writer *sse.Writer, name string, payload any) error {
-	encoded, err := sonic.Marshal(payload)
+	encoded, err := MarshalBrowserJSON(payload)
 	if err != nil {
 		return err
 	}

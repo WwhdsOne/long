@@ -471,6 +471,7 @@ export const realtime = $root.realtime = (() => {
          * @property {realtime.UserDeltaPatch.$Properties|null} [userDelta] ClickAck userDelta
          * @property {realtime.ButtonRef.$Properties|null} [button] ClickAck button
          * @property {string|null} [commandId] ClickAck commandId
+         * @property {number|Long|null} [clickCount] ClickAck clickCount
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -601,6 +602,14 @@ export const realtime = $root.realtime = (() => {
         ClickAck.prototype.commandId = "";
 
         /**
+         * ClickAck clickCount.
+         * @member {number|Long} clickCount
+         * @memberof realtime.ClickAck
+         * @instance
+         */
+        ClickAck.prototype.clickCount = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+        /**
          * Creates a new ClickAck instance using the specified properties.
          * @function create
          * @memberof realtime.ClickAck
@@ -658,6 +667,8 @@ export const realtime = $root.realtime = (() => {
                 $root.realtime.ButtonRef.encode(message.button, writer.uint32(/* id 11, wireType 2 =*/90).fork(), _depth + 1).ldelim();
             if (message.commandId != null && $Object.hasOwnProperty.call(message, "commandId") && message.commandId !== "")
                 writer.uint32(/* id 12, wireType 2 =*/98).string(message.commandId);
+            if (message.clickCount != null && $Object.hasOwnProperty.call(message, "clickCount") && (typeof message.clickCount === "object" ? message.clickCount.low || message.clickCount.high : message.clickCount !== 0))
+                writer.uint32(/* id 13, wireType 0 =*/104).int64(message.clickCount);
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -812,6 +823,15 @@ export const realtime = $root.realtime = (() => {
                             delete message.commandId;
                         continue;
                     }
+                case 13: {
+                        if (wireType !== 0)
+                            break;
+                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
+                            message.clickCount = value;
+                        else
+                            delete message.clickCount;
+                        continue;
+                    }
                 }
                 reader.skipType(wireType, _depth, tag);
                 if (!reader.discardUnknown) {
@@ -914,6 +934,9 @@ export const realtime = $root.realtime = (() => {
             if (message.commandId != null && $Object.hasOwnProperty.call(message, "commandId"))
                 if (!$util.isString(message.commandId))
                     return "commandId: string expected";
+            if (message.clickCount != null && $Object.hasOwnProperty.call(message, "clickCount"))
+                if (!$util.isInteger(message.clickCount) && !(message.clickCount && $util.isInteger(message.clickCount.low) && $util.isInteger(message.clickCount.high)))
+                    return "clickCount: integer|Long expected";
             return null;
         };
 
@@ -1012,6 +1035,16 @@ export const realtime = $root.realtime = (() => {
             if (object.commandId != null)
                 if (typeof object.commandId !== "string" || object.commandId.length)
                     message.commandId = $String(object.commandId);
+            if (object.clickCount != null)
+                if (typeof object.clickCount === "object" ? object.clickCount.low || object.clickCount.high : $Number(object.clickCount) !== 0)
+                    if ($util.Long)
+                        message.clickCount = $util.Long.fromValue(object.clickCount, false);
+                    else if (typeof object.clickCount === "string")
+                        message.clickCount = $parseInt(object.clickCount, 10);
+                    else if (typeof object.clickCount === "number")
+                        message.clickCount = object.clickCount;
+                    else if (typeof object.clickCount === "object")
+                        message.clickCount = new $util.LongBits(object.clickCount.low >>> 0, object.clickCount.high >>> 0).toNumber();
             return message;
         };
 
@@ -1059,6 +1092,11 @@ export const realtime = $root.realtime = (() => {
                 object.userDelta = null;
                 object.button = null;
                 object.commandId = "";
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, false);
+                    object.clickCount = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
+                } else
+                    object.clickCount = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
             }
             if (message.delta != null && $Object.hasOwnProperty.call(message, "delta"))
                 if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -1105,6 +1143,13 @@ export const realtime = $root.realtime = (() => {
                 object.button = $root.realtime.ButtonRef.toObject(message.button, options, _depth + 1);
             if (message.commandId != null && $Object.hasOwnProperty.call(message, "commandId"))
                 object.commandId = message.commandId;
+            if (message.clickCount != null && $Object.hasOwnProperty.call(message, "clickCount"))
+                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
+                    object.clickCount = typeof message.clickCount === "number" ? $BigInt(message.clickCount) : $util.Long.fromBits(message.clickCount.low >>> 0, message.clickCount.high >>> 0, false).toBigInt();
+                else if (typeof message.clickCount === "number")
+                    object.clickCount = options.longs === $String ? $String(message.clickCount) : message.clickCount;
+                else
+                    object.clickCount = options.longs === $String ? $util.Long.prototype.toString.call(message.clickCount) : options.longs === $Number ? new $util.LongBits(message.clickCount.low >>> 0, message.clickCount.high >>> 0).toNumber() : message.clickCount;
             return object;
         };
 

@@ -54,8 +54,11 @@ export function createRealtimeTransport(options = {}) {
     let ws = null
     let wsOpen = false
     let combatV2 = false
+    let serverClock = 0
+    let snapshotTick = 0
     let syncPending = false
     let syncTimeout = 0
+    let ackTimeout = 0
     const pendingCommands = new Map()
     let sse = null
     let currentNickname = ''
@@ -69,6 +72,7 @@ export function createRealtimeTransport(options = {}) {
     }
 
     function updateState(nextState) {
+        if (state.connected === nextState.connected && state.degraded === nextState.degraded && state.mode === nextState.mode) return
         state = {...state, ...nextState}
         onTransportState({...state})
     }
@@ -76,7 +80,7 @@ export function createRealtimeTransport(options = {}) {
     function closeWebSocket() {
         combatV2 = false
         resetSync()
-        pendingCommands.clear()
+        resetCommands()
         if (!ws) {
             wsOpen = false
             return
@@ -113,12 +117,37 @@ export function createRealtimeTransport(options = {}) {
         syncPending = false
     }
 
+    function resetCommands() {
+        globalThis.clearTimeout(ackTimeout)
+        ackTimeout = 0
+        pendingCommands.clear()
+    }
+
+    function armAckTimeout() {
+        if (ackTimeout || !pendingCommands.size) return
+        const first = pendingCommands.values().next().value
+        ackTimeout = globalThis.setTimeout(() => {
+            ackTimeout = 0
+            const oldest = pendingCommands.values().next().value
+            if (!oldest) return
+            if (oldest.deadline > performance.now()) {
+                armAckTimeout()
+                return
+            }
+            // 命令可能已提交。只核实权威状态，不自动重放。
+            resetCommands()
+            requestSync()
+            onTransportError('攻击结果未确认，正在同步战况。')
+        }, Math.max(0, Math.ceil(first.deadline - performance.now())))
+    }
+
     function requestSync() {
         if (!ws || !wsOpen) return false
         if (syncPending) return true
         try {
             ws.send(JSON.stringify({type: 'sync_request'}))
             syncPending = true
+            globalThis.clearTimeout(syncTimeout)
             syncTimeout = globalThis.setTimeout(() => {
                 startEventSourceFallback('战斗同步超时，正在恢复连接。')
             }, 5000)
@@ -158,9 +187,11 @@ export function createRealtimeTransport(options = {}) {
                 clearReconnectTimer()
                 closeEventSource()
                 resetSync()
-                pendingCommands.clear()
+                resetCommands()
                 retry = 0
                 combatV2 = message.combatV2 === true
+                serverClock = Number.isSafeInteger(message.serverTime) && message.serverTime > 0 ? message.serverTime : Date.now()
+                snapshotTick = performance.now()
                 onSnapshot(message.public ?? {}, message.user ?? null)
                 if (message.roomState) {
                     onRoomState(message.roomState)
@@ -231,8 +262,15 @@ export function createRealtimeTransport(options = {}) {
                 })
                 return
             case 'click_ack':
-                if (message.payload?.commandId) {
-                    if (!pendingCommands.delete(message.payload.commandId)) return
+                if (combatV2 || message.payload?.commandId) {
+                    const commandId = message.payload?.commandId
+                    const command = pendingCommands.get(commandId)
+                    if (!command) return
+                    if (message.payload.button?.key && message.payload.button.key !== command.slug) {
+                        requestSync()
+                        return
+                    }
+                    pendingCommands.delete(commandId)
                 }
                 clearReconnectTimer()
                 onClickAck(message.payload ?? {})
@@ -242,10 +280,19 @@ export function createRealtimeTransport(options = {}) {
                     mode: 'ws',
                 })
                 return
-            case 'error':
-                pendingCommands.clear()
-                onTransportError(message.message || '实时消息处理失败，请稍后重试。')
+            case 'error': {
+                const command = pendingCommands.get(message.commandId)
+                if (message.commandId && !command) return
+                if (command) pendingCommands.delete(message.commandId)
+                else resetCommands()
+                onTransportError(message.message || '实时消息处理失败，请稍后重试。', message.code, command?.slug)
+                if (message.code === 'STATE_FETCH_FAILED') {
+                    startEventSourceFallback('战斗快照暂时不可用，正在恢复连接。')
+                } else if (['ROOM_GENERATION_CONFLICT', 'ROOM_COMMAND_CONFLICT', 'INCREMENT_FAILED'].includes(message.code)) {
+                    requestSync()
+                }
                 return
+            }
             case 'pong':
                 return
             default:
@@ -342,6 +389,9 @@ export function createRealtimeTransport(options = {}) {
         }
 
         ws = socket
+        syncTimeout = globalThis.setTimeout(() => {
+            if (ws === socket) startEventSourceFallback('战斗握手超时，正在重新连接。')
+        }, 8000)
         socket.binaryType = 'arraybuffer'
         socket.onopen = () => {
             if (ws !== socket) {
@@ -396,11 +446,12 @@ export function createRealtimeTransport(options = {}) {
                     const match = /^boss-part:([0-4])-([0-4])$/.exec(slug)
                     if (!match || !bossId || !roomId || roomId === 'hall') return false
                     const slotPlusOne = 1 + Number(match[1]) + Number(match[2]) * 5
-                    for (const [id, slot] of pendingCommands) {
-                        if (slot === slotPlusOne) pendingCommands.delete(id)
+                    for (const command of pendingCommands.values()) {
+                        if (command.slug === slug) return false
                     }
-                    const commandId = createCommandId()
-                    pendingCommands.set(commandId, slotPlusOne)
+                    const commandId = `${serverClock + Math.floor(performance.now() - snapshotTick)}.${createCommandId()}`
+                    pendingCommands.set(commandId, {slug, deadline: performance.now() + 5000})
+                    armAckTimeout()
                     ws.send(encodeRealtimeClickRequest({slotPlusOne, comboCount, commandId, roomId, bossId}))
                 } else {
                     ws.send(encodeRealtimeClickRequest({slug, comboCount}))

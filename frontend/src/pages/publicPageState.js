@@ -1911,7 +1911,7 @@ function applyClickResult(payload) {
         },
         payload,
     )
-    nextClickState.boss = applyBossPartStateDeltas(nextClickState.boss, payload.partStateDeltas)
+    nextClickState.boss = applyBossPartStateDeltas(nextClickState.boss, payload.partStateDeltas, bossStaticById.value[nextClickState.boss?.id])
     userStats.value = nextClickState.userStats
     boss.value = nextClickState.boss
     bossLeaderboard.value = nextClickState.bossLeaderboard
@@ -2201,7 +2201,7 @@ function cacheBossStaticPayload(payload) {
 function updateBossResourceState(previousBoss) {
     if (battle.session.value && (previousBoss?.status !== boss.value?.status || previousBoss?.id !== boss.value?.id) &&
         (boss.value?.status === 'defeated' || boss.value?.id !== battle.session.value.bossId)) {
-        void battle.refresh()
+        void battle.refresh(true)
     }
     if (bossResourceVersion(previousBoss) !== bossResourceVersion()) {
         void loadBossResources(true)
@@ -2239,7 +2239,11 @@ function applyBossDeltaState(payload) {
     if (!payload || typeof payload !== 'object') {
         return
     }
-    if (payload.roomId && payload.roomId !== currentRoomId.value) return
+    if (observeRoomChange(payload.roomId)) return
+    if (!payload.bossId && currentRoomId.value === 'hall') {
+        buttonTotalVotes.value = exactCounter(payload.totalVotes)
+        return
+    }
     const previousBoss = boss.value
     const result = applyBossDeltaMessage({
         bossStaticById: bossStaticById.value,
@@ -2320,8 +2324,11 @@ function ensureRealtimeTransport() {
                 syncing.value = false
             }
         },
-        onTransportError(message) {
-            clearPendingClicks()
+        onTransportError(message, code, key) {
+            clearPendingClicks(key)
+            if (code === 'BATTLE_LOCKED' || code === 'ROOM_NOT_JOINABLE' || code === 'ROOM_GENERATION_CONFLICT') {
+                void battle.refresh()
+            }
             if (message) {
                 errorMessage.value = message
             }
@@ -2770,6 +2777,8 @@ async function joinRoom(roomId) {
 
     const request = ++roomRequest
     roomSwitching.value = true
+    // 已经确认在大厅才可走到这里。即使入房和状态查询同时超时，也应等权威确认后再解锁。
+    battle.reset()
     roomError.value = ''
     try {
         const response = await fetch('/api/rooms/join', {
@@ -2800,7 +2809,7 @@ async function joinRoom(roomId) {
         if (request !== roomRequest) return {ok: false}
         roomSwitching.value = false
         roomError.value = error.message || '入房结果未确认，正在重新同步。'
-        await battle.refresh()
+        await battle.refresh(true)
         if (currentRoomId.value === targetRoomId) {
             if (!realtimeTransport) connectRealtime()
             roomError.value = ''
@@ -3181,6 +3190,7 @@ function registerPublicPageLifecycle() {
     const handleVisibilityChange = () => {
         if (document.visibilityState === 'visible' && nickname.value) {
             void battle.refresh()
+            if (battle.session.value) realtimeTransport?.requestSync()
             void loadPlayerProfile().catch((error) => {
                 errorMessage.value = error.message || '资料加载失败，请稍后重试。'
             })

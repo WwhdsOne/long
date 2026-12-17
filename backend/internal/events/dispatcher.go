@@ -2,8 +2,11 @@ package events
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
+
+	"github.com/bytedance/sonic"
 
 	"long/internal/core"
 )
@@ -15,6 +18,7 @@ type Dispatcher struct {
 	debounceMs int
 
 	mu                sync.Mutex
+	broadcastMu       sync.Mutex
 	publicDirty       bool
 	publicMeta        bool
 	publicRoomState   bool
@@ -45,7 +49,11 @@ func (d *Dispatcher) HandleChange(ctx context.Context, change core.StateChange) 
 		d.schedulePublicFlush(change)
 	}
 
-	targetNicknames := userTargetsForChange(change, d.hub.ActiveNicknames())
+	var active []string
+	if change.BroadcastUserAll {
+		active = d.hub.ActiveNicknames()
+	}
+	targetNicknames := userTargetsForChange(change, active)
 	if len(targetNicknames) == 0 {
 		return nil
 	}
@@ -66,44 +74,38 @@ func (d *Dispatcher) HandleChange(ctx context.Context, change core.StateChange) 
 
 func (d *Dispatcher) schedulePublicFlush(change core.StateChange) {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.publicDirty = true
 	d.publicMeta = d.publicMeta || shouldBroadcastPublicMeta(change.Type)
 	d.publicRoomState = d.publicRoomState || shouldBroadcastRoomState(change)
-
-	window := time.Duration(d.debounceMs) * time.Millisecond
-	now := time.Now()
-	if d.lastPublicFlushAt.IsZero() || now.Sub(d.lastPublicFlushAt) >= window {
-		d.lastPublicFlushAt = now
-		d.mu.Unlock()
-		go d.flushPublic()
-		return
-	}
-
 	if d.publicTimer == nil {
-		delay := window - now.Sub(d.lastPublicFlushAt)
-		d.publicTimer = time.AfterFunc(delay, d.flushPublic)
+		d.scheduleLocked()
 	}
-	d.mu.Unlock()
+}
+
+func (d *Dispatcher) scheduleLocked() {
+	delay := time.Duration(d.debounceMs)*time.Millisecond - time.Since(d.lastPublicFlushAt)
+	d.publicTimer = time.AfterFunc(max(delay, 0), d.flushPublic)
 }
 
 func (d *Dispatcher) flushPublic() {
 	d.mu.Lock()
-	if !d.publicDirty {
-		d.publicTimer = nil
-		d.mu.Unlock()
-		return
-	}
 	d.publicDirty = false
 	includeMeta := d.publicMeta
 	d.publicMeta = false
 	includeRoomState := d.publicRoomState
 	d.publicRoomState = false
-	d.publicTimer = nil
 	d.lastPublicFlushAt = time.Now()
 	d.mu.Unlock()
 
-	ctx := context.Background()
-	_ = d.broadcastPublic(ctx, includeMeta, includeRoomState, false)
+	// 慢查询期间继续合并变更，避免每个限流窗口创建一个排队的广播协程。
+	_ = d.broadcastPublic(context.Background(), includeMeta, includeRoomState, false)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.publicTimer = nil
+	if d.publicDirty {
+		d.scheduleLocked()
+	}
 }
 
 // BroadcastLeaderboard 主动广播一份带点击总榜的公共态。
@@ -115,70 +117,131 @@ func (d *Dispatcher) BroadcastLeaderboard(ctx context.Context) error {
 	return d.broadcastPublic(ctx, true, true, true)
 }
 
-func (d *Dispatcher) broadcastPublic(ctx context.Context, includeMeta bool, includeRoomState bool, includeLeaderboard bool) error {
+type roomSnapshotReader interface {
+	ResolvePlayerRooms(context.Context, []string) (map[string]string, error)
+	GetBroadcastRoomSnapshots(context.Context, []string, core.Snapshot, bool) (map[string]core.Snapshot, error)
+}
+
+type roomAudience struct {
+	snapshot core.Snapshot
+	names    []string
+	json     bool
+}
+
+func (d *Dispatcher) broadcastPublic(ctx context.Context, includeMeta, includeRoomState, includeLeaderboard bool) error {
+	// 串行生成同一批房间的版本，避免慢查询的旧快照覆盖已经发布的基准。
+	d.broadcastMu.Lock()
+	defer d.broadcastMu.Unlock()
+	names, needsJSON := d.hub.targets()
 	snapshot, err := d.cache.RefreshSnapshot(ctx)
 	if err != nil {
 		return err
 	}
-	if snapshot.Boss != nil {
+	if snapshot.Boss != nil && (includeRoomState || includeLeaderboard) {
 		_, _ = d.cache.RefreshBossResources(ctx)
 	}
-	snapshotByKey := make(map[string]core.Snapshot)
-	versionByKey := make(map[string]int64)
-	cacheSnapshot := func(candidate core.Snapshot) (core.Snapshot, int64) {
-		key := publicSnapshotReuseKey(candidate)
-		if cached, ok := snapshotByKey[key]; ok {
-			return cached, versionByKey[key]
-		}
-		version := d.hub.AdvanceBossVersion(candidate)
-		snapshotByKey[key] = candidate
-		versionByKey[key] = version
-		return candidate, version
-	}
 
-	snapshot, snapshotVersion := cacheSnapshot(snapshot)
-	if err := d.hub.BroadcastPublicWithVersion(snapshot, snapshotVersion); err != nil {
-		return err
+	groups := make(map[string]*roomAudience)
+	add := func(name string, roomID string) *roomAudience {
+		group := groups[roomID]
+		if group == nil {
+			group = &roomAudience{}
+			groups[roomID] = group
+		}
+		group.names = append(group.names, name)
+		group.json = group.json || needsJSON[name]
+		return group
 	}
-	if includeMeta {
-		if err := d.hub.BroadcastPublicMeta(snapshot, includeLeaderboard); err != nil {
-			return err
+	add("", snapshot.RoomID).snapshot = snapshot
+	var broadcastErr error
+	if reader, ok := d.cache.reader.(roomSnapshotReader); ok && len(names) > 0 {
+		byName, err := reader.ResolvePlayerRooms(ctx, names)
+		broadcastErr = err
+		var rooms []string
+		for _, name := range names {
+			roomID := byName[name]
+			if roomID == "" {
+				continue
+			}
+			if groups[roomID] == nil {
+				rooms = append(rooms, roomID)
+			}
+			add(name, roomID)
+		}
+		if len(rooms) > 0 {
+			states, err := reader.GetBroadcastRoomSnapshots(ctx, rooms, snapshot, includeMeta)
+			if err != nil {
+				broadcastErr = errors.Join(broadcastErr, err)
+			}
+			for _, roomID := range rooms {
+				if state, ok := states[roomID]; ok && state.RoomID == roomID {
+					groups[roomID].snapshot = state
+				} else {
+					delete(groups, roomID)
+				}
+			}
+		}
+	} else {
+		for _, name := range names {
+			state, err := d.cache.GetSnapshotForNickname(ctx, name)
+			if err != nil {
+				broadcastErr = errors.Join(broadcastErr, err)
+				continue
+			}
+			add(name, state.RoomID).snapshot = state
 		}
 	}
+	for _, group := range groups {
+		if err := d.broadcastRoom(ctx, group, includeMeta, includeLeaderboard); err != nil {
+			broadcastErr = errors.Join(broadcastErr, err)
+		}
+	}
+	if includeRoomState {
+		for _, name := range names {
+			rooms, err := d.cache.ListRooms(ctx, name)
+			if err == nil {
+				err = d.hub.BroadcastRoomState(name, rooms)
+			}
+			if err != nil {
+				broadcastErr = errors.Join(broadcastErr, err)
+			}
+		}
+	}
+	return broadcastErr
+}
 
-	for _, nickname := range d.hub.ActiveNicknames() {
-		snapshot, err := d.cache.GetSnapshotForNickname(ctx, nickname)
+func (d *Dispatcher) broadcastRoom(ctx context.Context, group *roomAudience, includeMeta, includeLeaderboard bool) error {
+	snapshot := group.snapshot
+	var epoch int64
+	if provider, ok := d.cache.reader.(interface {
+		RoomEpoch(context.Context, string) uint64
+	}); ok {
+		epoch = int64(provider.RoomEpoch(ctx, snapshot.RoomID))
+	}
+	frame := d.hub.combatFrame(snapshot, epoch)
+	state := ServerEvent{Name: PublicStateEventName, Combat: frame, frames: &sharedFrames{}}
+	if group.json {
+		raw, err := sonic.Marshal(d.hub.buildPublicStatePayloadWithVersion(snapshot, frame.BossVersion))
 		if err != nil {
 			return err
 		}
-		snapshot, snapshotVersion := cacheSnapshot(snapshot)
-		if err := d.hub.BroadcastPublicToWithVersion(nickname, snapshot, snapshotVersion); err != nil {
+		state.Payload = raw
+	}
+	var meta ServerEvent
+	if includeMeta {
+		raw, err := sonic.Marshal(buildPublicMetaPayload(snapshot, includeLeaderboard))
+		if err != nil {
 			return err
 		}
+		meta = ServerEvent{Name: PublicMetaEventName, Payload: raw, frames: &sharedFrames{}}
+	}
+	for _, name := range group.names {
+		d.hub.sendTo(name, state)
 		if includeMeta {
-			if err := d.hub.BroadcastPublicMetaTo(nickname, snapshot, includeLeaderboard); err != nil {
-				return err
-			}
-		}
-		if includeRoomState {
-			rooms, err := d.cache.ListRooms(ctx, nickname)
-			if err != nil {
-				return err
-			}
-			if err := d.hub.BroadcastRoomState(nickname, rooms); err != nil {
-				return err
-			}
+			d.hub.sendTo(name, meta)
 		}
 	}
 	return nil
-}
-
-func publicSnapshotReuseKey(snapshot core.Snapshot) string {
-	bossID := ""
-	if snapshot.Boss != nil {
-		bossID = snapshot.Boss.ID
-	}
-	return snapshot.RoomID + "\n" + bossID
 }
 
 func affectsPublicState(changeType core.StateChangeType) bool {

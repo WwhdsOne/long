@@ -64,6 +64,18 @@ describe('公共页战斗锁', () => {
         expect(state.battle.session.value).toEqual(session)
     })
 
+    it('入房和会话查询都超时时持续锁定配置，直至确认仍在大厅', async () => {
+        fetch.mockRejectedValueOnce(new Error('入房超时')).mockRejectedValueOnce(new Error('状态超时'))
+            .mockResolvedValueOnce(Response.json({currentRoomId: 'hall', session: null, serverTime: Date.now()}))
+        await state.joinRoom('2')
+        expect(state.battleLocked.value).toBe(true)
+        expect((await state.claimTask('task1')).ok).toBe(false)
+        expect((await state.joinRoom('3')).ok).toBe(false)
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(state.battleLocked.value).toBe(false)
+        expect(fetch.mock.calls.map(args => args[0])).toEqual(['/api/rooms/join', '/api/rooms/session', '/api/rooms/session'])
+    })
+
     it('入房请求超时后只核对账号的会话，不重复发起加入', async () => {
         fetch.mockRejectedValueOnce(new Error('网络异常'))
             .mockResolvedValueOnce(Response.json({currentRoomId: '2', session, serverTime: Date.now()}))

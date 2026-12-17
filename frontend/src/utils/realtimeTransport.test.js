@@ -310,6 +310,20 @@ describe('realtimeTransport', () => {
         })
     })
 
+    it('击碎首格时补齐回执省略的坐标和剩余血量，保留大整数', () => {
+        const bytes = realtime.ClickAck.encode(realtime.ClickAck.fromObject({
+            partStateDeltas: [{beforeHp: '9007199254740993', damage: '9007199254740993'}],
+            talentEvents: [{talentId: 'a'}],
+            userDelta: {},
+        })).finish()
+        expect(decodeRealtimeBinaryMessage(Uint8Array.from([2, ...bytes])).payload).toEqual({
+            critical: false,
+            partStateDeltas: [{x: 0, y: 0, damage: '9007199254740993', beforeHp: '9007199254740993', afterHp: 0, partType: ''}],
+            talentEvents: [{talentId: 'a', partX: 0, partY: 0, extraDamage: 0}],
+            userDelta: {gold: 0, stones: 0, talentPoints: 0},
+        })
+    })
+
     it('boss_delta 的 0 坐标部位不会在二进制解码时丢失 x/y', () => {
         const encoded = realtime.BossDelta.encode(realtime.BossDelta.create({
             totalVotes: 10,
@@ -696,19 +710,85 @@ describe('战斗增量 V2', () => {
         expect(socket.url).toBe('wss://example.test/api/ws?lang=zh&combat=v2')
         expect(transport.sendClick('boss-part:1-2', 3)).toBe(true)
         expect(decodeRealtimeBinaryMessage(socket.sent.at(-1)).payload).toEqual({slug: 'boss-part:1-2', comboCount: 3})
-        socket.emitMessage({type: 'snapshot', combatV2: true, public: {roomId: '2', bossId: 'b'}})
+        socket.emitMessage({type: 'snapshot', combatV2: true, serverTime: 1799000000000, public: {roomId: '2', bossId: 'b'}})
         expect(transport.sendClick('boss-part:5-0', 3, {roomId: '2', bossId: 'b'})).toBe(false)
         expect(transport.sendClick('boss-part:1-2', 3, {roomId: '2', bossId: 'b'})).toBe(true)
         const request = decodeRealtimeBinaryMessage(socket.sent.at(-1)).payload
         expect(request).toEqual({
-            slotPlusOne: 12, comboCount: 3, roomId: '2', bossId: 'b', commandId: expect.stringMatching(/^[a-f0-9-]{32,36}$/),
+            slotPlusOne: 12, comboCount: 3, roomId: '2', bossId: 'b', commandId: expect.stringMatching(/^179900000\d{4}\.[a-f0-9-]{32,36}$/),
         })
-        const ack = (commandId) => socket.emitBinary(Uint8Array.from([2, ...realtime.ClickAck.encode({commandId}).finish()]))
+        const ack = (commandId) => socket.emitBinary(Uint8Array.from([2, ...realtime.ClickAck.encode(
+            realtime.ClickAck.fromObject({commandId, clickCount: '9007199254740993'}),
+        ).finish()]))
         ack('expired')
         ack(request.commandId)
         ack(request.commandId)
         expect(onClickAck).toHaveBeenCalledTimes(1)
+        expect(onClickAck.mock.calls[0][0].clickCount).toBe('9007199254740993')
         transport.close()
+    })
+
+    it('单次攻击出错不会抹去其余回执，超时仅同步状态且不自动补打', () => {
+        vi.useFakeTimers()
+        const socket = new FakeWebSocket()
+        const onTransportError = vi.fn()
+        const onClickAck = vi.fn()
+        const transport = createRealtimeTransport({createWebSocket: () => socket, onTransportError, onClickAck})
+        try {
+            transport.connect()
+            socket.emitOpen()
+            socket.emitMessage({type: 'snapshot', combatV2: true, serverTime: 1799000000000})
+            const attack = (x) => {
+                expect(transport.sendClick(`boss-part:${x}-1`, 3, {roomId: '2', bossId: 'b'})).toBe(true)
+                return decodeRealtimeBinaryMessage(socket.sent.at(-1)).payload.commandId
+            }
+            const first = attack(1)
+            vi.advanceTimersByTime(1000)
+            const second = attack(2)
+            const third = attack(3)
+            socket.emitMessage({type: 'error', code: 'BATTLE_LOCKED', commandId: first, message: '战斗已结束'})
+            expect(onTransportError).toHaveBeenCalledWith('战斗已结束', 'BATTLE_LOCKED', 'boss-part:1-1')
+            socket.emitMessage({type: 'click_ack', payload: {commandId: second}})
+            expect(onClickAck).toHaveBeenCalledTimes(1)
+            vi.advanceTimersByTime(4999)
+            expect(socket.sent).toHaveLength(4)
+            vi.advanceTimersByTime(1)
+            expect(socket.sent.slice(4)).toEqual([JSON.stringify({type: 'sync_request'})])
+            socket.emitMessage({type: 'click_ack', payload: {commandId: third}})
+            socket.emitMessage({type: 'snapshot', combatV2: true})
+            vi.advanceTimersByTime(8000)
+            expect(onClickAck).toHaveBeenCalledTimes(1)
+            expect(socket.sent).toHaveLength(5)
+            expect(socket.closed).toBe(false)
+        } finally {
+            transport.close()
+            vi.useRealTimers()
+        }
+    })
+
+    it('握手超时保留 SSE，重连并完成同步后旧定时器不得关闭新连接', () => {
+        vi.useFakeTimers()
+        const sockets = [new FakeWebSocket(), new FakeWebSocket()]
+        const source = new FakeEventSource()
+        const [first, second] = sockets
+        const transport = createRealtimeTransport({createWebSocket: () => sockets.shift(), createEventSource: () => source})
+        try {
+            transport.connect()
+            first.emitOpen()
+            vi.advanceTimersByTime(8000)
+            expect(first.closed).toBe(true)
+            expect(source.closed).toBe(false)
+            vi.advanceTimersByTime(1500)
+            second.emitOpen()
+            expect(transport.requestSync()).toBe(true)
+            second.emitMessage({type: 'snapshot', combatV2: true})
+            expect(source.closed).toBe(true)
+            vi.advanceTimersByTime(8000)
+            expect(second.closed).toBe(false)
+        } finally {
+            transport.close()
+            vi.useRealTimers()
+        }
     })
 
     it('坏帧合并补包请求，等待期间不补打，恢复后可以接收有效帧', () => {

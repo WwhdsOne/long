@@ -26,6 +26,7 @@ message ClickAck {
   UserDeltaPatch user_delta = 10;
   ButtonRef button = 11;
   string command_id = 12;
+  int64 click_count = 13;
 }
 
 message UserDeltaPatch {

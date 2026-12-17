@@ -25,6 +25,7 @@ type clickRequestContext struct {
 	AuthenticatorEnabled  bool
 	ClientID              string
 	ComboCount            int64
+	RoomClick             *core.RoomClick
 }
 
 func (e *apiResponseError) writeTo(c *app.RequestContext) {
@@ -142,6 +143,16 @@ func shouldSkipClickRateLimit(authenticatorEnabled bool, nickname string, nickna
 
 func clickRequestError(err error) *apiResponseError {
 	switch {
+	case errors.Is(err, core.ErrBattleLocked):
+		return &apiResponseError{Status: consts.StatusConflict, Code: "BATTLE_LOCKED", Message: "当前战斗已锁定，请同步房间状态。"}
+	case errors.Is(err, core.ErrRoomCommandConflict):
+		return &apiResponseError{Status: consts.StatusConflict, Code: "ROOM_COMMAND_CONFLICT", Message: "攻击命令已失效或与原命令冲突。"}
+	case errors.Is(err, core.ErrRoomGenerationConflict):
+		return &apiResponseError{Status: consts.StatusConflict, Code: "ROOM_GENERATION_CONFLICT", Message: "战斗服务已切换，正在重新同步。"}
+	case errors.Is(err, core.ErrRoomStartFailed):
+		return &apiResponseError{Status: consts.StatusServiceUnavailable, Code: "ROOM_START_FAILED", Message: "战斗服务尚未就绪，正在同步战况。"}
+	case errors.Is(err, core.ErrRoomNotJoinable), errors.Is(err, core.ErrRoomNotFound):
+		return &apiResponseError{Status: consts.StatusConflict, Code: "ROOM_NOT_JOINABLE", Message: "房间或 Boss 已变化，请同步战况。"}
 	case errors.Is(err, core.ErrBossPartNotFound):
 		return &apiResponseError{
 			Status:  consts.StatusNotFound,
@@ -176,7 +187,7 @@ func clickRequestError(err error) *apiResponseError {
 		return &apiResponseError{
 			Status:  consts.StatusInternalServerError,
 			Code:    "INCREMENT_FAILED",
-			Message: "点击失败，请稍后重试。",
+			Message: "点击结果未确认，请先同步战况。",
 		}
 	}
 }
@@ -194,7 +205,19 @@ func executeButtonClick(ctx context.Context, options Options, request clickReque
 		}
 	}
 
-	result, err := options.Store.ClickButton(ctx, request.Slug, nickname, request.ComboCount)
+	var result core.ClickResult
+	var err error
+	if request.RoomClick != nil {
+		store, ok := options.Store.(interface {
+			ClickRoomButton(context.Context, string, string, core.RoomClick) (core.ClickResult, error)
+		})
+		if !ok {
+			return "", core.ClickResult{}, clickRequestError(core.ErrRoomStartFailed)
+		}
+		result, err = store.ClickRoomButton(ctx, request.Slug, nickname, *request.RoomClick)
+	} else {
+		result, err = options.Store.ClickButton(ctx, request.Slug, nickname, request.ComboCount)
+	}
 	if err != nil {
 		return "", core.ClickResult{}, clickRequestError(err)
 	}

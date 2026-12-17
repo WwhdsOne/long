@@ -17,6 +17,9 @@ export function mergeClickFallbackState(currentState, payload) {
     if ('userStats' in payload) {
         nextState.userStats = payload.userStats ?? null
     }
+    if ('clickCount' in payload) {
+        nextState.userStats = {...nextState.userStats, clickCount: exactCounter(payload.clickCount)}
+    }
     if ('boss' in payload) {
         nextState.boss = mergeBossState(nextState.boss, payload.boss)
     }

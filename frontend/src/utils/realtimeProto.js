@@ -77,14 +77,28 @@ function normalizeBossPartsFromMessage(payload, message) {
     return payload
 }
 
-function normalizePartStateDeltasFromMessage(payload, message) {
+function clickAck(message) {
+    // 一次转换，补回 proto3 省略的零值。击碎部位的 afterHp 与第一格的 x、y 均可为 0。
+    const payload = toPlain(realtime.ClickAck, message)
     payload.critical ??= false
-    if (!payload || !message?.partStateDeltas) {
-        return payload
+    for (const delta of payload.partStateDeltas) {
+        delta.x ??= 0
+        delta.y ??= 0
+        delta.damage ??= 0
+        delta.beforeHp ??= 0
+        delta.afterHp ??= 0
+        delta.partType ??= ''
     }
-    payload.partStateDeltas = message.partStateDeltas.map((delta) => (
-        toPlain(realtime.BossPartStateDelta, delta, nestedDecodeOptions)
-    ))
+    for (const event of payload.talentEvents) {
+        event.partX ??= 0
+        event.partY ??= 0
+        event.extraDamage ??= 0
+    }
+    if (payload.userDelta) {
+        payload.userDelta.gold ??= 0
+        payload.userDelta.stones ??= 0
+        payload.userDelta.talentPoints ??= 0
+    }
     return payload
 }
 
@@ -170,16 +184,8 @@ export function decodeRealtimeBinaryMessage(frame) {
                 type: 'click_request',
                 payload: {comboCount: 0, ...toPlain(realtime.ClickRequest, realtime.ClickRequest.decode(body))},
             }
-        case realtimeBinaryType.clickAck: {
-            const message = realtime.ClickAck.decode(body)
-            return {
-                type: 'click_ack',
-                payload: normalizePartStateDeltasFromMessage(
-                    toPlain(realtime.ClickAck, message),
-                    message,
-                ),
-            }
-        }
+        case realtimeBinaryType.clickAck:
+            return {type: 'click_ack', payload: clickAck(realtime.ClickAck.decode(body))}
         case realtimeBinaryType.publicDelta: {
             const message = realtime.PublicDelta.decode(body)
             return {

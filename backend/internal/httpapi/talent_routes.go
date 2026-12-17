@@ -196,6 +196,8 @@ func defsToMap(defs []core.TalentDef) []map[string]any {
 
 func talentErrorStatus(err error) int {
 	switch {
+	case errors.Is(err, core.ErrBattleLocked):
+		return consts.StatusConflict
 	case errors.Is(err, core.ErrTalentNotFound):
 		return consts.StatusNotFound
 	case errors.Is(err, core.ErrTalentPointsInsufficient),
@@ -213,6 +215,8 @@ func talentErrorStatus(err error) int {
 
 func talentErrorCode(err error) string {
 	switch {
+	case errors.Is(err, core.ErrBattleLocked):
+		return "BATTLE_LOCKED"
 	case errors.Is(err, core.ErrTalentPointsInsufficient):
 		return "TALENT_POINTS_INSUFFICIENT"
 	case errors.Is(err, core.ErrTalentInvalidCost):
@@ -236,6 +240,8 @@ func talentErrorCode(err error) string {
 
 func talentErrorMessage(err error) string {
 	switch {
+	case errors.Is(err, core.ErrBattleLocked):
+		return "战斗中不能调整天赋，请先完成本场战斗并退出房间。"
 	case errors.Is(err, core.ErrTalentPointsInsufficient):
 		return "天赋点不足，无法学习该节点。"
 	case errors.Is(err, core.ErrTalentInvalidCost):

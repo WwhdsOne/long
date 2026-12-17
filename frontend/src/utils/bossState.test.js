@@ -186,6 +186,24 @@ describe('mergeBossState', () => {
 })
 
 describe('applyBossPartStateDeltas', () => {
+    it('同格连击依次合并，重复回执原样返回，其他格子保持引用', () => {
+        const boss = {
+            id: 'a', status: 'active', currentHp: '9007199254740998',
+            parts: [{x: 2, y: 3, currentHp: '5', alive: true}, {x: 0, y: 0, currentHp: '9007199254740993', alive: true}],
+        }
+        const layout = {parts: boss.parts}
+        const deltas = [
+            {x: 0, y: 0, beforeHp: '9007199254740993', afterHp: 12},
+            {x: 0, y: 0, beforeHp: 12, afterHp: 0},
+        ]
+        const updated = applyBossPartStateDeltas(boss, deltas, layout)
+        expect(updated.parts[1]).toMatchObject({currentHp: '0', alive: false})
+        expect(updated.currentHp).toBe('5')
+        expect(updated.parts[0]).toBe(boss.parts[0])
+        expect(boss.parts[1].currentHp).toBe('9007199254740993')
+        expect(applyBossPartStateDeltas(updated, deltas, layout)).toBe(updated)
+    })
+
     it('click_ack 的部位增量会同步部位血量和 Boss 总血量', () => {
         const current = {
             id: 'boss-1',

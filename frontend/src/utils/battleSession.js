@@ -52,7 +52,7 @@ export function createBattleSession({nickname, cycleEnabled, onChange}) {
             tickTimer = setTimeout(tick, Math.ceil(remaining % 1000) || 1000)
         } else {
             // 到期只核实结果，不能在本地解除战斗锁或开启下一场。
-            void refresh()
+            void refresh(true)
         }
     }
 
@@ -98,8 +98,9 @@ export function createBattleSession({nickname, cycleEnabled, onChange}) {
         return true
     }
 
-    async function refresh() {
-        if (!nickname.value || loading || pending.value) return
+    async function refresh(stateChanged = false) {
+        // 刚击杀或窗口到期时，先前发出的查询可能仍是旧场次，直接用新查询取代。
+        if (!nickname.value || (loading && !stateChanged) || pending.value) return
         clearTimeout(pollTimer)
         loading = true
         const token = ++request

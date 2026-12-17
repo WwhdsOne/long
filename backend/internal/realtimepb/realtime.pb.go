@@ -119,6 +119,7 @@ type ClickAck struct {
 	UserDelta            *UserDeltaPatch        `protobuf:"bytes,10,opt,name=user_delta,json=userDelta,proto3" json:"user_delta,omitempty"`
 	Button               *ButtonRef             `protobuf:"bytes,11,opt,name=button,proto3" json:"button,omitempty"`
 	CommandId            string                 `protobuf:"bytes,12,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
+	ClickCount           int64                  `protobuf:"varint,13,opt,name=click_count,json=clickCount,proto3" json:"click_count,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -235,6 +236,13 @@ func (x *ClickAck) GetCommandId() string {
 		return x.CommandId
 	}
 	return ""
+}
+
+func (x *ClickAck) GetClickCount() int64 {
+	if x != nil {
+		return x.ClickCount
+	}
+	return 0
 }
 
 type UserDeltaPatch struct {
@@ -3163,7 +3171,7 @@ const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"\n" +
 	"command_id\x18\x04 \x01(\tR\tcommandId\x12\x17\n" +
 	"\aboss_id\x18\x05 \x01(\tR\x06bossId\x12\x17\n" +
-	"\aroom_id\x18\x06 \x01(\tR\x06roomId\"\xb9\x04\n" +
+	"\aroom_id\x18\x06 \x01(\tR\x06roomId\"\xda\x04\n" +
 	"\bClickAck\x12\x14\n" +
 	"\x05delta\x18\x01 \x01(\x03R\x05delta\x12\x1a\n" +
 	"\bcritical\x18\x02 \x01(\bR\bcritical\x12\x1f\n" +
@@ -3181,7 +3189,9 @@ const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	" \x01(\v2\x18.realtime.UserDeltaPatchR\tuserDelta\x12+\n" +
 	"\x06button\x18\v \x01(\v2\x13.realtime.ButtonRefR\x06button\x12\x1d\n" +
 	"\n" +
-	"command_id\x18\f \x01(\tR\tcommandId\"g\n" +
+	"command_id\x18\f \x01(\tR\tcommandId\x12\x1f\n" +
+	"\vclick_count\x18\r \x01(\x03R\n" +
+	"clickCount\"g\n" +
 	"\x0eUserDeltaPatch\x12\x12\n" +
 	"\x04gold\x18\x01 \x01(\x03R\x04gold\x12\x16\n" +
 	"\x06stones\x18\x02 \x01(\x03R\x06stones\x12#\n" +

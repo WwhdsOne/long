@@ -62,7 +62,7 @@ func registerRoomRoutes(router route.IRouter, options Options) {
 			writeJSON(c, consts.StatusInternalServerError, map[string]string{"error": "ROOM_LIST_FAILED"})
 			return
 		}
-		writeJSON(c, consts.StatusOK, rooms)
+		writeBattleJSON(c, rooms)
 	})
 
 	router.POST("/api/rooms/join", func(ctx context.Context, c *app.RequestContext) {
@@ -89,7 +89,7 @@ func registerRoomRoutes(router route.IRouter, options Options) {
 			RoomID:           result.CurrentRoomID,
 			BroadcastUserAll: true,
 		})
-		writeJSON(c, consts.StatusOK, result)
+		writeBattleJSON(c, result)
 	})
 
 	sessions, ok := store.(roomSessionStore)

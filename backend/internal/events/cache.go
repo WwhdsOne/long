@@ -12,7 +12,7 @@ type realtimeUserStateReader interface {
 	GetRealtimeUserState(context.Context, string) (core.UserState, error)
 }
 
-// Cache 在进程内缓存公共快照与个人态，避免每次推送都回源 Redis 聚合。
+// Cache 在进程内缓存公共快照。个人态按需加载，避免永久保留已离线玩家的档案。
 type Cache struct {
 	reader             StateReader
 	mu                 sync.RWMutex
@@ -20,15 +20,11 @@ type Cache struct {
 	snapshotReady      bool
 	bossResources      core.BossResources
 	bossResourcesReady bool
-	users              map[string]core.UserState
 }
 
 // NewCache 创建一个可作为只读视图使用的状态缓存。
 func NewCache(reader StateReader) *Cache {
-	return &Cache{
-		reader: reader,
-		users:  make(map[string]core.UserState),
-	}
+	return &Cache{reader: reader}
 }
 
 // GetSnapshot 返回缓存中的公共快照；未命中时回源加载。
@@ -123,7 +119,7 @@ func (c *Cache) RefreshBossResources(ctx context.Context) (core.BossResources, e
 	return resources, nil
 }
 
-// GetUserState 返回指定昵称的个人态；未命中时回源加载。
+// GetUserState 返回指定昵称的最新个人态。
 func (c *Cache) GetUserState(ctx context.Context, nickname string) (core.UserState, error) {
 	normalizedNickname := strings.TrimSpace(nickname)
 	if normalizedNickname == "" {
@@ -139,32 +135,10 @@ func (c *Cache) RefreshUser(ctx context.Context, nickname string) (core.UserStat
 
 func (c *Cache) refreshUser(ctx context.Context, nickname string, includeProfile bool) (core.UserState, error) {
 	normalizedNickname := strings.TrimSpace(nickname)
-	var (
-		userState core.UserState
-		err       error
-	)
-	if includeProfile {
-		userState, err = c.reader.GetUserState(ctx, normalizedNickname)
-	} else if realtimeReader, ok := c.reader.(realtimeUserStateReader); ok {
-		userState, err = realtimeReader.GetRealtimeUserState(ctx, normalizedNickname)
-	} else {
-		userState, err = c.reader.GetUserState(ctx, normalizedNickname)
+	if realtimeReader, ok := c.reader.(realtimeUserStateReader); ok && !includeProfile {
+		return realtimeReader.GetRealtimeUserState(ctx, normalizedNickname)
 	}
-	if err != nil {
-		return core.UserState{}, err
-	}
-	if normalizedNickname == "" {
-		return userState, nil
-	}
-	if !includeProfile {
-		return userState, nil
-	}
-
-	c.mu.Lock()
-	c.users[normalizedNickname] = userState
-	c.mu.Unlock()
-
-	return userState, nil
+	return c.reader.GetUserState(ctx, normalizedNickname)
 }
 
 // RefreshUsers 批量刷新多个昵称的个人态。

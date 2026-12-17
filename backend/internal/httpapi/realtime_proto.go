@@ -130,19 +130,15 @@ const (
 	realtimeBinaryTypeRoomState    byte = 5
 	realtimeBinaryTypePublicMeta   byte = 6
 	realtimeBinaryTypeBossDelta    byte = 7
+	realtimeBinaryTypeBossDeltaV2  byte = 8
 )
 
 var errRealtimeBinaryFrameInvalid = errors.New("invalid realtime binary frame")
 
 func packRealtimeBinaryMessage(messageType byte, message proto.Message) ([]byte, error) {
-	body, err := proto.Marshal(message)
-	if err != nil {
-		return nil, err
-	}
-	frame := make([]byte, 1+len(body))
+	frame := make([]byte, 1, 1+proto.Size(message))
 	frame[0] = messageType
-	copy(frame[1:], body)
-	return frame, nil
+	return proto.MarshalOptions{}.MarshalAppend(frame, message)
 }
 
 func unpackRealtimeBinaryMessage(frame []byte, messageType byte, message proto.Message) error {
@@ -162,6 +158,8 @@ func decodeRealtimeBinaryClickRequest(frame []byte) (*realtimepb.ClickRequest, e
 
 func encodeRealtimeBinaryClickAck(payload realtimeClickAckPayload) ([]byte, error) {
 	return packRealtimeBinaryMessage(realtimeBinaryTypeClickAck, &realtimepb.ClickAck{
+		ClickCount:           payload.ClickCount,
+		CommandId:            payload.CommandID,
 		Delta:                payload.Delta,
 		Critical:             payload.Critical,
 		BossDamage:           payload.BossDamage,

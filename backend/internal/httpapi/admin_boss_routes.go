@@ -192,6 +192,9 @@ func registerAdminBossRoutes(router route.IRouter, options Options) {
 			boss, err = options.Store.ActivateBoss(ctx, upsert)
 		}
 		if err != nil {
+			if writeBossRoomError(c, err) {
+				return
+			}
 			if errors.Is(err, core.ErrBossPartsRequired) {
 				writeJSON(c, consts.StatusBadRequest, map[string]string{
 					"error":   "BOSS_PARTS_REQUIRED",
@@ -249,6 +252,9 @@ func registerAdminBossRoutes(router route.IRouter, options Options) {
 			err = options.Store.DeactivateBoss(ctx)
 		}
 		if err != nil {
+			if writeBossRoomError(c, err) {
+				return
+			}
 			writeJSON(c, consts.StatusInternalServerError, map[string]string{"error": "BOSS_DEACTIVATE_FAILED"})
 			return
 		}
@@ -293,6 +299,9 @@ func registerAdminBossRoutes(router route.IRouter, options Options) {
 		}
 
 		if err := options.Store.SetBossLoot(ctx, body.BossID, body.Loot); err != nil {
+			if writeBossRoomError(c, err) {
+				return
+			}
 			writeJSON(c, consts.StatusInternalServerError, map[string]string{"error": "BOSS_LOOT_FAILED"})
 			return
 		}
@@ -387,6 +396,9 @@ func registerAdminBossRoutes(router route.IRouter, options Options) {
 		}
 
 		if err := options.Store.DeleteBossTemplate(ctx, c.Param("templateId")); err != nil {
+			if writeBossRoomError(c, err) {
+				return
+			}
 			writeJSON(c, consts.StatusInternalServerError, map[string]string{"error": "BOSS_POOL_DELETE_FAILED"})
 			return
 		}
@@ -441,6 +453,9 @@ func registerAdminBossRoutes(router route.IRouter, options Options) {
 			boss, err = options.Store.SetBossCycleEnabled(ctx, true)
 		}
 		if err != nil {
+			if writeBossRoomError(c, err) {
+				return
+			}
 			if errors.Is(err, core.ErrBossPoolEmpty) {
 				writeJSON(c, consts.StatusBadRequest, map[string]string{
 					"error":   "BOSS_POOL_EMPTY",
@@ -508,6 +523,9 @@ func registerAdminBossRoutes(router route.IRouter, options Options) {
 			queue, err = options.Store.SetBossCycleQueue(ctx, body.TemplateIDs)
 		}
 		if err != nil {
+			if writeBossRoomError(c, err) {
+				return
+			}
 			if errors.Is(err, core.ErrBossTemplateNotFound) {
 				writeJSON(c, consts.StatusBadRequest, map[string]string{
 					"error":   "BOSS_TEMPLATE_NOT_FOUND",
@@ -543,6 +561,9 @@ func registerAdminBossRoutes(router route.IRouter, options Options) {
 			boss, err = options.Store.SetBossCycleEnabled(ctx, false)
 		}
 		if err != nil {
+			if writeBossRoomError(c, err) {
+				return
+			}
 			writeJSON(c, consts.StatusInternalServerError, map[string]string{"error": "BOSS_CYCLE_DISABLE_FAILED"})
 			return
 		}
@@ -605,4 +626,12 @@ func roomIDFromBossOrRequest(boss *core.Boss, fallback string) string {
 		return strings.TrimSpace(boss.RoomID)
 	}
 	return strings.TrimSpace(fallback)
+}
+
+func writeBossRoomError(c *app.RequestContext, err error) bool {
+	if errors.Is(err, core.ErrBattleLocked) || errors.Is(err, core.ErrRoomNotFound) || errors.Is(err, core.ErrRoomNotJoinable) || errors.Is(err, core.ErrRoomGenerationConflict) {
+		writeRoomError(c, err, "BOSS_UPDATE_FAILED")
+		return true
+	}
+	return false
 }

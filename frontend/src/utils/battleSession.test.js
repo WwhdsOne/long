@@ -46,6 +46,21 @@ describe('战斗会话', () => {
         expect(vi.getTimerCount()).toBe(0)
     })
 
+    it('击杀通知取代尚未返回的战斗轮询，旧响应不能覆盖场间倒计时', async () => {
+        const battle = makeSession(active)
+        let respond
+        fetch.mockImplementationOnce(() => new Promise(resolve => { respond = resolve }))
+            .mockResolvedValueOnce(Response.json(view(windowState, start + 1200)))
+        const poll = battle.refresh()
+        await battle.refresh(true)
+        expect(battle.seconds.value).toBe(29)
+        respond(Response.json(view(active)))
+        await poll
+        expect(battle.session.value).toEqual(windowState)
+        expect(battle.seconds.value).toBe(29)
+        expect(battle.canExit.value).toBe(true)
+    })
+
     it('重连按服务端截止时间恢复，倒计时到零不擅自解锁或重开窗口', async () => {
         const battle = makeSession(windowState, start + 28450)
         expect(battle.seconds.value).toBe(2)

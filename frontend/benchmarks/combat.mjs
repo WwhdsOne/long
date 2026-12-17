@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {performance} from 'node:perf_hooks'
 import {realtime} from '../src/proto/realtime.js'
-import {applyBossDeltaMessage, buildBossStateFromSnapshot} from '../src/utils/bossState.js'
+import {applyBossDeltaMessage, applyBossPartStateDeltas, buildBossStateFromSnapshot} from '../src/utils/bossState.js'
 import {decodeRealtimeBinaryMessage, realtimeBinaryType} from '../src/utils/realtimeProto.js'
 
 // 每一轮都从同一份 320 版快照出发，分别比较整组变化和仅末格变化。
@@ -70,7 +70,24 @@ function measure(fn, count) {
     return elapsed * 1000 / count
 }
 
-const cases = []
+function ackSample() {
+    const bytes = realtime.ClickAck.encode({
+        delta: 1, bossDamage: 15, myBossDamage: 235, button: {key: 'boss-part:3-3'},
+        partStateDeltas: [{x: 3, y: 3, damage: 15, beforeHp: 50000, afterHp: 49985, partType: 'soft'}],
+    }).finish()
+    const frame = Uint8Array.from([realtimeBinaryType.clickAck, ...bytes])
+    const boss = buildBossStateFromSnapshot({bossId, bossStatic, bossRuntime: {status: 'active', currentHp: 800000}})
+    return {
+        name: 'ACK 单部位', field: 'combined', bytes: frame.length, count: 4000, samples: [],
+        fn: () => {
+            const {partStateDeltas} = decodeRealtimeBinaryMessage(frame).payload
+            return Number(applyBossPartStateDeltas(boss, partStateDeltas, bossStatic).parts[15].currentHp)
+        },
+    }
+}
+
+const cases = [ackSample()]
+measure(cases[0].fn, cases[0].count)
 for (const compact of realtime.BossDeltaV2 && realtimeBinaryType.bossDeltaV2 ? [false, true] : [false]) {
     for (const partial of [false, true]) {
         const data = sample(partial, compact)

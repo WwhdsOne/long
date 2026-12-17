@@ -304,44 +304,27 @@ export function mergeBossState(currentBoss, incomingBoss) {
     }
 }
 
-export function applyBossPartStateDeltas(currentBoss, deltas) {
+export function applyBossPartStateDeltas(currentBoss, deltas, layout) {
     if (!currentBoss || typeof currentBoss !== 'object') {
         return currentBoss ?? null
     }
-    if (!Array.isArray(deltas) || deltas.length === 0) {
-        return normalizeBossState(currentBoss)
-    }
-
-    const normalizedBoss = normalizeBossState(currentBoss)
-    if (!Array.isArray(normalizedBoss.parts) || normalizedBoss.parts.length === 0) {
-        return normalizedBoss
-    }
-
-    let nextBossHp = hpBigInt(normalizedBoss.currentHp)
-    const nextParts = normalizedBoss.parts.map((part) => {
-        const matched = deltas.find((delta) => Number(delta?.x) === Number(part.x) && Number(delta?.y) === Number(part.y))
-        if (!matched) {
-            return part
-        }
-
+    const boss = typeof currentBoss.currentHp === 'string' ? currentBoss : normalizeBossState(currentBoss)
+    if (!deltas?.length || !boss.parts?.length) return boss
+    const positions = partPositions(layout ?? boss.parts, boss.parts)
+    if (!positions) return boss
+    let nextBossHp = hpBigInt(boss.currentHp)
+    let parts = boss.parts
+    for (const delta of deltas) {
+        const index = positions[gridSlot(delta)]
+        if (index == null || index < 0 || delta.beforeHp == null || delta.afterHp == null) continue
+        const part = parts[index]
         const currentPartHp = hpBigInt(part.currentHp)
-        const beforePartHp = hpBigInt(matched.beforeHp)
-        const nextPartHp = hpBigInt(matched.afterHp)
-        if (currentPartHp > beforePartHp || nextPartHp >= currentPartHp) {
-            return part
-        }
-
+        const beforePartHp = hpBigInt(delta.beforeHp)
+        const nextPartHp = hpBigInt(delta.afterHp)
+        if (currentPartHp > beforePartHp || nextPartHp >= currentPartHp) continue
         nextBossHp -= currentPartHp - nextPartHp
-        return {
-            ...part,
-            currentHp: bigIntToString(nextPartHp),
-            alive: nextPartHp > 0n,
-        }
-    })
-
-    return {
-        ...normalizedBoss,
-        currentHp: bigIntToString(nextBossHp),
-        parts: nextParts,
+        if (parts === boss.parts) parts = parts.slice()
+        parts[index] = {...part, currentHp: bigIntToString(nextPartHp), alive: nextPartHp > 0n}
     }
+    return parts === boss.parts ? boss : {...boss, currentHp: bigIntToString(nextBossHp), parts}
 }
