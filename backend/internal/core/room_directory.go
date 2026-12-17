@@ -355,6 +355,7 @@ func (s *Store) scheduleRoomClose(ctx context.Context, room, generation string) 
 }
 
 func (s *Store) drainRoom(ctx context.Context, room string) error {
+	s.serialRoom(room).hot = roomHot{}
 	key := s.roomControlKey(room)
 	fields, err := s.client.HMGet(ctx, key, "desired", "generation").Result()
 	if err != nil {

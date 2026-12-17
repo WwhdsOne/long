@@ -28,6 +28,10 @@ local live=redis.call('HMGET',KEYS[4],'id','current_hp','status')
 if live[1]~=boss or live[2]~=ARGV[8] or live[3]~='active' then return {'stale'} end
 local click=ARGV[16]=='1'
 if click and tonumber(redis.call('GET',KEYS[15]) or 0)>tonumber(ARGV[15]) then return {'banned'} end
+if ARGV[23]~='' then
+ local last=redis.call('HMGET',KEYS[5],'state','last_session','last_click_ms','last_combo')
+ if last[1]~=ARGV[23] or last[2]~=sid or last[3]~=ARGV[24] or last[4]~=ARGV[25] or redis.call('EXISTS',KEYS[16])~=0 then return {'reload'} end
+end
 local function check(index,kind)
  local ty=redis.call('TYPE',KEYS[index]).ok
  if ty~='none' and ty~=kind then error('非法战斗存储类型 '..index) end
@@ -48,14 +52,14 @@ if click then
  check(9,'zset')
  check(10,'zset')
  for i=1,tasks do
-  counter(redis.call('HGET',KEYS[14+2*i],'progress'))
-  check(15+2*i,'set')
+  counter(redis.call('HGET',KEYS[15+2*i],'progress'))
+  check(16+2*i,'set')
  end
 end
 
 local damage
 local eventsEnd=#ARGV
-if #KEYS==16+2*tasks then
+if #KEYS==17+2*tasks then
  damage=addDamage(KEYS[7],KEYS[#KEYS],nick,ARGV[12],ARGV[#ARGV])
  eventsEnd=eventsEnd-1
 elseif ARGV[12]~='0' then damage=redis.call('ZINCRBY',KEYS[7],ARGV[12],nick)
@@ -77,8 +81,8 @@ if click then
  redis.call('ZADD',KEYS[10],ARGV[15],nick)
  redis.call('INCR',KEYS[11])
  for i=1,tasks do
-  local key,players=KEYS[14+2*i],KEYS[15+2*i]
-  local target,expiry=ARGV[21+2*i],ARGV[22+2*i]
+  local key,players=KEYS[15+2*i],KEYS[16+2*i]
+  local target,expiry=ARGV[24+2*i],ARGV[25+2*i]
   local progress=redis.call('HINCRBY',key,'progress',1)
   redis.call('HSET',key,'target_value',target)
   if redis.call('HGET',key,'status')~='claimed' then
@@ -91,7 +95,7 @@ if click then
   if expiry~='0' then redis.call('EXPIREAT',key,expiry) redis.call('EXPIREAT',players,expiry) end
  end
 else
- for i=23,eventsEnd do redis.call('RPUSH',KEYS[14],ARGV[i]) end
+ for i=26,eventsEnd do redis.call('RPUSH',KEYS[14],ARGV[i]) end
 end
 if ARGV[13]=='defeated' then
  redis.call('HSET',KEYS[4],'defeated_at',ARGV[15])

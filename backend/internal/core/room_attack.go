@@ -100,6 +100,8 @@ type battleCommit struct {
 	nickname, room, sid, digest, receipt string
 	tasks                                []bossGrantTask
 	issued                               int64
+	expected, savedState                 []byte
+	hasRisk                              bool
 	cmd                                  *roompb.Command
 	reply                                *roompb.Result
 	result                               ClickResult
@@ -125,7 +127,9 @@ func (s *Store) roomAttack(ctx context.Context, nick, slug string, req RoomClick
 	if !s.isKnownRoom(id) {
 		return ClickResult{}, ErrBattleLocked
 	}
-	defer s.lockRoom(id)()
+	serial := s.serialRoom(id)
+	serial.Lock()
+	defer serial.Unlock()
 	if req.BossID == "" {
 		req.BossID, err = s.client.HGet(ctx, s.roomControlKey(id), "boss_id").Result()
 		if errors.Is(err, redis.Nil) {
@@ -148,6 +152,27 @@ func (s *Store) roomAttack(ctx context.Context, nick, slug string, req RoomClick
 			return ClickResult{}, ErrRoomCommandConflict
 		}
 	}
+	a.cmd = &roompb.Command{CommandId: commandID}
+	boss, state := s.reuseBattle(ctx, &serial.hot, &a, req, x, y)
+	if boss != nil {
+		result, e := s.applyRoomAttack(ctx, runner, &serial.hot, &a, boss, state, x, y, false)
+		if !errors.Is(e, errReloadBattle) {
+			return result, e
+		}
+		a.result = ClickResult{}
+	}
+	// 旧客户端、首次攻击、换场、状态或风险记录变化时重新加载。
+	a.expected = nil
+	boss, state, err = s.readBattle(ctx, &a, req, tick)
+	if err != nil || boss == nil {
+		return a.result, err
+	}
+	return s.applyRoomAttack(ctx, runner, &serial.hot, &a, boss, state, x, y, tick)
+}
+
+func (s *Store) readBattle(ctx context.Context, a *battleCommit, req RoomClick, tick bool) (*Boss, *TalentCombatState, error) {
+	id, nick := a.room, a.nickname
+	var err error
 	pipe := s.client.Pipeline()
 	receipt := pipe.Get(ctx, a.receipt)
 	fields := pipe.HMGet(ctx, s.bossCurrentKeyForRoom(id), bossRuntimeFields...)
@@ -156,53 +181,61 @@ func (s *Store) roomAttack(ctx context.Context, nick, slug string, req RoomClick
 	combat := pipe.HMGet(ctx, s.talentCombatStateKey(nick, req.BossID), "state", "last_click_ms", "last_combo", "last_session")
 	risk := pipe.Exists(ctx, s.accountRiskEventKey(nick), s.accountRiskBanKey(nick))
 	if _, err = pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-		return ClickResult{}, err
+		return nil, nil, err
 	}
 	for _, cmd := range []redis.Cmder{receipt, fields, session, ctrl, combat, risk} {
 		if e := cmd.Err(); e != nil && !errors.Is(e, redis.Nil) {
-			return ClickResult{}, e
+			return nil, nil, e
 		}
 	}
 	if receipt.Val() != "" {
-		return a.replay(receipt.Val())
+		a.result, err = a.replay(receipt.Val())
+		return nil, nil, err
 	}
-	if !tick && risk.Val() > 0 {
+	a.hasRisk = risk.Val() > 0
+	if !tick && a.hasRisk {
 		if _, banned, e := s.GetAccountRiskBanStatus(ctx, nick); e != nil {
-			return ClickResult{}, e
+			return nil, nil, e
 		} else if banned {
-			return ClickResult{}, ErrAccountRiskBanned
+			return nil, nil, ErrAccountRiskBanned
 		}
 	}
 	a.sid = stringValue(session.Val(), 0)
 	if a.sid == "" || req.SessionID != "" && req.SessionID != a.sid || stringValue(session.Val(), 1) != id || stringValue(session.Val(), 2) != stringValue(ctrl.Val(), 2) ||
 		stringValue(ctrl.Val(), 0) != "1" || stringValue(ctrl.Val(), 1) != phaseFighting || stringValue(ctrl.Val(), 3) != req.BossID {
-		return ClickResult{}, ErrBattleLocked
+		return nil, nil, ErrBattleLocked
 	}
 	if !s.roomLifecycle.Ready(ctx, id) {
-		return ClickResult{}, ErrRoomStartFailed
+		return nil, nil, ErrRoomStartFailed
 	}
 	boss, err := s.bossFromRuntime(id, fields.Val())
 	if err != nil {
-		return ClickResult{}, err
+		return nil, nil, err
 	}
 	if boss == nil || boss.ID != req.BossID || boss.RoomID != id || boss.Status != bossStatusActive || len(boss.Parts) == 0 {
-		return ClickResult{}, ErrBossPartNotFound
+		return nil, nil, ErrBossPartNotFound
 	}
 	state := NewTalentCombatState()
 	lastSession := stringValue(combat.Val(), 3)
 	if raw := stringValue(combat.Val(), 0); raw != "" && (lastSession == "" || lastSession == a.sid) {
 		state, err = decodeTalentCombatState([]byte(raw))
 		if err != nil {
-			return ClickResult{}, err
+			return nil, nil, err
 		}
 	}
-	now := s.now()
-	a.cmd = &roompb.Command{CommandId: commandID, SessionId: a.sid, PreviousSeq: int64Value(ctrl.Val(), 4),
+	a.cmd = &roompb.Command{CommandId: a.cmd.CommandId, SessionId: a.sid, PreviousSeq: int64Value(ctrl.Val(), 4),
 		LastClickMs: int64Value(combat.Val(), 1), LastCombo: int64Value(combat.Val(), 2)}
 	if lastSession != a.sid {
 		a.cmd.LastClickMs = 0
 		a.cmd.LastCombo = 0
 	}
+	return boss, state, nil
+}
+
+func (s *Store) applyRoomAttack(ctx context.Context, runner combatExecutor, hot *roomHot, a *battleCommit, boss *Boss, state *TalentCombatState, x, y int, tick bool) (ClickResult, error) {
+	id, nick, commandID := a.room, a.nickname, a.cmd.CommandId
+	var err error
+	now := s.now()
 	a.result.RoomID = id
 	if tick {
 		if len(state.Bleeds) == 0 {
@@ -250,9 +283,11 @@ func (s *Store) roomAttack(ctx context.Context, nick, slug string, req RoomClick
 	if a.reply.Seq != a.cmd.PreviousSeq+1 {
 		return ClickResult{}, ErrRoomGenerationConflict
 	}
-	if err = s.commitBattle(ctx, &a); err != nil {
+	if err = s.commitBattle(ctx, a); err != nil {
+		*hot = roomHot{}
 		return ClickResult{}, err
 	}
+	hot.remember(a)
 	if a.reply.Output.Defeated && !a.result.Replayed {
 		a.result.BroadcastUserAll = true
 		if _, err = s.finalizeBossKill(ctx, boss); err != nil {
@@ -301,6 +336,7 @@ func (s *Store) commitBattle(ctx context.Context, a *battleCommit) error {
 		return err
 	}
 	state, err := encodeTalentCombatState(a.result.TalentCombatState)
+	a.savedState = state
 	if err != nil {
 		return err
 	}
@@ -330,10 +366,10 @@ func (s *Store) commitBattle(ctx context.Context, a *battleCommit) error {
 	keys := []string{s.roomControlKey(a.room), s.roomSessionKey(nick), s.roomMembersKey(a.room), s.bossCurrentKeyForRoom(a.room),
 		s.talentCombatStateKey(nick, b.ID), s.talentCombatStateIndexKey(b.ID), s.bossDamageKey(b.ID),
 		s.userPrefix + nick, s.leaderboardKey, s.playerIndexKey, s.totalVotesKey, a.receipt,
-		s.namespace + "room:bleeds:" + a.room, s.talentEventQueueKey(nick, b.ID), s.accountRiskBanKey(nick)}
+		s.namespace + "room:bleeds:" + a.room, s.talentEventQueueKey(nick, b.ID), s.accountRiskBanKey(nick), s.accountRiskEventKey(nick)}
 	args := []any{a.room, o.InstanceId, o.Epoch, cmd.PreviousSeq, b.ID, nick, a.sid, cmd.Input.CurrentHp, b.CurrentHP, parts, state,
 		a.result.BossDamage, b.Status, cmd.Input.NowMs, cmd.Input.NowMs / 1000, a.result.Delta, a.reply.Output.ComboCount,
-		a.digest, out, due, a.issued, len(a.tasks)}
+		a.digest, out, due, a.issued, len(a.tasks), a.expected, cmd.LastClickMs, cmd.LastCombo}
 	for _, task := range a.tasks {
 		keys = append(keys, s.taskProgressKey(nick, task.ID, task.Cycle), s.taskParticipantsKey(task.ID, task.Cycle))
 		args = append(args, task.Target, task.ExpireAt)
@@ -362,6 +398,8 @@ func (s *Store) commitBattle(ctx context.Context, a *battleCommit) error {
 	case "replay":
 		a.result, err = a.replay(stringValue(answer, 1))
 		return err
+	case "reload":
+		return errReloadBattle
 	case "expired":
 		return ErrRoomCommandConflict
 	case "locked":
