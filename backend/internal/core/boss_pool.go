@@ -540,6 +540,10 @@ func (s *Store) setCurrentBoss(ctx context.Context, boss *Boss, loot []BossLootE
 	if len(entries) > 0 {
 		pipe.ZAdd(ctx, s.bossLootKey(boss.ID), entries...)
 	}
+	if s.roomLifecycle != nil && s.bossHistoryStore != nil {
+		pipe.Eval(ctx, retireLootLua+"retireLoot(KEYS[1],KEYS[2],KEYS[3]); return 1",
+			[]string{s.roomControlKey(roomID), s.bossCurrentKeyForRoom(roomID), s.bossInstanceDirectory()})
+	}
 
 	_, err := pipe.Exec(ctx)
 	return err

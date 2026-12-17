@@ -88,7 +88,9 @@ func (s *Store) bossInstanceDirectory() string { return s.namespace + "room:boss
 
 // 手工指定的 ID 也必须全局唯一。旧实例存在奖励记录或伤害榜时不得重复使用。
 func (s *Store) reserveBossInstance(ctx context.Context, room, id string) (string, error) {
-	if validBossInstanceID(id) {
+	// 新实例不得覆盖 boss:pool:*:loot 模板、历史键或产生含分隔符的玩家状态键。
+	// 仅在分配新实例时换用随机编号，不改变旧场次的读取及结算。
+	if validBossInstanceID(id) && !strings.Contains(id, ":") && id != "pool" && id != "history" {
 		used, err := s.client.Exists(ctx, s.bossRewardLockKey(id), s.bossDamageKey(id), s.exactBossDamageKey(id)).Result()
 		if err != nil {
 			return "", err

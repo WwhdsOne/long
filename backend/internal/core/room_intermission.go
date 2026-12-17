@@ -19,33 +19,40 @@ type roomAdvance struct {
 
 // 旧 owner 即使已经算出下一只 Boss，也不能越过已失效的租约提交。
 // 结算引用、旧场次、继续名单、Boss 快照和房间阶段在同一条脚本里切换。
-var advanceRoomScript = redis.NewScript(`
+var advanceRoomScript = redis.NewScript(retireLootLua + retireCombatLua + `
 local generation,window,old,epoch,instance,nextID=unpack(ARGV,1,6)
 local room=redis.call('HMGET',KEYS[1],'desired','generation','window_id','phase','boss_id','settled_boss','epoch','instance')
 if room[1]~='1' or room[2]~=generation or room[3]~=window or room[4]~='awaiting_settlement' or
    room[5]~=old or room[6]~=old then return 0 end
 local count=redis.call('HLEN',KEYS[2])
-local current=redis.call('HMGET',KEYS[3],'id','status')
+local current=redis.call('HMGET',KEYS[3],'id','status','current_hp')
+local fields=tonumber(ARGV[7])
 if nextID=='' then
  if count~=0 or current[1]~=old then return 0 end
- redis.call('HSET',KEYS[1],'phase','idle')
 else
  if count==0 or (room[7] or '')~=epoch or (room[8] or '')~=instance then return 0 end
  if epoch~='' then
   local time=redis.call('TIME')
   if tonumber(redis.call('HGET',KEYS[1],'lease_until') or 0)<=time[1]*1000+math.floor(time[2]/1000) then return 0 end
  end
- local fields=tonumber(ARGV[7])
  if fields>0 then
   if current[1]~=old or current[2]~='defeated' then return 0 end
   for i=8+fields,#ARGV,2 do if not tonumber(ARGV[i]) then return 0 end end
+ elseif current[1]~=nextID or current[2]~='active' then return 0 end
+end
+if current[1]==old and current[2]=='defeated' and current[3]=='0' and window==old and retireCombat(old) then return 2 end
+if nextID=='' then
+ redis.call('HSET',KEYS[1],'phase','idle')
+else
+ if fields>0 then
   redis.call('DEL',KEYS[3],KEYS[4])
   redis.call('HSET',KEYS[3],unpack(ARGV,8,7+fields))
   for i=8+fields,#ARGV,2 do redis.call('ZADD',KEYS[4],ARGV[i],ARGV[i+1]) end
- elseif current[1]~=nextID or current[2]~='active' then return 0 end
+ end
  redis.call('HSET',KEYS[1],'phase','fighting','boss_id',nextID)
 end
 redis.call('HDEL',KEYS[1],'window_id','started_at','deadline_at','settled_boss')
+if nextID~='' then retireLoot(KEYS[1],KEYS[3],KEYS[5]) end
 return 1`)
 
 func (s *Store) commitRoomAdvance(ctx context.Context, room string, a roomAdvance, nextID string, values map[string]any, loot []redis.Z) error {
@@ -57,14 +64,21 @@ func (s *Store) commitRoomAdvance(ctx context.Context, room string, a roomAdvanc
 	for _, item := range loot {
 		args = append(args, item.Score, item.Member)
 	}
-	accepted, err := advanceRoomScript.Run(ctx, s.client, keys, args...).Int()
-	if err != nil {
-		return err
+	keys = append(keys, s.bossInstanceDirectory(), s.talentCombatStateIndexKey(a.previous), s.namespace+"room:bleeds:"+room)
+	for {
+		accepted, err := advanceRoomScript.Run(ctx, s.client, keys, args...).Int()
+		if err != nil {
+			return err
+		}
+		switch accepted {
+		case 2:
+			continue
+		case 1:
+			return nil
+		default:
+			return ErrRoomGenerationConflict
+		}
 	}
-	if accepted == 0 {
-		return ErrRoomGenerationConflict
-	}
-	return nil
 }
 
 type RoomChoice struct {
@@ -94,6 +108,7 @@ if ARGV[4]=='1' then
  redis.call('HSET',KEYS[1],'settled_boss',ARGV[1],'reward_boss',ARGV[1],
   'reward_state','granted','reward_total',n,'reward_granted',n)
  redis.call('HDEL',KEYS[1],'reward_failure')
+ if ARGV[5]=='1' then redis.call('HSET',KEYS[1],'archived_boss',ARGV[1]) end
 end
 return 1`
 
@@ -103,7 +118,7 @@ func (s *Store) MarkRoomSettled(ctx context.Context, pipe redis.Pipeliner, boss 
 	}
 	now := s.now()
 	pipe.Eval(ctx, roomSettlementLua, []string{s.roomControlKey(boss.RoomID), s.bossCurrentKeyForRoom(boss.RoomID), s.settlementKey(boss)},
-		boss.ID, now.UnixMilli(), now.Add(roomChoicePeriod).UnixMilli(), "1")
+		boss.ID, now.UnixMilli(), now.Add(roomChoicePeriod).UnixMilli(), "1", boolToRedis(s.bossHistoryStore != nil))
 }
 
 // 已由发奖事务写入的窗口不会被重开。调用方已持有房间锁。
