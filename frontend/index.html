@@ -5,8 +5,48 @@
     <link rel="icon" type="image/svg+xml" href="https://hai-world2.oss-cn-beijing.aliyuncs.com/logo/favicon.svg"/>
     <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
     <title>大海世界🌊</title>
+    <script>
+        // 必须先于入口脚本执行，换版后旧 HTML 引用的入口文件也可能已经失效。
+        (() => {
+            const key = '__long_entry_retry'
+            const url = new URL(location.href)
+            let failed = false
+            function recover() {
+                if (failed) return
+                failed = true
+                const retry = url.searchParams.has(key)
+                url.searchParams.set(key, Date.now())
+                if (!retry && navigator.onLine !== false) {
+                    location.replace(url.href)
+                    return
+                }
+                function showRetry() {
+                    const link = document.getElementById('entry-retry')
+                    link.href = url.href
+                    link.hidden = false
+                    document.getElementById('app').hidden = true
+                }
+                if (document.getElementById('app')) showRetry()
+                else document.addEventListener('DOMContentLoaded', showRetry, {once: true})
+            }
+            function assetError(event) {
+                if (event.target?.matches?.('script[type="module"][src^="/assets/"], link[rel="stylesheet"][href^="/assets/"], link[rel="modulepreload"][href^="/assets/"]')) recover()
+            }
+            window.addEventListener('error', assetError, true)
+            window.addEventListener('long:entry-error', recover)
+            window.addEventListener('long:entry-ready', () => {
+                window.removeEventListener('error', assetError, true)
+                window.removeEventListener('long:entry-error', recover)
+                if (!failed && url.searchParams.has(key)) {
+                    url.searchParams.delete(key)
+                    history.replaceState(history.state, '', url.href)
+                }
+            }, {once: true})
+        })()
+    </script>
 </head>
 <body>
+<a id="entry-retry" style="color:inherit; padding:1rem; line-height:3" hidden>页面资源加载失败，请检查网络后点此重新加载。</a>
 <div id="app"></div>
 <script type="module" src="/src/main.js"></script>
 </body>

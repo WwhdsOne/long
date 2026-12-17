@@ -6,7 +6,7 @@ import {describe, expect, it} from 'vitest'
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const componentSource = readFileSync(path.resolve(currentDir, './AdminEquipmentTab.vue'), 'utf8')
-const styleSource = readFileSync(path.resolve(currentDir, '../../style.css'), 'utf8')
+const styleSource = readFileSync(path.resolve(currentDir, '../../pages/AdminPage.css'), 'utf8')
 
 describe('AdminEquipmentTab 布局与草稿生成入口', () => {
     it('右上角提供新增装备按钮并按状态显示编辑区', () => {

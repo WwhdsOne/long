@@ -1,0 +1,61 @@
+import {execFileSync} from 'node:child_process'
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
+import {createRequire} from 'node:module'
+import {tmpdir} from 'node:os'
+import {dirname, join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {gzipSync} from 'node:zlib'
+import {expect, it, onTestFinished} from 'vitest'
+
+// 独立生产构建避免继承 Vitest 的 Vue 编译器缓存，不覆盖后端嵌入的静态产物。
+it('首页只加载公共入口，后台和演示页各自按需下载脚本及样式', () => {
+    const out = mkdtempSync(join(tmpdir(), 'long-entry-'))
+    onTestFinished(() => rmSync(out, {recursive: true, force: true}))
+    const vite = dirname(createRequire(import.meta.url).resolve('vite/package.json'))
+    execFileSync(process.execPath, [join(vite, 'bin/vite.js'), 'build', '--manifest', '--outDir', out, '--logLevel', 'error'], {
+        cwd: fileURLToPath(new URL('../', import.meta.url)),
+        env: {...process.env, NODE_ENV: 'production'},
+        timeout: 25_000,
+    })
+    const read = name => readFileSync(join(out, name), 'utf8')
+    const manifest = JSON.parse(read('.vite/manifest.json'))
+    const html = read('index.html')
+    const initial = new Set()
+    function visit(key) {
+        const chunk = manifest[key]
+        if (initial.has(chunk.file)) return
+        initial.add(chunk.file)
+        for (const file of chunk.css ?? []) initial.add(file)
+        for (const dependency of chunk.imports ?? []) visit(dependency)
+    }
+    visit('index.html')
+    // 递归计入静态依赖和公共分包，按 HTTP 文件分别压缩后求和。
+    const sizes = [...initial].map(name => {
+        const data = read(name)
+        return {name, bytes: Buffer.byteLength(data), gzip: gzipSync(data).length}
+    })
+    const sum = (list, field) => list.reduce((total, item) => total + item[field], 0)
+    for (const suffix of ['.js', '.css', '']) {
+        const group = sizes.filter(file => file.name.endsWith(suffix))
+        expect(group.length).toBeGreaterThan(0)
+        console.info('玩家首页', suffix || '合计', group.length, '个文件', sum(group, 'bytes'), '字节，gzip', sum(group, 'gzip'), '字节')
+    }
+    const home = [...initial].map(read).join('\n')
+    expect(home).toContain('battle-page-hud__title-part')
+    expect(home).toContain('.nickname-form__submit--ghost')
+    for (const [page, marker, rootClass] of [
+        ['AdminPage', '.admin-grid', 'admin-shell'],
+        ['BattleFxGalleryPage', '.bfxg__gallery', 'battle-fx-gallery-page'],
+        ['TalentBuffDemoPage', '.talent-buff-demo', 'talent-buff-demo-page'],
+    ]) {
+        const key = 'src/pages/' + page + '.vue'
+        const chunk = manifest[key]
+        expect(chunk?.isDynamicEntry, key).toBe(true)
+        expect(initial.has(chunk.file)).toBe(false)
+        expect(read(chunk.file)).toContain(rootClass)
+        expect(html).not.toContain(chunk.file)
+        expect(home).not.toContain(rootClass)
+        expect(home).not.toContain(marker)
+        expect(chunk.css?.some(name => !initial.has(name) && !html.includes(name) && read(name).includes(marker))).toBe(true)
+    }
+}, 30_000)

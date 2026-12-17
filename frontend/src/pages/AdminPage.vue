@@ -1,4 +1,5 @@
 <script setup>
+import './AdminPage.css'
 import AdminBlacklistTab from '../components/admin/AdminBlacklistTab.vue'
 import AdminBossTab from '../components/admin/AdminBossTab.vue'
 import AdminContentTab from '../components/admin/AdminContentTab.vue'
