@@ -52,13 +52,13 @@ impl Game {
             seq: self.accepted,
             previous_hp: self.committed_hp,
             current_hp: self.hp,
-            defeated_at_ms: self.defeat_ms,
             timestamp_ms: self.clock,
             ..Default::default()
         };
         if batch.previous_seq == batch.seq {
             return batch;
         }
+        batch.defeated_at_ms = self.defeat_ms;
         batch.parts.clone_from(&self.parts);
         let dirty = std::mem::take(&mut self.dirty);
         for (sid, mut d) in dirty.players {

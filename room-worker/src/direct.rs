@@ -20,7 +20,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
 
@@ -60,6 +60,7 @@ struct Shared {
     owner: Owner,
     state: Mutex<Host>,
     wake: watch::Sender<()>,
+    timer: Notify,
 }
 
 #[derive(Clone)]
@@ -71,6 +72,7 @@ impl BattleRoom {
             owner,
             state: Mutex::new(Host::default()),
             wake: watch::channel(()).0,
+            timer: Notify::new(),
         }))
     }
 
@@ -121,29 +123,37 @@ impl BattleRoom {
     }
 
     pub async fn timers(&self) -> Result<(), Status> {
-        let mut interval = tokio::time::interval(Duration::from_millis(50));
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            interval.tick().await;
-            let now = now_ms();
-            let mut host = self
-                .0
-                .state
-                .lock()
-                .map_err(|_| Status::internal("房间状态不可读"))?;
-            if host.drained {
-                continue;
-            }
-            let Host {
-                game: Some(game),
-                lease,
-                ..
-            } = &mut *host
-            else {
-                continue;
+            let deadline = {
+                let now = now_ms();
+                let mut host = self
+                    .0
+                    .state
+                    .lock()
+                    .map_err(|_| Status::internal("房间状态不可读"))?;
+                match &mut *host {
+                    Host {
+                        game: Some(game),
+                        lease,
+                        drained: false,
+                    } => {
+                        if game.tick(now, lease) {
+                            self.wake();
+                        }
+                        game.schedule(now, lease)
+                    }
+                    _ => None,
+                }
             };
-            if game.tick(now, lease) {
-                self.wake();
+            // 未安装场次或已失效的房间完全休眠。Notify 在本轮解锁与等待之间也能保留唤醒通知。
+            if let Some(at) = deadline {
+                let wait = Duration::from_millis((at - now_ms()).max(1) as u64);
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = self.0.timer.notified() => {}
+                }
+            } else {
+                self.0.timer.notified().await;
             }
         }
     }
@@ -177,6 +187,9 @@ impl BattleRoom {
             Some(battle_input::Body::Click(req)) => {
                 if game.click(client, req, lease, now) {
                     self.wake();
+                }
+                if game.reschedule(sid) {
+                    self.0.timer.notify_one();
                 }
             }
             Some(battle_input::Body::Sync(true)) => game.sync(sid, now),
@@ -243,8 +256,18 @@ impl Direct for BattleRoom {
     ) -> Result<Response<BattleProgress>, Status> {
         let lease = request.into_inner();
         self.check(lease.owner.as_ref())?;
-        limit::validate(&lease, now_ms())?;
+        let now = now_ms();
+        limit::validate(&lease, now)?;
         let mut host = self.lock()?;
+        let previous = host.lease.until_ms;
+        if let Some(game) = host.game.as_mut() {
+            if previous <= now {
+                game.expire_lease();
+                self.0.timer.notify_one();
+            } else if lease.until_ms < previous {
+                self.0.timer.notify_one();
+            }
+        }
         host.lease = lease;
         Ok(Response::new(host.progress()))
     }
@@ -269,6 +292,7 @@ impl Direct for BattleRoom {
             }
         }
         host.game = Some(Game::install(install, &self.0.owner, now)?);
+        self.0.timer.notify_one();
         self.wake();
         Ok(Response::new(host.progress()))
     }
@@ -286,6 +310,7 @@ impl Direct for BattleRoom {
         }
         let game = host.game(&invite.boss_id)?;
         game.invite(invite, now)?;
+        self.0.timer.notify_one();
         Ok(Response::new(game.progress()))
     }
 
@@ -328,6 +353,7 @@ impl Direct for BattleRoom {
         let mut host = self.lock()?;
         let game = host.game(&ack.boss_id)?;
         game.confirm(ack.seq)?;
+        self.0.timer.notify_one();
         self.wake();
         Ok(Response::new(game.progress()))
     }

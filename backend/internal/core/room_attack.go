@@ -108,6 +108,9 @@ type battleCommit struct {
 }
 
 func (s *Store) roomAttack(ctx context.Context, nick, slug string, req RoomClick, tick bool) (ClickResult, error) {
+	if s.DirectBattles() {
+		return ClickResult{}, ErrBattleLocked
+	}
 	runner, ok := s.roomLifecycle.(combatExecutor)
 	if !ok {
 		return ClickResult{}, ErrRoomStartFailed

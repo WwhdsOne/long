@@ -8,7 +8,7 @@ use prost::{Message, bytes::Bytes};
 use std::{convert::Infallible, io, sync::Arc, time::Duration};
 use tokio::{
     net::{UnixListener, UnixStream},
-    sync::{Semaphore, mpsc},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
     time::{Instant, timeout},
 };
 use tokio_stream::wrappers::ReceiverStream;
@@ -46,8 +46,7 @@ pub async fn serve(listener: UnixListener, room: BattleRoom) -> io::Result<()> {
         tokio::spawn(async move {
             let _slot = slot;
             if let Ok(Ok(ws)) = timeout(HANDSHAKE, handshake(stream, path)).await {
-                drop(pending);
-                let _ = exchange(ws, room).await;
+                let _ = exchange(ws, room, Some(pending)).await;
             }
         });
     }
@@ -162,8 +161,12 @@ async fn send(ws: &mut Socket, msg: Ws) -> Result<(), ()> {
         .map_err(|_| ())
 }
 
-async fn exchange(mut ws: Socket, room: BattleRoom) -> Result<(), ()> {
-    let (tx, rx) = mpsc::channel::<Result<Frame<Bytes>, Infallible>>(4);
+async fn exchange(
+    mut ws: Socket,
+    room: BattleRoom,
+    mut pending: Option<OwnedSemaphorePermit>,
+) -> Result<(), ()> {
+    let (tx, rx) = mpsc::channel::<Result<Frame<Bytes>, Infallible>>(1);
     let mut input = Some(tx);
     let stream = Streaming::new_request(
         ProstCodec::<BattleOutput, BattleInput>::raw_decoder(BufferSettings::new(2048, 2048)),
@@ -183,6 +186,16 @@ async fn exchange(mut ws: Socket, room: BattleRoom) -> Result<(), ()> {
     let mut count = 0u32;
     let code = loop {
         tokio::select! {
+            biased;
+            item = output.next() => match item {
+                Some(Ok(msg)) => {
+                    // 第一条响应意味着已消费入场票据。仅完成 HTTP 升级仍占握手额度。
+                    pending.take();
+                    send(&mut ws, message_frame(&msg)?).await?;
+                }
+                Some(Err(e)) => break e.code(),
+                None => break Code::Ok,
+            },
             frame = ws.next() => {
                 let Some(Ok(frame)) = frame else {return Err(())};
                 last_read = Instant::now();
@@ -200,8 +213,9 @@ async fn exchange(mut ws: Socket, room: BattleRoom) -> Result<(), ()> {
                         && data[2..6] == ((data.len() - 6) as u32).to_be_bytes() => {
                         let Some(tx) = input.as_ref() else {break Code::InvalidArgument};
                         // 第一个字节是浏览器传输层控制位。保留 gRPC 长度头供 tonic 解析。
-                        if tx.try_send(Ok(Frame::data(data.slice(1..)))).is_err() {
-                            break Code::ResourceExhausted;
+                        // 网络合包时最多暂存下一条，等待本连接的消费端腾出位置，不阻塞其他玩家。
+                        if tx.send(Ok(Frame::data(data.slice(1..)))).await.is_err() {
+                            input.take();
                         }
                     }
                     Ws::Ping(_) | Ws::Pong(_) => {}
@@ -209,11 +223,6 @@ async fn exchange(mut ws: Socket, room: BattleRoom) -> Result<(), ()> {
                     _ => break Code::InvalidArgument,
                 }
             }
-            item = output.next() => match item {
-                Some(Ok(msg)) => send(&mut ws, message_frame(&msg)?).await?,
-                Some(Err(e)) => break e.code(),
-                None => break Code::Ok,
-            },
             _ = ping.tick() => {
                 if last_read.elapsed() >= Duration::from_secs(45) {
                     break Code::DeadlineExceeded;
@@ -258,7 +267,7 @@ mod tests {
         let room = room.clone();
         tokio::spawn(async move {
             let socket = handshake(server, PATH.into()).await.unwrap();
-            let _ = exchange(socket, room).await;
+            let _ = exchange(socket, room, None).await;
         });
         let cfg = WebSocketConfig::default()
             .read_buffer_size(2048)
@@ -373,6 +382,29 @@ mod tests {
             read(&mut client).await,
             headers_frame(b"grpc-status: 0\r\n")
         );
+    }
+
+    #[tokio::test]
+    async fn coalesced_attacks_keep_their_order() {
+        let now = now_ms();
+        let room = BattleRoom::new(owner());
+        room.renew(tonic::Request::new(lease(now))).await.unwrap();
+        room.install(tonic::Request::new(install(1000, now)))
+            .await
+            .unwrap();
+        room.invite(tonic::Request::new(invite("A", "burst", now)))
+            .await
+            .unwrap();
+        let mut client = open(&room).await;
+        send_input(&mut client, Input::Ticket("burst".into())).await;
+        assert!(matches!(response(&mut client).await, Output::Snapshot(_)));
+        assert!(matches!(response(&mut client).await, Output::Rank(_)));
+        for n in 0..16 {
+            send_input(&mut client, Input::Click(click("A", now + n))).await;
+        }
+        for n in 0..16 {
+            assert!(matches!(response(&mut client).await,Output::Ack(ack) if ack.click_count==n+1));
+        }
     }
 
     #[tokio::test]

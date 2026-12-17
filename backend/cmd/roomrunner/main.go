@@ -23,6 +23,17 @@ func main() {
 	if err = os.MkdirAll(*root, 0755); err != nil {
 		log.Fatal(err)
 	}
+	// 代理只能挂载 battle 子目录。控制套接字与执行器不暴露给它。
+	battle := filepath.Join(*root, "battle")
+	if err = os.Mkdir(battle, 0755); err != nil && !os.IsExist(err) {
+		log.Fatal(err)
+	}
+	if info, e := os.Lstat(battle); e != nil || !info.IsDir() {
+		log.Fatal("战斗套接字目录无效")
+	}
+	if err = os.Chmod(battle, 0755); err != nil {
+		log.Fatal(err)
+	}
 	socket := filepath.Join(*root, "runner.sock")
 	if info, e := os.Lstat(socket); e == nil && info.Mode()&os.ModeSocket != 0 {
 		if conn, e := net.Dial("unix", socket); e == nil {

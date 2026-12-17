@@ -333,6 +333,9 @@ func (s *realtimeSession) handleBinaryMessage(ctx context.Context, payload []byt
 }
 
 func (s *realtimeSession) executeClick(ctx context.Context, slug string, comboCount int64, roomClick *core.RoomClick, send func(realtimeOutboundFrame) error) error {
+	if store, ok := s.store.(interface{ DirectBattles() bool }); ok && store.DirectBattles() {
+		return send(s.protocolError(realtimeErrorCodeInvalidRequest, "请连接独立战斗房间。"))
+	}
 	if slug == "" {
 		return send(s.protocolError(realtimeErrorCodeInvalidRequest, "点击消息缺少按钮标识。"))
 	}

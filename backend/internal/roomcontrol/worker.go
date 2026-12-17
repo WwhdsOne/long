@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
 	"google.golang.org/grpc"
@@ -127,6 +129,12 @@ func (m *Manager) start(ctx context.Context, r *room) error {
 				continue
 			} else if err != nil || st.Mode()&os.ModeSocket == 0 {
 				return errors.New("本机房间套接字路径被占用")
+			}
+			if live, err := net.DialTimeout("unix", path, 200*time.Millisecond); err == nil {
+				_ = live.Close()
+				return errors.New("本机房间套接字正在使用")
+			} else if !errors.Is(err, syscall.ECONNREFUSED) {
+				return err
 			}
 			if err := os.Remove(path); err != nil {
 				return err

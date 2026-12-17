@@ -90,7 +90,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // SAFETY: 单线程专用进程，仅在启动时收紧权限，不影响父进程。
     unsafe { libc::umask(0o177) };
-    let battle_path = path.with_file_name("battle.sock");
+    let battle_path = env::var_os("LONG_BATTLE_SOCKET")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| path.with_file_name("battle.sock"));
     let (listener, _guard) = bind(path)?;
     let (ws, _ws_guard) = bind(battle_path)?;
     let runtime = Runtime::new(owner);

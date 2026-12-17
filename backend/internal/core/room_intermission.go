@@ -74,6 +74,7 @@ func (s *Store) commitRoomAdvance(ctx context.Context, room string, a roomAdvanc
 		case 2:
 			continue
 		case 1:
+			s.serialRoom(room).battle = nil
 			return nil
 		default:
 			return ErrRoomGenerationConflict
@@ -313,20 +314,28 @@ func (s *Store) RunRoomSessions(ctx context.Context, ticks <-chan time.Time, not
 		return
 	}
 	type result struct {
-		room    string
-		changed bool
-		err     error
+		room, nextBoss string
+		changed        bool
+		err            error
 	}
 	active := make(map[string]bool)
 	completed := make(chan result)
-	schedule := func(room string) {
+	schedule := func(room, bossID string) {
 		if active[room] {
 			return
 		}
 		active[room] = true
 		go func() {
+			if bossID != "" {
+				changed, again, err := s.syncBattle(ctx, room, bossID)
+				if !again {
+					bossID = ""
+				}
+				completed <- result{room, bossID, changed, err}
+				return
+			}
 			released, changed, err := s.advanceIntermission(ctx, room)
-			completed <- result{room, changed || len(released) > 0, err}
+			completed <- result{room, "", changed || len(released) > 0, err}
 		}()
 	}
 	publish := func(room string) {
@@ -349,8 +358,11 @@ func (s *Store) RunRoomSessions(ctx context.Context, ticks <-chan time.Time, not
 			}
 		case task := <-completed:
 			delete(active, task.room)
+			if task.nextBoss != "" && ticks != nil && ctx.Err() == nil {
+				schedule(task.room, task.nextBoss)
+			}
 			if task.err != nil && report != nil {
-				report(fmt.Errorf("房间 %s 推进场间窗口失败 %w", task.room, task.err))
+				report(fmt.Errorf("房间 %s 同步战斗或推进窗口失败 %w", task.room, task.err))
 			}
 			if task.changed {
 				publish(task.room)
@@ -359,7 +371,7 @@ func (s *Store) RunRoomSessions(ctx context.Context, ticks <-chan time.Time, not
 	}
 }
 
-func (s *Store) scanRoomWindows(ctx context.Context, schedule, publish func(string)) error {
+func (s *Store) scanRoomWindows(ctx context.Context, schedule func(string, string), publish func(string)) error {
 	ids := s.configuredRoomIDs()
 	pipe := s.client.Pipeline()
 	times := make([]*redis.SliceCmd, len(ids))
@@ -385,11 +397,15 @@ func (s *Store) scanRoomWindows(ctx context.Context, schedule, publish func(stri
 		}
 		deadline := int64Value(fields, 0)
 		phase := stringValue(fields, 1)
+		if phase == phaseFighting && s.direct != nil && !s.direct.stopping.Load() && s.roomLifecycle.Ready(ctx, room) {
+			schedule(room, stringValue(fields, 3))
+			continue
+		}
 		pending := phase == phaseSettling || (phase == phaseIntermission || phase == phaseAwaiting) && stringValue(fields, 2) != stringValue(fields, 3)
 		if !pending && (deadline == 0 || deadline > s.now().UnixMilli()) {
 			continue
 		}
-		schedule(room)
+		schedule(room, "")
 	}
 	// 先完成本轮调度再移除已结束的任务，避免使用过时的目录再次关房。
 	s.roomRegistry.closing.Range(func(key, value any) bool {

@@ -168,6 +168,12 @@ fn accepted_prefix_is_isolated_from_commit_and_kill() {
     assert!(matches!(receive(&mut rx),Body::Delta(d) if d.full && d.committed_seq==Some(13)));
     g.confirm(13).unwrap();
     assert!(ry.is_empty());
+    let empty = g.checkpoint(now + 110);
+    assert_eq!(
+        (empty.seq, empty.previous_seq, empty.defeated_at_ms),
+        (13, 13, 0)
+    );
+    assert!(empty.players.is_empty());
 }
 
 #[test]
@@ -265,6 +271,76 @@ fn pause_only_dirty_after_ten_seconds_and_keep_address_hits_separate() {
     assert_eq!(g.accepted, 13);
     g.tick(l.until_ms, &l);
     assert!(!g.connected(&a));
+}
+
+#[test]
+fn empty_room_sleeps_until_lease_and_broadcast_uses_configured_time() {
+    let now = now_ms();
+    let mut lease = lease(now);
+    lease.debounce_ms = 15;
+    let mut game = Game::install(install(300, now), &owner(), now).unwrap();
+    assert_eq!(game.schedule(now, &lease), Some(lease.until_ms));
+    let (a, mut inbox) = connect(&mut game, "A", now);
+    game.click(&a, click("A", now), &lease, now);
+    assert!(matches!(receive(&mut inbox),Body::Ack(ack) if ack.talent_combat_state.is_some()));
+    assert!(game.reschedule("A"));
+    assert_eq!(game.schedule(now, &lease), Some(now + 15));
+    game.tick(now + 14, &lease);
+    assert!(inbox.is_empty());
+    game.tick(now + 15, &lease);
+    assert!(
+        matches!(receive(&mut inbox),Body::Delta(d) if d.accepted_seq==Some(11) && d.committed_seq==Some(10))
+    );
+    assert_eq!(game.schedule(now + 15, &lease), Some(now + 3000));
+    game.tick(lease.until_ms, &lease);
+    assert!(!game.connected(&a));
+    assert_eq!(game.schedule(lease.until_ms, &lease), None);
+}
+
+#[tokio::test]
+async fn lease_loss_rejects_writes_before_or_after_renewal() {
+    let now = now_ms();
+    let room = BattleRoom::new(owner());
+    room.renew(Request::new(lease(now))).await.unwrap();
+    room.install(Request::new(install(300, now))).await.unwrap();
+    let (a, _rx) = {
+        let mut host = room.lock().unwrap();
+        host.lease.until_ms = now;
+        let game = host.game("首领").unwrap();
+        let client = connect(game, "A", now);
+        game.invite(invite("B", "stale", now), now).unwrap();
+        client
+    };
+    let req = BattleInput {
+        body: Some(battle_input::Body::Click(click("A", now))),
+    };
+    assert!(room.handle(&a, req.clone()).is_err());
+    assert!(
+        room.invite(Request::new(invite("A", "scope", now)))
+            .await
+            .is_err()
+    );
+    room.renew(Request::new(lease(now))).await.unwrap();
+    assert!(room.handle(&a, req).is_err());
+    assert!(room.register("stale".into(), &mpsc::channel(1).0).is_err());
+    assert_eq!(room.progress().unwrap().accepted_seq, 10);
+}
+
+#[test]
+fn slow_reader_is_disconnected_without_blocking_other_players() {
+    let now = now_ms();
+    let lease = lease(now);
+    let mut game = Game::install(install(300, now), &owner(), now).unwrap();
+    let (a, _stalled) = connect(&mut game, "A", now);
+    let (b, mut inbox) = connect(&mut game, "B", now);
+    for _ in 0..17 {
+        game.broadcast(true);
+        assert!(matches!(receive(&mut inbox), Body::Delta(_)));
+    }
+    assert!(!game.connected(&a));
+    assert!(game.connected(&b));
+    game.click(&b, click("B", now), &lease, now);
+    assert!(matches!(receive(&mut inbox),Body::Ack(ack) if ack.boss_damage==10));
 }
 
 #[tokio::test]

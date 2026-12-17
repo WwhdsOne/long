@@ -168,13 +168,18 @@ func (r *Runner) reconcile(ctx context.Context, o *roompb.Owner, start bool) err
 	if err = r.prepare(dir); err != nil {
 		return err
 	}
+	battleDir := filepath.Join(r.root, "battle", o.RoomId)
+	if err = r.prepare(battleDir); err != nil {
+		return err
+	}
 	epoch := strconv.FormatUint(o.Epoch, 10)
 	_, err = r.docker(ctx, "run", "-d", "--name", name, "--pull=never",
 		"--label", filter, "--label", "long.epoch="+epoch, "--label", "long.instance="+o.InstanceId,
 		"--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--memory", "64m", "--memory-swap", "64m", "--pids-limit", "32", "--user", "65532:65532",
 		"--log-opt", "max-size=1m", "--log-opt", "max-file=2",
-		"--mount", "type=bind,src="+dir+",dst=/room", r.image,
+		"--mount", "type=bind,src="+dir+",dst=/room",
+		"--mount", "type=bind,src="+battleDir+",dst=/battle", "--env", "LONG_BATTLE_SOCKET=/battle/battle.sock", r.image,
 		"/room/worker.sock", o.RoomId, epoch, o.InstanceId)
 	return err
 }

@@ -42,6 +42,7 @@ pub(super) struct Game {
     pub changed_parts: u32,
     pub broadcast_at: i64,
     pub version: i64,
+    timer_at: i64,
     pub leaderboard: i32,
     pub rank_at: i64,
 }
@@ -101,6 +102,7 @@ impl Game {
             broadcast_at: 0,
             rank_at: 0,
             version: 1,
+            timer_at: i64::MAX,
             leaderboard: input.leaderboard_count.min(i32::MAX as i64) as i32,
         };
         for member in input.members {
@@ -375,14 +377,57 @@ impl Game {
         self.full() || self.defeat_ms > 0
     }
 
+    pub fn expire_lease(&mut self) {
+        self.tickets.clear();
+        for p in self.players.values_mut() {
+            p.conn = None;
+        }
+    }
+
+    pub fn schedule(&mut self, now: i64, lease: &BattleLease) -> Option<i64> {
+        if lease.until_ms <= now {
+            return None;
+        }
+        let mut next = lease.until_ms;
+        if self.hp > 0 {
+            for at in [self.broadcast_at, self.rank_at] {
+                if at > 0 {
+                    next = next.min(at);
+                }
+            }
+        }
+        if self.available(now, lease) {
+            for player in self.players.values() {
+                next = next.min(player.next_bleed);
+            }
+        }
+        if let Some(at) = self.history.next_expiry() {
+            next = next.min(at);
+        }
+        self.timer_at = next;
+        Some(next)
+    }
+
+    pub fn reschedule(&mut self, sid: &str) -> bool {
+        if self.broadcast_at == 0 || self.hp == 0 || self.frozen {
+            return false;
+        }
+        let mut next = self.broadcast_at.min(self.players[sid].next_bleed);
+        if self.rank_at > 0 {
+            next = next.min(self.rank_at);
+        }
+        if next < self.timer_at {
+            self.timer_at = next;
+            return true;
+        }
+        false
+    }
+
     pub fn tick(&mut self, now: i64, lease: &BattleLease) -> bool {
         self.clock = self.clock.max(now);
         let now = self.clock;
         if now >= lease.until_ms {
-            self.tickets.clear();
-            for p in self.players.values_mut() {
-                p.conn = None;
-            }
+            self.expire_lease();
             return false;
         }
         self.history.clear_expired(now);

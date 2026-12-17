@@ -110,6 +110,23 @@ func registerRoomRoutes(router route.IRouter, options Options) {
 	if !ok {
 		return
 	}
+	if tickets, ok := store.(interface {
+		IssueBattleTicket(context.Context, string, string) (core.BattleTicket, error)
+	}); ok {
+		router.POST("/api/rooms/battle-ticket", func(ctx context.Context, c *app.RequestContext) {
+			c.Header("Cache-Control", "no-store")
+			nickname, authenticated := requireAuthenticatedPlayerNickname(ctx, c, options.PlayerAuthenticator)
+			if !authenticated {
+				return
+			}
+			ticket, err := tickets.IssueBattleTicket(ctx, nickname, requestIP(c))
+			if err != nil {
+				writeRoomError(c, err, "BATTLE_TICKET_FAILED")
+				return
+			}
+			writeJSON(c, consts.StatusOK, ticket)
+		})
+	}
 	router.GET("/api/rooms/session", func(ctx context.Context, c *app.RequestContext) {
 		nickname, ok := roomReader(ctx, c, options.PlayerAuthenticator)
 		if !ok {

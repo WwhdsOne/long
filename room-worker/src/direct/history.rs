@@ -68,6 +68,19 @@ impl History {
         self.seen.len() >= MAX_RECEIPTS
     }
 
+    // 记录在读取时按毫秒校验，空闲回收按整秒合并，避免为每次点击单独唤醒。
+    pub fn next_expiry(&self) -> Option<i64> {
+        let hot = self
+            .hot
+            .first_key_value()
+            .map(|(_, item)| item.accepted + 8000);
+        let cold = self.expiry.peek().map(|Reverse((at, _))| at + 75_000);
+        hot.into_iter()
+            .chain(cold)
+            .min()
+            .map(|at| (at + 999) / 1000 * 1000)
+    }
+
     pub fn get(&self, index: u8, id: &str, now: i64) -> Option<(i64, i32, Option<Bytes>)> {
         let key = identity(index, id);
         let &(seq, slot) = self.seen.get(&key)?;

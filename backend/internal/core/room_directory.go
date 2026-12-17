@@ -333,7 +333,28 @@ func (s *Store) SetRoomDesiredState(ctx context.Context, roomID string, open boo
 	key := s.roomControlKey(roomID)
 	receipt := s.namespace + "room:operation:" + roomDigest(commandID)
 	input := roomDigest(roomID, boolToRedis(open), generation)
+	// 未生效或重复的管理命令不能冻结玩家。冻结发生在撤销租约之前。
+	var frozen *battleStream
+	if !open && s.direct != nil && s.serialRoom(roomID).battle != nil {
+		pipe := s.client.Pipeline()
+		current := pipe.HMGet(ctx, key, "desired", "generation", "phase", "boss_id")
+		prior := pipe.Exists(ctx, receipt)
+		if _, err := pipe.Exec(ctx); err != nil {
+			return err
+		}
+		b := s.serialRoom(roomID).battle
+		fields := current.Val()
+		if prior.Val() == 0 && stringValue(fields, 0) == "1" && stringValue(fields, 1) == generation && stringValue(fields, 2) == phaseFighting && stringValue(fields, 3) == b.boss.ID {
+			if err := s.freezeBattle(ctx, roomID); err != nil {
+				return err
+			}
+			frozen = b
+		}
+	}
 	state, err := setDesiredScript.Run(ctx, s.client, []string{key, receipt}, boolToRedis(open), generation, commandID, input).Text()
+	if frozen != nil && (err != nil || state != "accepted") && s.serialRoom(roomID).battle == frozen {
+		s.invalidateBattle(frozen)
+	}
 	if err != nil {
 		return err
 	}
@@ -394,6 +415,7 @@ func (s *Store) scheduleRoomClose(ctx context.Context, room, generation string) 
 }
 
 func (s *Store) drainRoom(ctx context.Context, room string) error {
+	s.serialRoom(room).battle = nil
 	s.serialRoom(room).hot = roomHot{}
 	key := s.roomControlKey(room)
 	fields, err := s.client.HMGet(ctx, key, "desired", "generation").Result()

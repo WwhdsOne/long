@@ -250,3 +250,19 @@ func TestRoomSessionAdminRuntimeConfigOnlyShowsSafeFields(t *testing.T) {
 		t.Fatal("未正确隔离敏感配置或热更新字段错误")
 	}
 }
+
+func TestRoomTicketRequiresVerifiedSession(t *testing.T) {
+	handler, store, _ := roomRouteHandler(t)
+	path := "/api/rooms/battle-ticket"
+	requestRoom(t, handler, "POST", path, nil, map[string]string{"nickname": "阿明"}, http.StatusUnauthorized, nil)
+	player := &http.Cookie{Name: playerSessionCookieName, Value: "player-token"}
+	requestRoom(t, handler, "POST", path, player, nil, http.StatusBadRequest, nil)
+	store.EnableDirectBattles(nil, MarshalBattleBoss, nil)
+	requestRoom(t, handler, "POST", path, player, map[string]string{"roomId": "1", "sessionId": "伪造会话"}, http.StatusConflict, nil)
+	response := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", path, nil)
+	handler.ServeHTTP(response, req)
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("票据响应不应进入缓存 %q", got)
+	}
+}
