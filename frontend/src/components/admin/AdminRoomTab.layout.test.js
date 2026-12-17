@@ -34,6 +34,8 @@ describe('AdminRoomTab 布局', () => {
         expect(source).toContain('room.settlement.qualified')
         expect(source).toContain('failureLabels[room.settlement.failure]')
         expect(source).toContain('待人工核查')
+        expect(source).toContain('room.settlement.bossId')
+        expect(source).toContain("room.phase !== 'review'")
         expect(source).toContain("['pending', 'retrying'].includes(room.settlement?.state)")
     })
 })

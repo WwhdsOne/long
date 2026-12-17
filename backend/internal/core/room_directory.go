@@ -22,6 +22,8 @@ type roomRegistry struct {
 	closing sync.Map // 房间编号到单次后台关闭任务。
 }
 
+const phaseReview = "review"
+
 // RoomStatus 用期望状态和进程就绪情况共同决定能否进房。
 type RoomStatus struct {
 	Open        bool   `json:"open"`
@@ -87,8 +89,24 @@ func (s *Store) initRoomRegistry(ctx context.Context) error {
 			key := s.roomControlKey(room)
 			pipe.HSetNX(ctx, key, "generation", "1")
 			pipe.HSetNX(ctx, key, "desired", boolToRedis(enabled || boss != nil && boss.Status == bossStatusActive))
-			pipe.HSetNX(ctx, key, "phase", phaseIdle)
+			phase := phaseIdle
 			if boss != nil {
+				// 旧服务先写入死亡，再单独发奖。历史锁既不能证明全部到账，也不能证明尚未发放。
+				// 保留实例及贡献，暂停自动开房、换场和管理覆盖，核对原始账目后再恢复。
+				locked, lockErr := s.client.Exists(ctx, s.bossRewardLockKey(boss.ID)).Result()
+				if lockErr != nil {
+					return lockErr
+				}
+				if locked != 0 || boss.Status != bossStatusActive || boss.CurrentHP <= 0 || !validBossInstanceID(boss.ID) || boss.RoomID != room {
+					phase = phaseReview
+					reason := "legacy_instance"
+					if locked != 0 {
+						reason = "legacy_lock"
+					}
+					pipe.HSetNX(ctx, key, "reward_boss", boss.ID)
+					pipe.HSetNX(ctx, key, "reward_state", "review")
+					pipe.HSetNX(ctx, key, "reward_failure", reason)
+				}
 				if other := existing[boss.ID]; other != "" {
 					// 历史贡献按实例编号记录，发生重号时隔离双方，不迁移、清零或重发旧账。
 					pipe.HSet(ctx, key, "duplicate_boss", boss.ID)
@@ -97,9 +115,12 @@ func (s *Store) initRoomRegistry(ctx context.Context) error {
 				existing[boss.ID] = room
 				pipe.HSetNX(ctx, key, "boss_id", boss.ID)
 				pipe.HSetNX(ctx, s.bossInstanceDirectory(), boss.ID, room)
-				pipe.HSetNX(ctx, s.bossCurrentKeyForRoom(room), "settlement_seed", newSettlementSeed())
-				pipe.HSetNX(ctx, s.bossCurrentKeyForRoom(room), "settlement_version", roomRewardVersion)
+				if phase != phaseReview {
+					pipe.HSetNX(ctx, s.bossCurrentKeyForRoom(room), "settlement_seed", newSettlementSeed())
+					pipe.HSetNX(ctx, s.bossCurrentKeyForRoom(room), "settlement_version", roomRewardVersion)
+				}
 			}
+			pipe.HSetNX(ctx, key, "phase", phase)
 		}
 		pipe.SetNX(ctx, s.roomCountKey(), count, 0)
 		if _, err = pipe.Exec(ctx); err != nil {
@@ -126,7 +147,7 @@ func (s *Store) OpenRoomIDs(ctx context.Context) ([]string, error) {
 	pipe := s.client.Pipeline()
 	records := make([]*redis.SliceCmd, len(ids))
 	for i, room := range ids {
-		records[i] = pipe.HMGet(ctx, s.roomControlKey(room), "desired", "duplicate_boss")
+		records[i] = pipe.HMGet(ctx, s.roomControlKey(room), "desired", "duplicate_boss", "phase")
 	}
 	_, batchErr := pipe.Exec(ctx)
 	var problems []error
@@ -138,7 +159,7 @@ func (s *Store) OpenRoomIDs(ctx context.Context) ([]string, error) {
 			continue
 		}
 		if stringValue(record, 0) == "1" {
-			if stringValue(record, 1) == "" {
+			if stringValue(record, 1) == "" && stringValue(record, 2) != phaseReview {
 				open = append(open, room)
 			}
 		} else if stringValue(record, 0) != "0" {
@@ -154,7 +175,10 @@ func (s *Store) OpenRoomIDs(ctx context.Context) ([]string, error) {
 func (s *Store) roomStatus(ctx context.Context, room string, r map[string]string, count int) RoomStatus {
 	status := RoomStatus{Open: r["desired"] == "1", Generation: r["generation"], Phase: r["phase"], MemberCount: count,
 		State: r["state"], LastError: r["error"], OperationID: r["operation_id"]}
-	if r["duplicate_boss"] != "" {
+	if status.Phase == phaseReview {
+		status.State = "failed"
+		status.LastError = "旧版战斗记录待核对，已暂停开房和替换 Boss"
+	} else if r["duplicate_boss"] != "" {
 		status.State = "failed"
 		status.LastError = "旧 Boss 实例编号跨房间重复，请核对贡献后更换实例"
 	} else if status.Open {
@@ -244,6 +268,7 @@ if previous then
  return 'duplicate'
 end
 if r[1]~=generation then return 'stale' end
+if r[5]=='review' then return 'locked' end
 if desired=='1' and redis.call('HEXISTS',KEYS[1],'duplicate_boss')==1 then return 'locked' end
 if desired=='0' and (r[5]=='settling' or (r[6] and r[7]~=r[8])) then return 'locked' end
 if desired=='1' and r[2]~='1' and (r[4]=='draining' or r[4]=='failed') then return 'stale' end

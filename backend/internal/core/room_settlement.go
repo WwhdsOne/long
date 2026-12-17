@@ -45,7 +45,7 @@ func roomSettlementStatus(record map[string]string) *RoomSettlementStatus {
 		CountsKnown: record["reward_total"] != "", Qualified: int64FromString(record["reward_total"]),
 		Granted: int64FromString(record["reward_granted"])}
 	switch reason := record["reward_failure"]; reason {
-	case "legacy_lock", "plan", "grant", "history", "finalize":
+	case "legacy_lock", "legacy_instance", "plan", "grant", "history", "finalize":
 		status.Failure = reason
 	}
 	return status

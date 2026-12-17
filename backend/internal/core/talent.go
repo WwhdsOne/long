@@ -1348,8 +1348,21 @@ func (s *Store) GetTalentState(ctx context.Context, nickname string) (*TalentSta
 		return nil, err
 	}
 	state := normalizeTalentState(&TalentState{Talents: talents})
-	if err := s.saveTalentState(ctx, nickname, state); err != nil {
+	// 只补缺失的新格式。延迟到达的旧格式读取不能覆盖另一个请求刚提交的天赋升级。
+	raw, err := s.encodeTalentState(state)
+	if err != nil {
 		return nil, err
+	}
+	created, err := s.client.HSetNX(ctx, s.talentKey(nickname), TalentStateField, raw).Result()
+	if err != nil {
+		return nil, err
+	}
+	if !created {
+		actual, err := s.client.HGet(ctx, s.talentKey(nickname), TalentStateField).Bytes()
+		if err != nil {
+			return nil, err
+		}
+		return decodeTalentState(actual)
 	}
 	return state, nil
 }
@@ -1369,7 +1382,7 @@ func (s *Store) compiledTalentSetForNickname(ctx context.Context, nickname strin
 	return compiled, nil
 }
 
-func (s *Store) upgradeOverflowTalent(ctx context.Context, nickname string, state *TalentState) error {
+func (s *Store) upgradeOverflowTalent(ctx context.Context, nickname string, state *TalentState, change assetWrite) error {
 	resources, err := s.resourcesForNickname(ctx, nickname)
 	if err != nil {
 		return err
@@ -1397,7 +1410,7 @@ func (s *Store) upgradeOverflowTalent(ctx context.Context, nickname string, stat
 	pipe := s.client.TxPipeline()
 	pipe.HSet(ctx, s.talentKey(nickname), TalentStateField, stateRaw)
 	pipe.HIncrBy(ctx, s.resourceKey(nickname), "talent_points", -TalentOverflowUpgradeCost)
-	err = s.execBattleWrite(ctx, nickname, pipe)
+	err = s.execBattleWrite(ctx, nickname, pipe, change)
 	if err == nil {
 		s.invalidatePlayerCombatCaches(nickname)
 	}
@@ -1410,12 +1423,16 @@ func (s *Store) UpgradeTalent(ctx context.Context, nickname string, talentID str
 		return ErrTalentInvalidLevel
 	}
 
+	change, err := s.beginAssetWrite(ctx, nickname)
+	if err != nil {
+		return err
+	}
 	state, err := s.GetTalentState(ctx, nickname)
 	if err != nil {
 		return err
 	}
 	if talentID == TalentOverflowSinkID {
-		return s.upgradeOverflowTalent(ctx, nickname, state)
+		return s.upgradeOverflowTalent(ctx, nickname, state, change)
 	}
 
 	def, ok := talentDefs[talentID]
@@ -1460,7 +1477,7 @@ func (s *Store) UpgradeTalent(ctx context.Context, nickname string, talentID str
 	pipe := s.client.TxPipeline()
 	pipe.HSet(ctx, s.talentKey(nickname), TalentStateField, stateRaw)
 	pipe.HIncrBy(ctx, s.resourceKey(nickname), "talent_points", -diff)
-	err = s.execBattleWrite(ctx, nickname, pipe)
+	err = s.execBattleWrite(ctx, nickname, pipe, change)
 	if err == nil {
 		s.invalidatePlayerCombatCaches(nickname)
 	}
@@ -1469,6 +1486,10 @@ func (s *Store) UpgradeTalent(ctx context.Context, nickname string, talentID str
 
 // ResetTalents 重置所有已学习天赋。
 func (s *Store) ResetTalents(ctx context.Context, nickname string) error {
+	change, err := s.beginAssetWrite(ctx, nickname)
+	if err != nil {
+		return err
+	}
 	state, err := s.GetTalentState(ctx, nickname)
 	if err != nil {
 		return err
@@ -1495,7 +1516,7 @@ func (s *Store) ResetTalents(ctx context.Context, nickname string) error {
 	if refund > 0 {
 		pipe.HIncrBy(ctx, s.resourceKey(nickname), "talent_points", refund)
 	}
-	err = s.execBattleWrite(ctx, nickname, pipe)
+	err = s.execBattleWrite(ctx, nickname, pipe, change)
 	if err == nil {
 		s.invalidatePlayerCombatCaches(nickname)
 	}

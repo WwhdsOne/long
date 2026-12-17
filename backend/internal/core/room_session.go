@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,21 +50,117 @@ type cachedRoomStats struct {
 	talents  *CompiledTalentSet
 }
 
-// 入房 WATCH 同一组版本号。属性变更与冻结快照只能有一方先提交，锁没有空闲过期时间。
-func (s *Store) execBattleWrite(ctx context.Context, nickname string, pipe redis.Pipeliner, salvage ...string) error {
-	if s.roomLifecycle == nil {
-		_, err := pipe.Exec(ctx)
-		return err
+var ErrAssetChanged = errors.New("玩家资产已变化，请刷新后重试")
+
+// 先取版本再读取资产，避免在 WATCH 之前已被另一请求提交的旧方案重复扣费或发奖。
+type assetWrite struct {
+	version     string
+	cosmetic    bool
+	salvage     []string
+	claimKey    string
+	claimTarget int64
+	shopItem    string
+}
+
+func (s *Store) beginAssetWrite(ctx context.Context, nickname string) (assetWrite, error) {
+	version, err := s.client.Get(ctx, s.roomRevisionKey(nickname)).Result()
+	if errors.Is(err, redis.Nil) {
+		return assetWrite{}, nil
 	}
+	if err != nil {
+		return assetWrite{}, err
+	}
+	n, err := strconv.ParseInt(version, 10, 64)
+	if err != nil || n < 0 || n == 1<<63-1 || strconv.FormatInt(n, 10) != version {
+		return assetWrite{}, errors.New("玩家资产版本异常")
+	}
+	return assetWrite{version: version}, nil
+}
+
+func (s *Store) execBattleWrite(ctx context.Context, nickname string, pipe redis.Pipeliner, change assetWrite) error {
 	session := s.roomSessionKey(nickname)
 	revision := s.roomRevisionKey(nickname)
+	watched := []string{revision, s.resourceKey(nickname)}
+	// MULTI 遇到计数器溢出仍会执行后续命令。先在同一 WATCH 下验证余额及装备计数。
+	type counter struct {
+		key, field string
+		delta      int64
+	}
+	var counters []counter
+	for _, command := range pipe.Cmds() {
+		if command.Name() != "hincrby" {
+			continue
+		}
+		args := command.Args()
+		key, field, delta := args[1].(string), args[2].(string), args[3].(int64)
+		counters = append(counters, counter{key, field, delta})
+		if !slices.Contains(watched, key) {
+			watched = append(watched, key)
+		}
+	}
+	if !change.cosmetic {
+		watched = append(watched, session, s.loadoutKey(nickname))
+	}
+	if change.claimKey != "" {
+		watched = append(watched, change.claimKey)
+	}
+	if change.shopItem != "" {
+		watched = append(watched, s.ownedBattleClickSkinsKey(nickname))
+	}
 	err := s.client.Watch(ctx, func(tx *redis.Tx) error {
-		locked, err := tx.Exists(ctx, session).Result()
-		if err != nil {
+		check := tx.Pipeline()
+		var locked *redis.IntCmd
+		if !change.cosmetic {
+			locked = check.Exists(ctx, session)
+		}
+		var claim *redis.SliceCmd
+		if change.claimKey != "" {
+			claim = check.HMGet(ctx, change.claimKey, "status", "claimed_at", "progress")
+		}
+		var owned *redis.BoolCmd
+		if change.shopItem != "" {
+			owned = check.SIsMember(ctx, s.ownedBattleClickSkinsKey(nickname), change.shopItem)
+		}
+		before := make([]*redis.SliceCmd, len(counters))
+		for i, c := range counters {
+			before[i] = check.HMGet(ctx, c.key, c.field)
+		}
+		// 版本不存在是合法初始值，放在管线最后，避免遮盖其他命令的错误。
+		actual := check.Get(ctx, revision)
+		if _, err := check.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 			return err
 		}
-		if locked != 0 {
-			if len(salvage) == 0 {
+		if claim != nil {
+			values := claim.Val()
+			if stringValue(values, 0) == string(TaskPlayerStatusClaimed) || int64Value(values, 1) > 0 {
+				return ErrTaskAlreadyClaimed
+			}
+			if int64Value(values, 2) < change.claimTarget {
+				return ErrTaskNotClaimable
+			}
+		}
+		if owned != nil && owned.Val() {
+			return ErrShopItemAlreadyOwned
+		}
+		if actual.Val() != change.version {
+			return ErrAssetChanged
+		}
+		for i, c := range counters {
+			var balance int64
+			if values := before[i].Val(); values[0] != nil {
+				raw := stringValue(values, 0)
+				n, parseErr := strconv.ParseInt(raw, 10, 64)
+				if parseErr != nil || strconv.FormatInt(n, 10) != raw {
+					return errors.New("资产计数异常")
+				}
+				balance = n
+			}
+			if c.delta < 0 && (balance < 0 || c.delta < -balance) || c.delta > 0 && balance > math.MaxInt64-c.delta {
+				return ErrAssetChanged
+			}
+		}
+		if locked != nil && locked.Val() != 0 {
+			if len(change.salvage) == 0 {
 				return ErrBattleLocked
 			}
 			equipped, err := tx.HVals(ctx, s.loadoutKey(nickname)).Result()
@@ -71,7 +168,7 @@ func (s *Store) execBattleWrite(ctx context.Context, nickname string, pipe redis
 				return err
 			}
 			for _, id := range equipped {
-				if slices.Contains(salvage, id) {
+				if slices.Contains(change.salvage, id) {
 					return ErrBattleLocked
 				}
 			}
@@ -82,7 +179,7 @@ func (s *Store) execBattleWrite(ctx context.Context, nickname string, pipe redis
 				}
 			}
 		}
-		_, err = tx.TxPipelined(ctx, func(batch redis.Pipeliner) error {
+		_, err := tx.TxPipelined(ctx, func(batch redis.Pipeliner) error {
 			if err := batch.BatchProcess(ctx, pipe.Cmds()...); err != nil {
 				return err
 			}
@@ -90,9 +187,18 @@ func (s *Store) execBattleWrite(ctx context.Context, nickname string, pipe redis
 			return nil
 		})
 		return err
-	}, session, revision, s.loadoutKey(nickname))
+	}, watched...)
 	if errors.Is(err, redis.TxFailedErr) {
-		return ErrBattleLocked
+		if !change.cosmetic && len(change.salvage) == 0 {
+			locked, readErr := s.client.Exists(ctx, session).Result()
+			if readErr != nil {
+				return readErr
+			}
+			if locked != 0 {
+				return ErrBattleLocked
+			}
+		}
+		return ErrAssetChanged
 	}
 	return err
 }

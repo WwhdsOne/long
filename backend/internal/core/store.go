@@ -1158,6 +1158,10 @@ func (s *Store) EquipItem(ctx context.Context, nickname string, instanceID strin
 	if err != nil {
 		return State{}, err
 	}
+	change, err := s.beginAssetWrite(ctx, normalizedNickname)
+	if err != nil {
+		return State{}, err
+	}
 
 	instanceID = strings.TrimSpace(instanceID)
 	if instanceID == "" {
@@ -1180,7 +1184,7 @@ func (s *Store) EquipItem(ctx context.Context, nickname string, instanceID strin
 		Score:  float64(now),
 		Member: normalizedNickname,
 	})
-	if err := s.execBattleWrite(ctx, normalizedNickname, pipe); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, change); err != nil {
 		return State{}, err
 	}
 	s.invalidatePlayerCombatCaches(normalizedNickname)
@@ -1191,6 +1195,10 @@ func (s *Store) EquipItem(ctx context.Context, nickname string, instanceID strin
 // UnequipItem 卸下一件当前已穿戴的装备实例。
 func (s *Store) UnequipItem(ctx context.Context, nickname string, instanceID string) (State, error) {
 	normalizedNickname, err := s.validatedNickname(nickname)
+	if err != nil {
+		return State{}, err
+	}
+	change, err := s.beginAssetWrite(ctx, normalizedNickname)
 	if err != nil {
 		return State{}, err
 	}
@@ -1216,7 +1224,7 @@ func (s *Store) UnequipItem(ctx context.Context, nickname string, instanceID str
 		Score:  float64(now),
 		Member: normalizedNickname,
 	})
-	if err := s.execBattleWrite(ctx, normalizedNickname, pipe); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, change); err != nil {
 		return State{}, err
 	}
 	s.invalidatePlayerCombatCaches(normalizedNickname)
@@ -1232,6 +1240,10 @@ func (s *Store) EnhanceItem(ctx context.Context, nickname string, instanceID str
 // EnhanceItemBatch 批量强化一件装备实例，按逐级成本累计消耗资源。
 func (s *Store) EnhanceItemBatch(ctx context.Context, nickname string, instanceID string, levels int) (State, error) {
 	normalizedNickname, err := s.validatedNickname(nickname)
+	if err != nil {
+		return State{}, err
+	}
+	change, err := s.beginAssetWrite(ctx, normalizedNickname)
 	if err != nil {
 		return State{}, err
 	}
@@ -1297,7 +1309,7 @@ func (s *Store) EnhanceItemBatch(ctx context.Context, nickname string, instanceI
 		Score:  float64(now),
 		Member: normalizedNickname,
 	})
-	if err := s.execBattleWrite(ctx, normalizedNickname, pipe); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, change); err != nil {
 		return State{}, err
 	}
 	s.invalidatePlayerCombatCaches(normalizedNickname)
@@ -1311,6 +1323,10 @@ func (s *Store) EnhanceItemBatch(ctx context.Context, nickname string, instanceI
 // InscribeItem 消耗刻印石，为装备实例新增一条铭刻词条。
 func (s *Store) InscribeItem(ctx context.Context, nickname string, instanceID string) (State, error) {
 	normalizedNickname, err := s.validatedNickname(nickname)
+	if err != nil {
+		return State{}, err
+	}
+	change, err := s.beginAssetWrite(ctx, normalizedNickname)
 	if err != nil {
 		return State{}, err
 	}
@@ -1356,7 +1372,7 @@ func (s *Store) InscribeItem(ctx context.Context, nickname string, instanceID st
 		Score:  float64(now),
 		Member: normalizedNickname,
 	})
-	if err := s.execBattleWrite(ctx, normalizedNickname, pipe); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, change); err != nil {
 		return State{}, err
 	}
 	s.invalidatePlayerCombatCaches(normalizedNickname)
@@ -1378,6 +1394,11 @@ func (s *Store) setItemLockState(ctx context.Context, nickname string, instanceI
 	if err != nil {
 		return State{}, err
 	}
+	change, err := s.beginAssetWrite(ctx, normalizedNickname)
+	if err != nil {
+		return State{}, err
+	}
+	change.cosmetic = true
 
 	instanceID = strings.TrimSpace(instanceID)
 	if instanceID == "" {
@@ -1401,7 +1422,7 @@ func (s *Store) setItemLockState(ctx context.Context, nickname string, instanceI
 		Score:  float64(now),
 		Member: normalizedNickname,
 	})
-	if _, err := pipe.Exec(ctx); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, change); err != nil {
 		return State{}, err
 	}
 
@@ -1411,6 +1432,10 @@ func (s *Store) setItemLockState(ctx context.Context, nickname string, instanceI
 // SalvageItem 分解装备实例，按稀有度返还金币/强化石并返还已消耗强化石的 60%（向下取整）。
 func (s *Store) SalvageItem(ctx context.Context, nickname string, instanceID string) (SalvageResult, error) {
 	normalizedNickname, err := s.validatedNickname(nickname)
+	if err != nil {
+		return SalvageResult{}, err
+	}
+	change, err := s.beginAssetWrite(ctx, normalizedNickname)
 	if err != nil {
 		return SalvageResult{}, err
 	}
@@ -1454,7 +1479,8 @@ func (s *Store) SalvageItem(ctx context.Context, nickname string, instanceID str
 			pipe.HDel(ctx, s.loadoutKey(normalizedNickname), definition.Slot)
 		}
 	}
-	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, instance.InstanceID); err != nil {
+	change.salvage = []string{instance.InstanceID}
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, change); err != nil {
 		return SalvageResult{}, err
 	}
 
@@ -1475,6 +1501,10 @@ func (s *Store) SalvageItem(ctx context.Context, nickname string, instanceID str
 // BulkSalvageUnequipped 一键分解所有“未穿戴、未锁定、且非至臻”的装备。
 func (s *Store) BulkSalvageUnequipped(ctx context.Context, nickname string) (BulkSalvageResult, error) {
 	normalizedNickname, err := s.validatedNickname(nickname)
+	if err != nil {
+		return BulkSalvageResult{}, err
+	}
+	change, err := s.beginAssetWrite(ctx, normalizedNickname)
 	if err != nil {
 		return BulkSalvageResult{}, err
 	}
@@ -1606,7 +1636,8 @@ func (s *Store) BulkSalvageUnequipped(ctx context.Context, nickname string) (Bul
 	if stoneGain > 0 {
 		pipe.HIncrBy(ctx, s.resourceKey(normalizedNickname), "stones", stoneGain)
 	}
-	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, salvageIDs...); err != nil {
+	change.salvage = salvageIDs
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, change); err != nil {
 		return BulkSalvageResult{}, err
 	}
 

@@ -22,10 +22,11 @@ const props = defineProps({
 const draftNames = reactive({})
 const newRoomName = ref('')
 const stateLabels = {open: '开放', closed: '关闭', starting: '启动中', draining: '清退中', failed: '运行异常'}
-const phaseLabels = {idle: '待机', fighting: '战斗中', settling: '结算中', intermission: '场间选择', awaiting_settlement: '等待结算'}
+const phaseLabels = {idle: '待机', fighting: '战斗中', settling: '结算中', intermission: '场间选择', awaiting_settlement: '等待结算', review: '旧场次待核查'}
 const settlementLabels = {pending: '正在结算', granted: '结算完成', retrying: '自动重试中', review: '待人工核查'}
 const failureLabels = {
   legacy_lock: '旧版记录无法确认到账情况，已暂停发奖',
+  legacy_instance: '旧版场次状态异常，请核对击杀和奖励记录',
   plan: '奖励方案生成失败',
   grant: '部分奖励未到账',
   history: '战斗记录保存失败',
@@ -81,6 +82,7 @@ watch(
         </div>
         <div v-if="room.settlement" class="admin-room-card__meta">
           <span>最近奖励 · {{ settlementLabels[room.settlement.state] || '正在确认' }}</span>
+          <span v-if="room.settlement.state === 'review'">Boss 编号 {{ room.settlement.bossId }}</span>
           <span v-if="room.settlement.countsKnown">到账 {{ room.settlement.granted }} / {{ room.settlement.qualified }} 人</span>
           <span v-if="room.settlement.failure" class="feedback feedback--error">
             {{ failureLabels[room.settlement.failure] || '请核查结算记录' }}
@@ -100,7 +102,7 @@ watch(
             保存房间名
           </button>
         </form>
-        <div class="admin-room-card__actions">
+        <div v-if="room.phase !== 'review'" class="admin-room-card__actions">
           <button v-if="room.state === 'closed' || (room.state === 'failed' && room.open)" class="nickname-form__submit"
                   type="button" :disabled="saving || !room.generation" @click="setRoomOpen(room, true)">
             {{ room.state === 'failed' ? '重试启动' : '开房' }}

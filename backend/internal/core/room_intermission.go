@@ -298,6 +298,9 @@ func (s *Store) TickRoomSessions(ctx context.Context, notify ...func(StateChange
 			problems = append(problems, fmt.Errorf("读取房间 %s 窗口失败 %w", room, readErr))
 			continue
 		}
+		if stringValue(fields, 1) == phaseReview {
+			continue
+		}
 		if stringValue(fields, 4) == "0" {
 			if state := stringValue(fields, 5); state == "draining" || state == "failed" {
 				s.scheduleRoomClose(ctx, room, stringValue(fields, 6))

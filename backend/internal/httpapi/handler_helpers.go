@@ -40,6 +40,10 @@ func bindJSON(c *app.RequestContext, body any, invalidPayload map[string]string)
 }
 
 func writeNicknameError(c *app.RequestContext, err error) bool {
+	if errors.Is(err, core.ErrAssetChanged) {
+		writeJSON(c, consts.StatusConflict, map[string]string{"error": "ASSET_CHANGED", "message": core.ErrAssetChanged.Error()})
+		return true
+	}
 	if errors.Is(err, core.ErrBattleLocked) {
 		writeJSON(c, consts.StatusConflict, map[string]string{"error": "BATTLE_LOCKED", "message": "请在战斗结束后退出房间再操作。"})
 		return true
