@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,61 @@ import (
 	"github.com/redis/go-redis/v9"
 	"long/internal/roomcontrol"
 )
+
+type lostCommitReceipt struct {
+	redis.UniversalClient
+}
+
+func (db lostCommitReceipt) EvalSha(ctx context.Context, hash string, keys []string, args ...any) *redis.Cmd {
+	cmd := db.UniversalClient.EvalSha(ctx, hash, keys, args...)
+	if hash == commitBattleScript.Hash() && cmd.Err() == nil {
+		cmd.SetErr(context.DeadlineExceeded)
+	}
+	return cmd
+}
+
+// 结算窗口和最后一击已写入，但 Go 收到超时后直接退出。新服务只能补结算，不能再扣一次。
+func TestRoomIntegrityLostCommitReceiptAcrossRestart(t *testing.T) {
+	ctx := t.Context()
+	s, _ := newDirectoryFixture(t, 1)
+	m := integrityManager(t, s)
+	requireRoomOK(t, m.OpenRoom(ctx, "1"))
+	session := joinSession(t, s, "甲")
+	raw, err := encodeBossParts([]BossPart{{Type: PartTypeSoft, MaxHP: 5, CurrentHP: 5, Alive: true}})
+	requireRoomOK(t, err)
+	requireRoomOK(t, s.client.HSet(ctx, s.bossCurrentKeyForRoom("1"), "parts", raw, "max_hp", 5, "current_hp", 5).Err())
+	db := s.client
+	requireRoomOK(t, commitBattleScript.Load(ctx, db).Err())
+	s.client = lostCommitReceipt{db}
+	cmd := attackID(s.now(), session.BossID, session.SessionID)
+	if _, err = s.ClickRoomButton(ctx, "boss-part:0-0", "甲", cmd); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("提交后未触发预期超时 %v", err)
+	}
+	control := s.roomControlKey("1")
+	window := db.HGet(ctx, control, "deadline_at").Val()
+	if window == "" || db.Get(ctx, s.totalVotesKey).Val() != "1" || db.Exists(ctx, s.totalBossKillsKey()).Val() != 0 {
+		t.Fatal("故障未落在伤害提交和奖励结算之间")
+	}
+	requireRoomOK(t, m.Close())
+	next := NewStore(db, s.namespace, StoreOptions{Room: s.roomConfig}, nil)
+	restarted := integrityManager(t, next)
+	_, err = next.OpenRoomIDs(ctx)
+	requireRoomOK(t, err)
+	requireRoomOK(t, restarted.OpenRoom(ctx, "1"))
+	for range 2 {
+		hit, err := next.ClickRoomButton(ctx, "boss-part:0-0", "甲", cmd)
+		requireRoomOK(t, err)
+		if !hit.Replayed || hit.MyBossDamage != 5 || hit.UserStats.ClickCount != 1 {
+			t.Fatalf("跨重启回执错误 %+v", hit)
+		}
+		requireRoomOK(t, next.TickRoomSessions(ctx))
+	}
+	if db.HGet(ctx, control, "seq").Val() != "1" || db.HGet(ctx, control, "deadline_at").Val() != window ||
+		db.Get(ctx, next.totalBossKillsKey()).Val() != "1" || db.Get(ctx, next.totalVotesKey).Val() != "1" ||
+		db.HGet(ctx, next.resourceKey("甲"), "boss_kills").Val() != "1" {
+		t.Fatal("重启后缺失或重复击杀、命令或延长原始窗口")
+	}
+}
 
 func integrityManager(t *testing.T, s *Store) *roomcontrol.Manager {
 	t.Helper()

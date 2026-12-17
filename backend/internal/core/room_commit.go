@@ -11,7 +11,7 @@ import (
 
 // 单房命令在确认回复之前核对归属、快照、会话与场次。大整数血量作为十进制字符串传递。
 // Redis 脚本运行错误不会自动撤销早先写入，所有可能出现类型或非数字错误的键先校验。
-var commitBattleScript = redis.NewScript(`
+var commitBattleScript = redis.NewScript(exactBossDamageLua + `
 local room,owner,epoch,seq,boss,nick,sid=unpack(ARGV,1,7)
 local old=redis.call('GET',KEYS[12])
 if old then return {'replay',old} end
@@ -53,15 +53,19 @@ if click then
  end
 end
 
+local damage
+local eventsEnd=#ARGV
+if #KEYS==16+2*tasks then
+ damage=addDamage(KEYS[7],KEYS[#KEYS],nick,ARGV[12],ARGV[#ARGV])
+ eventsEnd=eventsEnd-1
+elseif ARGV[12]~='0' then damage=redis.call('ZINCRBY',KEYS[7],ARGV[12],nick)
+else damage=redis.call('ZSCORE',KEYS[7],nick) or '0' end
 redis.call('HINCRBY',KEYS[1],'seq',1)
 redis.call('HSET',KEYS[4],'current_hp',ARGV[9],'parts',ARGV[10],'status',ARGV[13])
 redis.call('HSET',KEYS[5],'state',ARGV[11],'last_session',sid)
 redis.call('SADD',KEYS[6],nick)
 if ARGV[20]=='0' then redis.call('ZREM',KEYS[13],nick)
 else redis.call('ZADD',KEYS[13],ARGV[20],nick) end
-local damage='0'
-if ARGV[12]~='0' then damage=redis.call('ZINCRBY',KEYS[7],ARGV[12],nick)
-else damage=redis.call('ZSCORE',KEYS[7],nick) or '0' end
 local members=redis.call('ZCARD',KEYS[7])
 local count='0'
 if click then
@@ -87,7 +91,7 @@ if click then
   if expiry~='0' then redis.call('EXPIREAT',key,expiry) redis.call('EXPIREAT',players,expiry) end
  end
 else
- for i=23,#ARGV do redis.call('RPUSH',KEYS[14],ARGV[i]) end
+ for i=23,eventsEnd do redis.call('RPUSH',KEYS[14],ARGV[i]) end
 end
 if ARGV[13]=='defeated' then
  redis.call('HSET',KEYS[4],'defeated_at',ARGV[15])

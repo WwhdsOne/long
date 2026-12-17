@@ -347,6 +347,10 @@ func (s *Store) commitBattle(ctx context.Context, a *battleCommit) error {
 			args = append(args, raw)
 		}
 	}
+	if b.MaxHP >= largeBossHP {
+		keys = append(keys, s.exactBossDamageKey(b.ID))
+		args = append(args, b.MaxHP-cmd.Input.CurrentHp)
+	}
 	answer, err := commitBattleScript.Run(ctx, s.client, keys, args...).Slice()
 	if err != nil {
 		return err

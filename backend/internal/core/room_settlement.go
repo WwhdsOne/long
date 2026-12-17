@@ -89,7 +89,7 @@ func (s *Store) bossInstanceDirectory() string { return s.namespace + "room:boss
 // 手工指定的 ID 也必须全局唯一。旧实例存在奖励记录或伤害榜时不得重复使用。
 func (s *Store) reserveBossInstance(ctx context.Context, room, id string) (string, error) {
 	if validBossInstanceID(id) {
-		used, err := s.client.Exists(ctx, s.bossRewardLockKey(id), s.bossDamageKey(id)).Result()
+		used, err := s.client.Exists(ctx, s.bossRewardLockKey(id), s.bossDamageKey(id), s.exactBossDamageKey(id)).Result()
 		if err != nil {
 			return "", err
 		}
@@ -218,7 +218,7 @@ func (s *Store) buildBossSettlement(ctx context.Context, boss *Boss) (*bossSettl
 	if err != nil {
 		return nil, err
 	}
-	participants, err := s.client.ZRevRangeWithScores(ctx, s.bossDamageKey(boss.ID), 0, -1).Result()
+	participants, err := s.allBossDamage(ctx, boss.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -227,10 +227,10 @@ func (s *Store) buildBossSettlement(ctx context.Context, boss *Boss) (*bossSettl
 		when = time.Unix(boss.DefeatedAt, 0)
 	}
 	plan := &bossSettlement{Version: roomRewardVersion, RoomID: boss.RoomID, BossID: boss.ID, GrantedAt: when.Unix()}
-	minDamage := (maxInt64(1, boss.MaxHP)-1)/100 + 1
+	minDamage := bossKillThreshold(boss.MaxHP)
 	for _, entry := range participants {
-		nickname, ok := entry.Member.(string)
-		if !ok || nickname == "" || entry.Score < float64(minDamage) {
+		nickname := entry.Nickname
+		if nickname == "" || entry.Damage < minDamage {
 			continue
 		}
 		grant := bossGrant{

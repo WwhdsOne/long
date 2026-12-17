@@ -1003,13 +1003,24 @@ func (s *Store) getUserState(ctx context.Context, nickname string, includeProfil
 	userState.InscriptionStones = resources.InscriptionStones
 	userState.TalentPoints = resources.TalentPoints
 	userState.MyBossKills = resources.BossKills
-	if resources.HasRecord && userState.MyBossKills <= 0 {
+	if resources.HasRecord && !resources.HasBossKills {
 		fallbackKills, fallbackErr := s.historyBossKillsForNickname(ctx, normalizedNickname)
 		if fallbackErr != nil {
 			return UserState{}, fallbackErr
 		}
+		// 历史查询期间可能已经完成击杀结算，不能用旧快照覆盖新值。
+		key := s.resourceKey(normalizedNickname)
+		inserted, err := s.client.HSetNX(ctx, key, "boss_kills", fallbackKills).Result()
+		if err != nil {
+			return UserState{}, err
+		}
+		if !inserted {
+			fallbackKills, err = s.client.HGet(ctx, key, "boss_kills").Int64()
+			if err != nil {
+				return UserState{}, err
+			}
+		}
 		userState.MyBossKills = fallbackKills
-		_ = s.client.HSet(ctx, s.resourceKey(normalizedNickname), "boss_kills", strconv.FormatInt(fallbackKills, 10)).Err()
 	}
 
 	userStats, err := s.GetUserStats(ctx, normalizedNickname)
@@ -1632,7 +1643,7 @@ func (s *Store) ListBossLeaderboard(ctx context.Context, bossID string, limit in
 		return nil, err
 	}
 
-	return bossLeaderboardEntries(scores), nil
+	return s.damageRanking(ctx, bossID, scores, limit)
 }
 
 func bossLeaderboardEntries(scores []redis.Z) []BossLeaderboardEntry {
@@ -1958,9 +1969,7 @@ func (s *Store) applyBossPartDamage(ctx context.Context, boss *Boss, nickname st
 
 	pipe := s.client.TxPipeline()
 	pipe.HSet(ctx, s.bossCurrentKeyForRoom(boss.RoomID), bossValues)
-	if totalDamage > 0 {
-		pipe.ZIncrBy(ctx, s.bossDamageKey(boss.ID), float64(totalDamage), nickname)
-	}
+	s.queueBossDamage(ctx, pipe, boss, nickname, totalDamage)
 	pipe.HSet(ctx, s.talentCombatStateKey(nickname, boss.ID), "state", combatStateRaw)
 	pipe.SAdd(ctx, s.talentCombatStateIndexKey(boss.ID), nickname)
 	if _, execErr := pipe.Exec(ctx); execErr != nil {
@@ -1968,7 +1977,9 @@ func (s *Store) applyBossPartDamage(ctx context.Context, boss *Boss, nickname st
 	}
 
 	if totalDamage > 0 {
-		if myBossDamage, summaryErr := s.client.ZScore(ctx, s.bossDamageKey(boss.ID), nickname).Result(); summaryErr == nil {
+		if boss.MaxHP >= largeBossHP {
+			result.MyBossDamage, _ = s.client.HGet(ctx, s.exactBossDamageKey(boss.ID), nickname).Int64()
+		} else if myBossDamage, summaryErr := s.client.ZScore(ctx, s.bossDamageKey(boss.ID), nickname).Result(); summaryErr == nil {
 			result.MyBossDamage = int64(math.Round(myBossDamage))
 		}
 		if bossLeaderboardCount, summaryErr := s.client.ZCard(ctx, s.bossDamageKey(boss.ID)).Result(); summaryErr == nil {
@@ -2423,9 +2434,7 @@ func (s *Store) persistTalentTickState(ctx context.Context, boss *Boss, nickname
 
 	pipe := s.client.TxPipeline()
 	pipe.HSet(ctx, s.bossCurrentKeyForRoom(boss.RoomID), bossValues)
-	if totalDamage > 0 {
-		pipe.ZIncrBy(ctx, s.bossDamageKey(boss.ID), float64(totalDamage), nickname)
-	}
+	s.queueBossDamage(ctx, pipe, boss, nickname, totalDamage)
 	pipe.HSet(ctx, s.talentCombatStateKey(nickname, boss.ID), "state", combatStateRaw)
 	pipe.SAdd(ctx, s.talentCombatStateIndexKey(boss.ID), nickname)
 	_, err = pipe.Exec(ctx)
@@ -3025,6 +3034,18 @@ func (s *Store) bossStatsForNickname(ctx context.Context, bossID string, nicknam
 		return nil, scoreErr
 	}
 
+	if scoreCmd.Val() >= largeBossHP {
+		entries, err := s.exactDamageRanking(ctx, bossID, 0)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			if entry.Nickname == nickname {
+				return &BossUserStats{Nickname: nickname, Damage: entry.Damage, Rank: entry.Rank}, nil
+			}
+		}
+		return nil, nil
+	}
 	stats := &BossUserStats{
 		Nickname: nickname,
 		Damage:   int64(scoreCmd.Val()),
@@ -3705,6 +3726,7 @@ type playerResources struct {
 	TalentPoints      int64
 	BossKills         int64
 	HasRecord         bool
+	HasBossKills      bool
 }
 
 type PlayerResources struct {
@@ -3741,6 +3763,7 @@ func (s *Store) resourcesForNickname(ctx context.Context, nickname string) (play
 		TalentPoints:      int64Value(values, 3),
 		BossKills:         int64Value(values, 4),
 		HasRecord:         hasRecord,
+		HasBossKills:      values[4] != nil,
 	}, nil
 }
 
@@ -3811,21 +3834,46 @@ func (s *Store) historyBossKillsForNickname(ctx context.Context, nickname string
 	if normalizedNickname == "" {
 		return 0, nil
 	}
+	pipe := s.client.Pipeline()
+	scores := make([]*redis.FloatCmd, len(entries))
+	exact := make([]*redis.StringCmd, len(entries))
+	for i, entry := range entries {
+		scores[i] = pipe.ZScore(ctx, s.bossDamageKey(entry.ID), normalizedNickname)
+		if entry.MaxHP >= largeBossHP {
+			exact[i] = pipe.HGet(ctx, s.exactBossDamageKey(entry.ID), normalizedNickname)
+		}
+	}
+	thresholds, err := s.historyKillThresholds(ctx, pipe, entries)
+	if err != nil {
+		return 0, err
+	}
 	var total int64
-	for _, entry := range entries {
-		counted := false
-		if score, scoreErr := s.client.ZScore(ctx, s.bossDamageKey(entry.Boss.ID), normalizedNickname).Result(); scoreErr == nil && score > 0 {
-			total++
+	for i, entry := range entries {
+		if exact[i] != nil && !errors.Is(exact[i].Err(), redis.Nil) {
+			damage, err := exact[i].Int64()
+			if err != nil {
+				return 0, err
+			}
+			if damage >= thresholds[i] {
+				total++
+			}
+			continue
+		}
+		score, err := scores[i].Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return 0, err
+		}
+		if err == nil {
+			if score >= math.MaxInt64 || int64(score) >= thresholds[i] {
+				total++
+			}
 			continue
 		}
 		for _, item := range entry.Damage {
-			if item.Nickname == normalizedNickname && item.Damage > 0 {
-				counted = true
+			if item.Nickname == normalizedNickname && item.Damage >= thresholds[i] {
+				total++
 				break
 			}
-		}
-		if counted {
-			total++
 		}
 	}
 	return total, nil
@@ -3837,24 +3885,23 @@ func (s *Store) RebuildBossKillCounters(ctx context.Context) (BossKillBackfillSt
 		return BossKillBackfillStats{}, err
 	}
 
+	thresholds, err := s.historyKillThresholds(ctx, s.client.Pipeline(), entries)
+	if err != nil {
+		return BossKillBackfillStats{}, err
+	}
 	perPlayer := make(map[string]int64)
-	for _, entry := range entries {
+	for i, entry := range entries {
 		seen := make(map[string]struct{})
-		damageEntries, damageErr := s.client.ZRangeWithScores(ctx, s.bossDamageKey(entry.ID), 0, -1).Result()
-		if damageErr == nil && len(damageEntries) > 0 {
-			for _, item := range damageEntries {
-				nickname, ok := item.Member.(string)
-				if !ok || strings.TrimSpace(nickname) == "" || item.Score <= 0 {
-					continue
-				}
-				seen[strings.TrimSpace(nickname)] = struct{}{}
-			}
-		} else {
-			for _, item := range entry.Damage {
-				if strings.TrimSpace(item.Nickname) == "" || item.Damage <= 0 {
-					continue
-				}
-				seen[strings.TrimSpace(item.Nickname)] = struct{}{}
+		damageEntries, err := s.allBossDamage(ctx, entry.ID)
+		if err != nil {
+			return BossKillBackfillStats{}, err
+		}
+		if len(damageEntries) == 0 {
+			damageEntries = entry.Damage
+		}
+		for _, item := range damageEntries {
+			if name := strings.TrimSpace(item.Nickname); name != "" && item.Damage >= thresholds[i] {
+				seen[name] = struct{}{}
 			}
 		}
 		for nickname := range seen {

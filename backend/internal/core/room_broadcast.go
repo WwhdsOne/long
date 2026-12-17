@@ -214,7 +214,12 @@ func (s *Store) GetBroadcastRoomSnapshots(ctx context.Context, roomIDs []string,
 				continue
 			}
 			state := states[id]
-			state.BossLeaderboard = bossLeaderboardEntries(scores)
+			state.BossLeaderboard, err = s.damageRanking(ctx, state.Boss.ID, scores, 10)
+			if err != nil {
+				readErr = errors.Join(readErr, err)
+				delete(states, id)
+				continue
+			}
 			states[id] = state
 		}
 	}
