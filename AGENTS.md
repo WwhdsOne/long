@@ -13,7 +13,7 @@
 
 ## 项目概述
 
-Hai-world 是以 Boss 战斗为核心的实时点击游戏，包含房间分线、装备、天赋、任务、留言墙、商店与后台管理。前端使用 Vue 3、Vite 和 Bun，后端使用 Go 1.27.5、Hertz、Redis 和 MongoDB。Go、Node.js 和 Bun 版本分别以 `backend/go.mod`、根目录 `.nvmrc` 和 `frontend/package.json` 为准。
+Hai-world 是以 Boss 战斗为核心的实时点击游戏，包含房间分线、装备、天赋、任务、留言墙、商店与后台管理。前端使用 Vue 3、Vite 和 Bun。Go 1.27.5、Hertz、Redis 和 MongoDB 负责权威业务，Rust 和 Tokio 运行独立战斗房间。Go、Node.js 和 Bun 版本分别以 `backend/go.mod`、根目录 `.nvmrc` 和 `frontend/package.json` 为准。
 
 ## 仓库导航
 
@@ -27,8 +27,10 @@ Hai-world 是以 Boss 战斗为核心的实时点击游戏，包含房间分线�
   - 本地开发、构建、测试、hook 安装入口。
 - `lefthook.yml`
   - 本地提交前检查。
-- `Dockerfile`、`docker-compose.yml`、`.github/workflows/build.yml`
+- `Dockerfile`、`docker-compose.yml`、`deploy/`、`.github/workflows/build.yml`
   - 发布镜像、容器配置和自动部署流程。
+- `room-worker/`、`proto/room/v1/`
+  - Rust 单房程序和共享契约。Go 生成物在 `backend/internal/roompb/`，Rust 构建时生成绑定。
 - `docs/`
   - 一次性任务文档、设计、计划、总结、归档。
 
@@ -36,11 +38,12 @@ Hai-world 是以 Boss 战斗为核心的实时点击游戏，包含房间分线�
 
 - 模块路径：`long`
 - 启动入口：`cmd/server/main.go`
-- 配置打印工具：`cmd/printcfg/main.go`
+- 配置校验工具：`cmd/printcfg/main.go`
+- 房间控制与宿主机执行器：`internal/roomcontrol/`、`internal/roomrunner/`、`cmd/roomrunner/`
 - 核心业务：`internal/core/`
 - HTTP 路由层：`internal/httpapi/`
 - 实时推送：`internal/events/`，协议定义在 `internal/realtimepb/realtime.proto`。
-- Consul 配置：`internal/config/`
+- 配置加载和热更新：`internal/config/`、`cmd/server/hot_config.go`
 - 管理后台鉴权：`internal/admin/`
 - 玩家登录鉴权：`internal/playerauth/`
 - OSS 签名：`internal/oss/`
@@ -62,7 +65,9 @@ Hai-world 是以 Boss 战斗为核心的实时点击游戏，包含房间分线�
 - 前端不引入路由库，通过 `window.location.pathname` 区分页面。
 - 实时主通道为 WebSocket `/api/ws`，高频消息使用 Protobuf。主通道不可用时，状态推送回退到 SSE `/api/events`。
 - Redis 保存玩家账号、资产、战斗状态、排行榜和任务进度。MongoDB 必须启用，保存任务定义、商品目录、留言、日志和归档。
-- 服务通过 `CONSUL_ADDR` 和 `CONSUL_CONFIG_KEY` 从 Consul KV 读取 YAML。监听到配置索引变化后进程主动退出，由外部拉起。
+- 管理员开房后由 Runner 启动单房容器。Go 和 Rust 经 Unix 套接字上的 gRPC 通信，玩家只连接 Go。Rust 计算候选结果，Go 在 Redis 核验身份、租约、快照和提交序号，确认后才向玩家回执。禁止通过脚本直接改房间和成员索引。
+- 战斗中不因无操作清退。击杀后按原截止时间给出 30 秒场间窗口，未选择继续者退出。战斗锁、入场快照和奖励规则见 `docs/implementation/room-services/战斗会话与场间选择规则.md`。
+- 生产使用 `LONG_CONFIG_FILE` 指定的本地 YAML。可热更日志等级、广播间隔和通用点击限流规则。其他字段变更需要受控重启，热冷混改整份延后。未指定文件时保留 Consul 兼容入口。
 - Vite 输出到 `backend/public/`，Go 通过 `go:embed` 将静态资源编入服务，由 Hertz 提供访问。
 
 ## 命令与执行位置
@@ -75,6 +80,8 @@ make dev
 make backend-run
 make frontend-dev
 make build
+make room-build
+make room-test
 make test
 make frontend-test
 make check
@@ -88,7 +95,8 @@ make hooks-install
 - 在仓库根目录执行 `make deps` 安装前端依赖，`make deps-ci` 按 `frontend/bun.lock` 冻结安装。新增前端依赖用 `bun --cwd=frontend add`，同时更新前端锁文件。
 - `make test` 只运行后端测试，`make frontend-test` 等价于 `bun --cwd=frontend run test`。
 - `make build` 只构建前端。编译发布二进制前先完成前端构建。
-- 首次检出后运行 `make deps-ci` 和 `make check`。全量检查先构建 `go:embed` 所需的前端产物，再运行后端测试、`go vet`、前端测试、`golangci-lint` 和 ESLint。
+- 修改玩家协议后执行 `bun --cwd=frontend run proto` 并提交生成物。修改房间协议时同步 Go 绑定和跨语言回放测试，保留已退役的字段号。
+- 首次检出后运行 `make deps-ci` 和 `make check`。全量检查需 Rust、Cargo、rustfmt、Clippy 和 protoc。先构建前端和房间程序，执行 Rust 测试、跨语言回放、Go 测试、前端测试和静态检查。
 
 ## 提交前校验
 
@@ -101,14 +109,9 @@ make hooks-install
 ## 部署约束
 
 - 根目录 `docker-compose.yml` 是服务器端 `/home/docker-images/long/docker-compose.yml` 的权威来源。
-- 推送到 `main` 会触发 `.github/workflows/build.yml`。CI 从 `backend/go.mod` 读取 Go 版本，按 `.nvmrc` 和 `frontend/package.json` 安装 Node.js、Bun 并冻结安装前端依赖，构建前端和 Linux amd64 后端二进制。
-- CI 将二进制、`Dockerfile`、`.dockerignore` 和 `docker-compose.yml` 打包，通过 SCP 上传到 `SERVER_IP` 指定的服务器。SSH 部署在 `/home/docker-images/long` 解包，检查网络，停止旧容器并执行 `docker compose up -d --build --force-recreate`。
-- 发布镜像基于 `cgr.dev/chainguard/static:latest`，入口为 `./long`。后端发布命令如下。
-
-```bash
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-  go -C backend build -trimpath -buildvcs=false -ldflags "-w -s -buildid=" -o long ./cmd/server
-```
+- `dev` 和 `main` 推送均触发 `.github/workflows/build.yml`。先构建并校验前端、Go、Rust、隔离 Redis 与 Docker 实战回退，再由 `main` 使用固定公钥的 SSH 发布校验包。
+- 受信发布目录在 `/var/lib/long/releases/`。Go 与 Rust 分别使用 `scratch` 镜像，只有宿主机执行器可调用 Docker。不得向网关或房间挂载 Docker 套接字，不得同时启动两份权威服务写同一份数据。
+- 线上验证按 `docs/operations/单机战斗房间运维.md` 执行。隔离压测和强杀演练不得指向线上数据或正式房间执行器。
 
 ## 测试特性
 

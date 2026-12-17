@@ -4,7 +4,7 @@
 > - 正式策划口径：[`2026-04-30-天赋系统数值策划案-V2.0`](../../designs/2026-04-30-天赋系统数值策划案-V2.0.md)
 > - 前端 Buff 栏复用说明：[`../developer-reference/2026-04-29-BattlePage部位状态面板复用说明.md`](../../developer-reference/2026-04-29-BattlePage部位状态面板复用说明.md)
 > - 新伤害链路总览：[`../developer-reference/2026-04-30-V2伤害计算链路总览.md`](../../developer-reference/2026-04-30-V2伤害计算链路总览.md)
-> - 实施计划：[`../superpowers/plans/2026-04-30-talent-v2-buff-and-damage-rework-plan.md`](../superpowers/plans/2026-04-30-talent-v2-buff-and-damage-rework-plan.md)
+> - 上线后的规则变更见 [V2 天赋系统补丁记录](../../reports/2026-05-04-V2天赋系统补丁记录.md)。
 
 日期：2026-04-30
 

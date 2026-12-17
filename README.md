@@ -1,303 +1,65 @@
 # Hai-world
 
-Hai-world 是一个以 Boss 战斗为核心的实时点击小游戏项目，当前实现基于 `Vue 3 + Vite + Go(Hertz) + Redis + MongoDB`，并已扩展出房间分线、装备与强化、天赋战斗态、任务系统、消息墙、商店外观、后台管理和 OSS 图片上传链路。
+Hai-world 是以 Boss 战斗为核心的实时点击游戏，包含动态房间、装备强化、天赋、任务、留言墙、商店和后台管理。
 
-## 当前状态
+- **玩家只连一个网关。** Go/Hertz 负责登录、房间准入、资产、结算、WebSocket `/api/ws` 和只读降级通道 `/api/events`。Redis 存储战斗和账户热数据，MongoDB 保存目录、历史和归档。
+- **后台开一房，启动一个 Rust/Tokio 进程。** 生产使用独立容器，跨 Boss 复用。Go 经 Unix 套接字上的 gRPC 调用房间，验证并提交结果后才确认攻击。Rust 没有数据库凭据或公网端口。
+- **入场后锁定战斗配置。** 不点击也不会中途清退。击杀后 30 秒内可离开或继续，未确认继续者到期回大厅。离开后可调整装备、天赋和领取任务奖励。体力、自动挂机及其购买、收益、调度入口已移除。
 
-- 前端位于 `frontend/`，不引入路由库，通过 `window.location.pathname` 切页。
-- 后端位于 `backend/`，模块路径为 `long`。
-- 实时链路以前端 `WebSocket /api/ws` 为主，承载 protobuf 二进制消息；链路异常时自动回退到 `SSE /api/events`。
-- Redis 负责热数据；MongoDB 已固定启用，用于冷数据、任务、日志、归档等持久化内容。
-- 运行时配置通过 Consul KV 拉取 YAML；配置变更后进程会主动退出，由外部拉起新进程。
-- 前端构建产物先输出到 `backend/public/`，再通过 `go:embed` 编译进后端二进制。
-
-## 目录入口
-
-### 项目 Tree（精简）
-
-下面这份目录树基于当前仓库结构整理，保留主要工作目录，省略了 `node_modules`、`.git`、构建缓存和大体积产物细节。
-
-```text
-.                               # 仓库根目录
-├── .github/                    # GitHub 平台配置
-│   └── workflows/              # GitHub Actions 工作流目录
-│       └── build.yml           # 构建与发布流程
-├── .nvmrc                      # 本地与 CI 使用的 Node.js 版本
-├── AGENTS.md                   # 协作规则
-├── CLAUDE.md                   # 协作规则镜像文件
-├── Dockerfile                  # 容器镜像构建入口
-├── Makefile                    # 常用开发命令入口
-├── README.md                   # 项目主入口文档
-├── backend/                    # Go 后端主目录
-│   ├── cmd/                    # 后端可执行程序入口
-│   │   ├── backfillbosskills/  # Boss 击杀回填工具
-│   │   ├── checkbosskills/     # Boss 击杀核对工具
-│   │   ├── internal/           # 命令行工具共享内部代码
-│   │   ├── local_click_latency/# 本地点击时延测试工具
-│   │   ├── migratecolddata/    # 冷数据迁移工具
-│   │   ├── migrateroommodel/   # 房间模型迁移工具
-│   │   ├── migratetaskmodel/   # 任务模型迁移工具
-│   │   ├── printcfg/           # 配置打印工具
-│   │   ├── report/             # 报表工具
-│   │   └── server/             # 正式服务启动入口
-│   ├── config.example.yaml     # 配置示例
-│   ├── config.test.yaml        # 测试配置
-│   ├── config.yaml             # 本地默认配置
-│   ├── embed_public.go         # 嵌入前端静态资源
-│   ├── go.mod                  # Go 模块声明
-│   ├── go.sum                  # Go 依赖锁定
-│   ├── internal/               # 后端内部业务代码
-│   │   ├── admin/              # 后台鉴权与管理能力
-│   │   ├── archive/            # 冷数据归档能力
-│   │   ├── config/             # 配置加载与校验
-│   │   ├── core/               # 核心玩法与状态逻辑
-│   │   ├── events/             # 实时事件广播
-│   │   ├── httpapi/            # HTTP 与 WebSocket 接口
-│   │   ├── mongostore/         # MongoDB 存储实现
-│   │   ├── nickname/           # 昵称规则处理
-│   │   ├── oss/                # OSS 上传与签名
-│   │   ├── playerauth/         # 玩家登录鉴权
-│   │   ├── ratelimit/          # 点击限流
-│   │   ├── realtimepb/         # protobuf 生成代码
-│   │   ├── report/             # 报表查询逻辑
-│   │   └── xlog/               # 日志封装
-│   ├── public/                 # 前端构建产物目录
-│   │   ├── effects/            # 特效静态资源
-│   │   ├── favicon.svg         # 站点图标
-│   │   ├── icons.svg           # SVG 图标集
-│   │   ├── images/             # 页面图片资源
-│   │   └── index.html          # 前端入口 HTML
-│   └── reports/                # 后端侧报表产物
-├── docs/                       # 一次性文档总目录
-│   ├── README.md               # docs 索引
-│   ├── architecture/           # 架构方案
-│   ├── archive/                # 历史归档
-│   ├── demos/                  # 静态 demo
-│   ├── designs/                # 设计与策划案
-│   ├── developer-reference/    # 开发参考
-│   ├── effects/                # 特效说明
-│   ├── implementation/         # 实施记录
-│   ├── reports/                # 阶段总结
-│   └── specs/                  # 当前规范
-├── frontend/                   # Vue 前端主目录
-│   ├── README.md               # 前端局部说明
-│   ├── index.html              # 前端入口 HTML
-│   ├── package.json            # 前端依赖与 Bun 版本声明
-│   ├── bun.lock                # 前端依赖锁文件
-│   ├── public/                 # 原始静态资源
-│   │   ├── effects/            # 特效资源
-│   │   ├── favicon.svg         # 前端图标
-│   │   ├── icons.svg           # 前端图标集
-│   │   └── images/             # 前端图片资源
-│   ├── src/                    # 前端源码
-│   │   ├── App.vue             # 根组件
-│   │   ├── assets/             # 源码内静态资源
-│   │   ├── components/         # 可复用组件
-│   │   ├── main.js             # 前端启动入口
-│   │   ├── pages/              # 页面级组件
-│   │   ├── proto/              # 前端 protobuf 生成代码
-│   │   ├── style.css           # 全局样式
-│   │   ├── utils/              # 工具逻辑
-│   │   └── viteProxy.test.js   # Vite 代理相关测试
-│   └── vite.config.js          # Vite 配置
-├── lefthook.yml                # Git hook 配置
-├── pixel-assets/               # 像素素材工程目录
-│   ├── README.md               # 像素素材说明
-│   ├── oss-manifest.json       # OSS 资源清单
-│   ├── oss-url-map.json        # OSS URL 映射
-│   ├── output/                 # 像素输出产物
-│   ├── scripts/                # 像素处理脚本
-│   ├── specs/                  # 像素规格定义
-│   └── thicken-report.json     # 像素加粗报告
-├── scripts/                    # 仓库辅助脚本
-│   ├── boss_defeated_count.py  # Boss 击杀统计脚本
-│   ├── generate_equip_prompts.py # 装备提示词生成脚本
-│   └── move_players_room.sh    # 玩家切房脚本
-├── wclick.conf                 # Web 服务相关配置
-└── 大海世界.pptx               # 展示用课件
-```
-
-### 顶层
-
-- `AGENTS.md` / `CLAUDE.md`
-  - 长期协作规则，两份文件正文保持一致。
-- `README.md`
-  - 当前有效的项目入口文档。
-- `Makefile`
-  - 本地开发、测试、构建、hook 安装入口。
-- `Dockerfile`
-  - 发布镜像入口，当前基于 `cgr.dev/chainguard/static:latest`。
-- `.github/workflows/build.yml`
-  - 当前 GitHub Actions 构建与部署流程。
-- `docs/`
-  - 一次性方案、实施记录、开发参考、阶段总结、归档。
-- `scripts/`
-  - 本地运维与数据辅助脚本。
-- `pixel-assets/`
-  - 像素资源与视觉素材。
-
-### 后端 `backend/`
-
-- `cmd/server/main.go`
-  - 服务启动入口。
-- `cmd/printcfg/main.go`
-  - 配置打印工具。
-- `cmd/backfillbosskills/main.go`
-  - Boss 击杀统计回填工具。
-- `cmd/checkbosskills/main.go`
-  - Boss 击杀统计检查工具。
-- `cmd/local_click_latency/main.go`
-  - 本地点击时延测试工具。
-- `internal/httpapi/`
-  - HTTP 路由、WebSocket、静态资源与接口入口。
-- `internal/events/`
-  - SSE 订阅中心与事件广播。
-- `internal/core/`
-  - 主要玩法、状态与存储逻辑。
-- `internal/config/`
-  - Consul 配置加载。
-- `internal/mongostore/`
-  - MongoDB 冷数据与日志存储。
-- `internal/oss/`
-  - OSS 上传与签名能力。
-- `public/`
-  - 前端构建产物目录，由 Vite 输出并嵌入二进制。
-
-### 前端 `frontend/`
-
-- `src/main.js`
-  - 前端入口。
-- `src/App.vue`
-  - 根组件。
-- `src/pages/`
-  - 主要页面：战斗、资料页、任务、消息、商店、后台、天赋等。
-- `src/components/admin/`
-  - 后台管理组件。
-- `src/utils/`
-  - 实时传输、状态合并、格式化等工具。
-- `src/proto/`
-  - 前端实时协议生成代码。
+[上线与性能实测](./docs/reports/2026-12-17-Rust战斗房间上线与性能实测.md) · [单机运维与回退](./docs/operations/单机战斗房间运维.md) · [会话与场间规则](./docs/implementation/room-services/战斗会话与场间选择规则.md) · [全部文档](./docs/README.md)
 
 ## 本地开发
 
-### 环境要求
+使用 `backend/go.mod` 指定的 Go 1.27.5、`.nvmrc` 指定的 Node.js 26.15.0 和 `frontend/package.json` 指定的 Bun 1.3.13。房间需要 Rust 2024 edition、Cargo 和 protoc，完整检查还需要 rustfmt、Clippy 与 golangci-lint v2。运行游戏需要独立开发用 Redis 和 MongoDB。
 
-- Go `1.27.5`（与 `backend/go.mod` 和 CI 对齐）
-- Node.js `26.15.0` LTS 和 Bun `1.3.13`，版本分别见根目录 `.nvmrc` 和 `frontend/package.json`。
-- 运行全量检查还需 golangci-lint v2。
-- 可访问的 Redis、MongoDB、Consul
-
-当前版本仍依赖 Consul。后续迁移计划见[单机中间件取舍与配置热更新方案](./docs/architecture/2026-12-14-中间件取舍与配置热更新方案.md)。完成迁移前，请保留下面的启动参数。
-
-运行时配置由 Consul 提供，常见本地环境变量：
+在仓库根目录执行。首次用 nvm 可先执行 `nvm install`。复制配置后填入自己的数据库、管理员和玩家签名参数，不使用 OSS 时删除该示例段。不要用生产账号、数据库或命名空间做本地测试。
 
 ```bash
-export CONSUL_ADDR=http://127.0.0.1:8500
-export CONSUL_CONFIG_KEY=vote-wall/dev
-```
-
-配置字段参考：
-
-- `backend/config.example.yaml`
-- `backend/cmd/printcfg/main.go`
-
-### 常用命令
-
-在仓库根目录运行。使用 nvm 时，首次执行 `nvm install`，以后进入仓库执行 `nvm use`。如需安装 Bun，执行 `npm install -g bun@1.3.13`。
-
-```bash
-make deps
-make dev
-make backend-run
-make frontend-dev
+make deps-ci
 make build
-make test
-make check
-bun --cwd=frontend run test
-make hooks-install
-```
-
-补充命令：
-
-```bash
-make backend-backfill-boss-kills
-make backend-check-boss-kills
+test -e backend/config.local.yaml || cp backend/config.example.yaml backend/config.local.yaml
+export LONG_CONFIG_FILE="$PWD/backend/config.local.yaml"
+# 先编辑本地配置，再检查并启动
 go -C backend run ./cmd/printcfg
+make dev
 ```
 
-### 命令约束
+默认 Vite 使用 `http://127.0.0.1:5173`，将 `/api` 和 WebSocket 代理至 `http://127.0.0.1:2333`。可用 `LONG_DEV_API_TARGET` 指定开发后端。开发模式由 Go 直接启动本机 Rust 子进程，通信协议与生产相同，无需本地 Docker 执行器。服务未指定 `LONG_CONFIG_FILE` 时保留旧的 `CONSUL_ADDR` 和 `CONSUL_CONFIG_KEY` 入口。
 
-- Go 命令必须在 `backend/` 目录执行，或使用 `go -C backend ...`。
-- 用 `make deps` 安装前端依赖，用 `bun --cwd=frontend run <脚本名>` 执行前端脚本。变更前端依赖时一并提交`frontend/bun.lock`。
-- `make dev` 会同时启动 Go 后端和 Vite 前端。
-- `make build` 只构建前端产物到 `backend/public/`。
-- `make test` 只运行后端测试。
-- 首次检出后运行 `make deps-ci` 和 `make check`。全量检查先构建 `go:embed` 所需的前端产物，再运行前后端测试、`go vet`、golangci-lint 和 ESLint。
+| 命令 | 用途 |
+| --- | --- |
+| `make deps-ci` / `make deps` | 按前端锁文件冻结安装 / 开发安装 |
+| `make dev` | 构建房间程序，同时运行 Go 与 Vite |
+| `make backend-run` / `make frontend-dev` | 分别启动后端与前端 |
+| `make build` | Vite 输出到 `backend/public/`，同时生成脚本和样式的 Brotli 与 gzip 版本 |
+| `make room-build` | 构建本机 `room-worker/target/release/long-room` |
+| `make test` / `make frontend-test` | Go 常规测试 / Bun 运行 Vitest |
+| `make room-test` | Rust 格式、测试、Clippy，真实子进程、Go 和前端协议回放 |
+| `make check` | 先构建前端，再执行跨语言测试、Go vet、前后端测试及静态检查 |
+| `make hooks-install` | 按需安装 `lefthook.yml` 定义的校验，注意 `go fix` 可修改源码 |
+| `make backend-check-boss-kills` / `make backend-backfill-boss-kills` | 检查 / 回填击杀统计，回填会写数据 |
 
-## 提交前校验
+Go 使用 `go -C backend ...`，前端使用 `bun --cwd=frontend ...`。新增依赖时提交对应锁文件。前端构建须先于编译 Go，`backend/embed_public.go` 将资源嵌入网关。首次检出建议运行 `make deps-ci && make check`。
 
-仓库使用 `lefthook` 管理本地 `pre-commit`。
+## 目录入口
 
-安装：
-
-```bash
-make hooks-install
-```
-
-当前 `pre-commit` 会执行：
-
-- `go -C backend fix ./...`
-- `cd backend && golangci-lint run ./...`
-- `go -C backend test ./...`
-- `go -C backend vet ./...`
-- `bun --cwd=frontend run lint`
-- `bun --cwd=frontend run test`
+| 目录 | 主要职责 |
+| --- | --- |
+| [frontend](./frontend/README.md) | Vue 3 玩家页和管理后台，按路径切入口，按需加载非首屏页面与特效 |
+| [backend/cmd/server](./backend/cmd/server/) | 权威进程装配、热配置、生命周期和后台任务 |
+| [backend/internal/core](./backend/internal/core/) | 会话、战斗热状态、Redis 条件提交、奖励、任务和装备 |
+| [backend/internal/httpapi](./backend/internal/httpapi/) · [events](./backend/internal/events/) | HTTP、WebSocket、SSE、同房共享帧、个人消息和静态资源 |
+| [room-worker](./room-worker/) · [proto/room/v1](./proto/room/v1/) | Rust 战斗、流血、增量快照和 gRPC 契约 |
+| [roomcontrol](./backend/internal/roomcontrol/) · [roomrunner](./backend/internal/roomrunner/) | 租约、双向流、重连，以及宿主机容器启停 |
+| [config](./backend/internal/config/) · [配置模板](./backend/config.example.yaml) | YAML 读取、校验、热更新和兼容来源 |
+| [mongostore](./backend/internal/mongostore/) · [archive](./backend/internal/archive/) | 冷数据、日志、历史和异步归档 |
+| [deploy](./deploy/) · [工作流](./.github/workflows/build.yml) | 打包、隔离演练、校验安装、就绪检查和失败回退 |
+| [AGENTS.md](./AGENTS.md) · [文档索引](./docs/README.md) | 协作规则、当前规范、后续方案和归档 |
 
 ## 构建与部署
 
-### 前端产物
+`dev` 和 `main` 均执行 Bun 冻结安装、前端构建、真实 Redis 测试、Rust 与 Go 构建，以及临时主机上的三人对局和失败回退。只有 `main` 可发布到生产。Linux amd64 构建使用 Go 静态程序与 Rust musl 二进制，两个容器镜像以 `scratch` 为基础。执行器作为宿主机 systemd 服务运行。
 
-Vite 当前输出目录是 `frontend/vite.config.js` 中的 `../backend/public`，后端通过 `backend/embed_public.go` 将其嵌入编译产物，因此发布镜像只需要后端二进制即可承载静态资源。
+生产主机为 2 核 2 GB，游戏合计按约 1 GB 规划。当前执行器最多同时启动 10 房，容量不足时新房排队。检查主机可用内存、战斗 P95、回执与广播延迟后再决定是否加房。限额和压测吞吐不能直接换算成同时在线人数。
 
-### 后端发布二进制
-
-当前发布命令：
-
-```bash
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-  go -C backend build -trimpath -buildvcs=false -ldflags "-w -s -buildid=" -o long ./cmd/server
-```
-
-### GitHub Actions
-
-当前 workflow 位于 `.github/workflows/build.yml`，在 `main` 分支 push 后执行：
-
-1. 读取项目的 Node.js 和 Bun 版本，执行 `make deps-ci` 和 `make build`。
-2. 构建 Linux `amd64` 后端二进制，连同 Docker 和 Compose 文件打包上传至 `SERVER_IP` 指定的服务器。
-3. 通过 SSH 解包，使用 Docker Compose 在服务器端构建并重建服务，最后清理悬空镜像。
-
-### 服务器部署约束
-
-- 当前只有一台阿里云 2C2G 主机。系统和中间件估计占用 800 MB 至 1 GB，全部游戏服务合计暂按约 1 GB 规划。两个 vCPU 由整机共享。
-- 当前 Compose 运行一个 `long` 服务。后续房间独立运行时，网关、后台、Runner 和所有房间仍共享同一份[单机资源预算](./docs/implementation/room-services/README.md#单机资源预算)。
-- 部署目录为 `/home/docker-images/long`。具体发布步骤见 [GitHub Actions 工作流](./.github/workflows/build.yml)，下列命令展示解包后的网络准备与构建启动步骤。
-
-```bash
-cd /home/docker-images/long
-docker network inspect docker-compose_app-net >/dev/null 2>&1 || \
-  docker network create docker-compose_app-net
-CONSUL_ADDR=... CONSUL_CONFIG_KEY=... docker compose up -d --build --force-recreate
-```
-
-## 测试特性
-
-- 后端测试使用 `miniredis`，不依赖真实 Redis。
-- 前端测试主要使用 `vitest` 做源码模式校验和工具逻辑校验，不依赖完整浏览器渲染环境。
-
-## 文档入口
-
-- [项目文档索引](./docs/README.md)汇总当前方案、开发参考、数值规范和候选设计。
-- [房间服务化路线](./docs/implementation/room-services/README.md)给出七阶段交付、单机资源预算、工期与回退条件。
-- [战斗性能与 Rust 房间服务评估](./docs/reports/2026-12-14-战斗性能与Rust房间服务评估.md)记录进程容量与压测建议。
-- [点击延迟脚本](./docs/developer-reference/2026-05-06-local-click-latency-脚本使用说明.md)用于本地排查。
-- [历史归档](./docs/archive/)保存已完成或废弃的文档。
+[运维手册](./docs/operations/单机战斗房间运维.md)包含配置修改、发布、恢复及隔离测试方法。历史房间方案与后续拆分范围见[七阶段路线](./docs/implementation/room-services/README.md)。旧的直写 Redis 切房脚本不适用于战斗会话，管理操作使用后台。
