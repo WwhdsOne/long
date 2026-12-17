@@ -1760,8 +1760,13 @@ func (s *Store) totalClickCount(ctx context.Context) (int64, error) {
 	for _, score := range scores {
 		total += int64(score.Score)
 	}
-	if setErr := s.client.Set(ctx, s.totalVotesKey, strconv.FormatInt(total, 10), 0).Err(); setErr != nil {
-		return 0, setErr
+	// 回填期间可能已经有房间提交了首击，优先保留实际计数。
+	inserted, err := s.client.SetNX(ctx, s.totalVotesKey, total, 0).Result()
+	if err != nil {
+		return 0, err
+	}
+	if !inserted {
+		return s.client.Get(ctx, s.totalVotesKey).Int64()
 	}
 	return total, nil
 }

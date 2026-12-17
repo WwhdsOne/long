@@ -16,6 +16,35 @@ type lostCommitReceipt struct {
 	redis.UniversalClient
 }
 
+type clickDuringSnapshot struct {
+	redis.UniversalClient
+	total string
+}
+
+func (c clickDuringSnapshot) ZRangeWithScores(ctx context.Context, key string, start, stop int64) *redis.ZSliceCmd {
+	scores := c.UniversalClient.ZRangeWithScores(ctx, key, start, stop)
+	// 首次快照刚读完空榜，第一击就在快照回填之前成功计数。
+	pipe := c.TxPipeline()
+	pipe.ZIncrBy(ctx, key, 1, "甲")
+	pipe.Incr(ctx, c.total)
+	if _, err := pipe.Exec(ctx); err != nil {
+		scores.SetErr(err)
+	}
+	return scores
+}
+
+func TestRoomIntegritySnapshotCannotEraseFirstClick(t *testing.T) {
+	ctx := t.Context()
+	s, cleanup := newTestStore(t)
+	defer cleanup()
+	s.client = clickDuringSnapshot{s.client, s.totalVotesKey}
+	total, err := s.totalClickCount(ctx)
+	requireRoomOK(t, err)
+	if got := s.client.Get(ctx, s.totalVotesKey).Val(); total != 1 || got != "1" {
+		t.Fatalf("快照回填覆盖首击，返回 %d，实际存储 %s", total, got)
+	}
+}
+
 func (db lostCommitReceipt) EvalSha(ctx context.Context, hash string, keys []string, args ...any) *redis.Cmd {
 	cmd := db.UniversalClient.EvalSha(ctx, hash, keys, args...)
 	if hash == commitBattleScript.Hash() && cmd.Err() == nil {
