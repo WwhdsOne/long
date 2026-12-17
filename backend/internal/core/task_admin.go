@@ -59,7 +59,7 @@ func (s *Store) SaveTaskDefinition(ctx context.Context, item TaskDefinition) err
 		return ErrTaskNotClaimable
 	}
 	item.UpdatedAt = nowUnix
-	return s.taskDefinitionStore.UpsertTaskDefinition(ctx, item)
+	return s.upsertTask(ctx, item)
 }
 
 func (s *Store) ActivateTaskDefinition(ctx context.Context, taskID string) error {
@@ -80,7 +80,7 @@ func (s *Store) ActivateTaskDefinition(ctx context.Context, taskID string) error
 	}
 	task.Status = TaskStatusActive
 	task.UpdatedAt = s.now().Unix()
-	return s.taskDefinitionStore.UpsertTaskDefinition(ctx, *task)
+	return s.upsertTask(ctx, *task)
 }
 
 func (s *Store) DeactivateTaskDefinition(ctx context.Context, taskID string) error {
@@ -97,7 +97,7 @@ func (s *Store) DeactivateTaskDefinition(ctx context.Context, taskID string) err
 	*task = NormalizeTaskDefinitionModel(*task)
 	task.Status = TaskStatusInactive
 	task.UpdatedAt = s.now().Unix()
-	return s.taskDefinitionStore.UpsertTaskDefinition(ctx, *task)
+	return s.upsertTask(ctx, *task)
 }
 
 func (s *Store) DuplicateTaskDefinition(ctx context.Context, taskID string, newTaskID string) (*TaskDefinition, error) {
@@ -133,7 +133,7 @@ func (s *Store) DuplicateTaskDefinition(ctx context.Context, taskID string, newT
 	copyTask.CreatedAt = nowUnix
 	copyTask.UpdatedAt = nowUnix
 	copyTask.Rewards = normalizeTaskRewards(copyTask.Rewards)
-	if err := s.taskDefinitionStore.UpsertTaskDefinition(ctx, copyTask); err != nil {
+	if err := s.upsertTask(ctx, copyTask); err != nil {
 		return nil, err
 	}
 	return &copyTask, nil
@@ -164,7 +164,7 @@ func (s *Store) ArchiveExpiredTaskCycles(ctx context.Context, nowTime time.Time)
 		if task.WindowKind == TaskWindowFixedRange && task.EndAt > 0 && task.EndAt < nowTime.Unix() && task.Status == TaskStatusActive {
 			task.Status = TaskStatusExpired
 			task.UpdatedAt = nowTime.Unix()
-			if err := s.taskDefinitionStore.UpsertTaskDefinition(ctx, task); err != nil {
+			if err := s.upsertTask(ctx, task); err != nil {
 				return nil, err
 			}
 		}

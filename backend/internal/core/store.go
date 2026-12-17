@@ -445,6 +445,7 @@ type BulkSalvageResult struct {
 
 // ClickResult 点击结果，包含更新后的增量与状态摘要
 type ClickResult struct {
+	Replayed             bool                   `json:"-"`
 	Delta                int64                  `json:"delta"`
 	RoomID               string                 `json:"roomId,omitempty"`
 	BossDamage           int64                  `json:"bossDamage,omitempty"`
@@ -559,6 +560,7 @@ type StoreOptions struct {
 // Store Redis 投票存储，管理按钮列表、点击计数、Boss 与装备状态
 type Store struct {
 	roomRegistry                  roomRegistry
+	clickTasks                    clickTaskCache
 	roomLifecycle                 RoomLifecycle
 	frozenStats                   sync.Map
 	roomLocks                     sync.Map
@@ -859,6 +861,9 @@ func (s *Store) ValidateNickname(_ context.Context, nickname string) error {
 
 // GetSnapshot 获取公共快照（公共排行榜 + Boss 状态）
 func (s *Store) GetSnapshot(ctx context.Context) (Snapshot, error) {
+	if s.roomLifecycle != nil {
+		return s.GetSnapshotForRoom(ctx, hallRoomID)
+	}
 	return s.GetSnapshotForRoom(ctx, s.defaultRoomID())
 }
 
@@ -1111,6 +1116,9 @@ func (s *Store) ClickButton(ctx context.Context, slug string, nickname string, c
 	normalizedNickname, err := s.validatedNickname(nickname)
 	if err != nil {
 		return ClickResult{}, err
+	}
+	if s.roomLifecycle != nil {
+		return s.roomAttack(ctx, normalizedNickname, strings.TrimSpace(slug), RoomClick{}, false)
 	}
 	if _, banned, err := s.GetAccountRiskBanStatus(ctx, normalizedNickname); err != nil {
 		return ClickResult{}, err
@@ -1624,6 +1632,10 @@ func (s *Store) ListBossLeaderboard(ctx context.Context, bossID string, limit in
 		return nil, err
 	}
 
+	return bossLeaderboardEntries(scores), nil
+}
+
+func bossLeaderboardEntries(scores []redis.Z) []BossLeaderboardEntry {
 	leaderboard := make([]BossLeaderboardEntry, 0, len(scores))
 	for index, score := range scores {
 		nickname, ok := score.Member.(string)
@@ -1638,7 +1650,7 @@ func (s *Store) ListBossLeaderboard(ctx context.Context, bossID string, limit in
 		})
 	}
 
-	return leaderboard, nil
+	return leaderboard
 }
 
 // ListLeaderboard 获取排行榜前 N 名。
@@ -1834,6 +1846,9 @@ func (s *Store) applyClickCountOnly(ctx context.Context, nickname string, delta 
 }
 
 func (s *Store) clickBossPart(ctx context.Context, target string, nickname string, comboCount int64) (ClickResult, error) {
+	if s.roomLifecycle != nil {
+		return s.roomAttack(ctx, nickname, strings.TrimSpace(target), RoomClick{}, false)
+	}
 	x, y, ok := parseBossPartClickTarget(target)
 	if !ok {
 		return ClickResult{}, ErrBossPartNotFound
@@ -2307,6 +2322,9 @@ func applyTalentBleedTicks(boss *Boss, combatState *TalentCombatState, nowMs int
 }
 
 func (s *Store) ProcessTalentBleedTicks(ctx context.Context) ([]StateChange, error) {
+	if s.roomLifecycle != nil {
+		return s.tickRoomBleeds(ctx)
+	}
 	boss, err := s.currentBoss(ctx)
 	if err != nil {
 		return nil, err
@@ -2891,28 +2909,34 @@ func (s *Store) currentBossFromCmdable(ctx context.Context, client redis.Cmdable
 		return nil, nil
 	}
 	roomID = s.normalizeRoomID(roomID)
-	values, err := client.HMGet(ctx, s.bossCurrentKeyForRoom(roomID),
-		"id",
-		"template_id",
-		"room_id",
-		"queue_id",
-		"name",
-		"status",
-		"max_hp",
-		"current_hp",
-		"gold_on_kill",
-		"stone_on_kill",
-		"inscription_stone_drop_rate_percent",
-		"inscription_stone_drop_count_min",
-		"inscription_stone_drop_count_max",
-		"talent_points_on_kill",
-		"parts",
-		"started_at",
-		"defeated_at",
-	).Result()
+	values, err := client.HMGet(ctx, s.bossCurrentKeyForRoom(roomID), bossRuntimeFields...).Result()
 	if err != nil {
 		return nil, err
 	}
+	return s.bossFromRuntime(roomID, values)
+}
+
+var bossRuntimeFields = []string{
+	"id",
+	"template_id",
+	"room_id",
+	"queue_id",
+	"name",
+	"status",
+	"max_hp",
+	"current_hp",
+	"gold_on_kill",
+	"stone_on_kill",
+	"inscription_stone_drop_rate_percent",
+	"inscription_stone_drop_count_min",
+	"inscription_stone_drop_count_max",
+	"talent_points_on_kill",
+	"parts",
+	"started_at",
+	"defeated_at",
+}
+
+func (s *Store) bossFromRuntime(roomID string, values []any) (*Boss, error) {
 	id := strings.TrimSpace(stringValue(values, 0))
 	name := strings.TrimSpace(stringValue(values, 4))
 	if id == "" && name == "" {
@@ -2921,7 +2945,11 @@ func (s *Store) currentBossFromCmdable(ctx context.Context, client redis.Cmdable
 
 	var parts []BossPart
 	if partsRaw := stringValue(values, 14); partsRaw != "" {
-		parts, _ = decodeBossParts([]byte(partsRaw))
+		var err error
+		parts, err = decodeBossParts([]byte(partsRaw))
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return &Boss{

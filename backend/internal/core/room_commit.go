@@ -1,0 +1,135 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+
+	"github.com/redis/go-redis/v9"
+)
+
+// 单房命令在确认回复之前核对归属、快照、会话与场次。大整数血量作为十进制字符串传递。
+// Redis 脚本运行错误不会自动撤销早先写入，所有可能出现类型或非数字错误的键先校验。
+var commitBattleScript = redis.NewScript(`
+local room,owner,epoch,seq,boss,nick,sid=unpack(ARGV,1,7)
+local old=redis.call('GET',KEYS[12])
+if old then return {'replay',old} end
+local t=redis.call('TIME')
+local now=t[1]*1000+math.floor(t[2]/1000)
+local control=redis.call('HMGET',KEYS[1],'desired','instance','epoch','seq','lease_until','phase','boss_id','generation')
+if control[1]~='1' or control[2]~=owner or control[3]~=epoch or (control[4] or '0')~=seq or
+   tonumber(control[5] or '0')<=now or control[6]~='fighting' or control[7]~=boss then return {'stale'} end
+local session=redis.call('HMGET',KEYS[2],'id','room_id','generation')
+if session[1]~=sid or session[2]~=room or session[3]~=control[8] or redis.call('HGET',KEYS[3],nick)~=sid then return {'locked'} end
+local live=redis.call('HMGET',KEYS[4],'id','current_hp','status')
+if live[1]~=boss or live[2]~=ARGV[8] or live[3]~='active' then return {'stale'} end
+local click=ARGV[16]=='1'
+if click and tonumber(redis.call('GET',KEYS[15]) or 0)>tonumber(ARGV[15]) then return {'banned'} end
+local function check(index,kind)
+ local ty=redis.call('TYPE',KEYS[index]).ok
+ if ty~='none' and ty~=kind then error('非法战斗存储类型 '..index) end
+end
+local function counter(value)
+ if value and (not string.match(value,'^%d+$') or (#value>1 and string.sub(value,1,1)=='0') or #value>19 or (#value==19 and value>='9223372036854775807')) then error('战斗计数异常') end
+end
+check(5,'hash')
+check(6,'set')
+check(7,'zset')
+check(13,'zset')
+check(14,'list')
+counter(seq)
+local tasks=tonumber(ARGV[22])
+if click then
+ counter(redis.call('HGET',KEYS[8],'click_count'))
+ counter(redis.call('GET',KEYS[11]))
+ check(9,'zset')
+ check(10,'zset')
+ for i=1,tasks do
+  counter(redis.call('HGET',KEYS[14+2*i],'progress'))
+  check(15+2*i,'set')
+ end
+end
+
+redis.call('HINCRBY',KEYS[1],'seq',1)
+redis.call('HSET',KEYS[4],'current_hp',ARGV[9],'parts',ARGV[10],'status',ARGV[13])
+redis.call('HSET',KEYS[5],'state',ARGV[11])
+redis.call('SADD',KEYS[6],nick)
+if ARGV[20]=='0' then redis.call('ZREM',KEYS[13],ARGV[21])
+else redis.call('ZADD',KEYS[13],ARGV[20],ARGV[21]) end
+local damage='0'
+if ARGV[12]~='0' then damage=redis.call('ZINCRBY',KEYS[7],ARGV[12],nick)
+else damage=redis.call('ZSCORE',KEYS[7],nick) or '0' end
+local members=redis.call('ZCARD',KEYS[7])
+local count='0'
+if click then
+ redis.call('HSET',KEYS[5],'last_click_ms',ARGV[14],'last_combo',ARGV[17])
+ redis.call('HINCRBY',KEYS[8],'click_count',1)
+ count=redis.call('HGET',KEYS[8],'click_count')
+ redis.call('HSET',KEYS[8],'nickname',nick,'updated_at',ARGV[15])
+ redis.call('ZINCRBY',KEYS[9],1,nick)
+ redis.call('ZADD',KEYS[10],ARGV[15],nick)
+ redis.call('INCR',KEYS[11])
+ for i=1,tasks do
+  local key,players=KEYS[14+2*i],KEYS[15+2*i]
+  local target,expiry=ARGV[21+2*i],ARGV[22+2*i]
+  local progress=redis.call('HINCRBY',key,'progress',1)
+  redis.call('HSET',key,'target_value',target)
+  if redis.call('HGET',key,'status')~='claimed' then
+   if tonumber(target)>0 and progress>=tonumber(target) then
+    redis.call('HSET',key,'status','completed_unclaimed')
+    if (redis.call('HGET',key,'completed_at') or '0')=='0' then redis.call('HSET',key,'completed_at',ARGV[15]) end
+   else redis.call('HSET',key,'status','in_progress') end
+  end
+  redis.call('SADD',players,nick)
+  if expiry~='0' then redis.call('EXPIREAT',key,expiry) redis.call('EXPIREAT',players,expiry) end
+ end
+else
+ for i=23,#ARGV do redis.call('RPUSH',KEYS[14],ARGV[i]) end
+end
+if ARGV[13]=='defeated' then
+ redis.call('HSET',KEYS[4],'defeated_at',ARGV[15])
+ redis.call('HSET',KEYS[1],'phase','intermission','window_id',boss,'started_at',ARGV[14],'deadline_at',tonumber(ARGV[14])+30000)
+end
+if click then
+ redis.call('SET',KEYS[12],ARGV[18]..'|'..count..'|'..damage..'|'..members..'|'..ARGV[19],'EX',120)
+end
+return {'ok',count,damage,members}
+`)
+
+// 只扫描到期的流血记录。房间异常继续处理其他房间，未提交的定时伤害保留原时间。
+func (s *Store) tickRoomBleeds(ctx context.Context) ([]StateChange, error) {
+	now := s.now()
+	key := s.namespace + "room:bleeds"
+	due, err := s.client.ZRangeByScoreWithScores(ctx, key, &redis.ZRangeBy{Min: "-inf", Max: strconv.FormatInt(now.UnixMilli(), 10), Count: 512}).Result()
+	if err != nil {
+		return nil, err
+	}
+	var changes []StateChange
+	var first error
+	for _, v := range due {
+		member, _ := v.Member.(string)
+		room, nick, ok := strings.Cut(member, "|")
+		if !ok || !s.isKnownRoom(room) {
+			continue
+		}
+		result, e := s.roomAttack(ctx, nick, "", RoomClick{RoomID: room}, true)
+		if errors.Is(e, ErrBattleLocked) || errors.Is(e, ErrBossPartNotFound) || e == nil && result.Boss == nil {
+			e = removeExpiredBleed.Run(ctx, s.client, []string{key}, member, int64(v.Score)).Err()
+		}
+		if e != nil {
+			if first == nil {
+				first = e
+			}
+			continue
+		}
+		if result.Boss != nil {
+			changes = append(changes, StateChange{Type: StateChangeBossChanged, Nickname: nick, RoomID: room, Timestamp: now.Unix(), BroadcastUserAll: result.BroadcastUserAll})
+		}
+	}
+	return changes, first
+}
+
+var removeExpiredBleed = redis.NewScript(`
+if tonumber(redis.call('ZSCORE',KEYS[1],ARGV[1]) or -1)==tonumber(ARGV[2]) then return redis.call('ZREM',KEYS[1],ARGV[1]) end
+return 0`)
