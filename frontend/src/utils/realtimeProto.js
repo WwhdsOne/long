@@ -109,8 +109,12 @@ function compactParts(runtime) {
 
 function bossDelta(message, compact = false) {
     const runtime = message.runtime
-    if (compact && (!message.roomId || !message.bossId || !runtime?.status || runtime.currentHp < 0 ||
-        message.bossVersion < 0 || message.baseVersion < 0 || message.epoch < 0)) {
+    const currentHp = runtime ? int64(runtime.currentHp) : 0
+    const bossVersion = int64(message.bossVersion)
+    const baseVersion = compact ? int64(message.baseVersion) : 0
+    const epoch = compact ? int64(message.epoch) : 0
+    if (compact && (!message.roomId || !message.bossId || !runtime?.status || currentHp < 0 ||
+        bossVersion < 0 || baseVersion < 0 || epoch < 0)) {
         throw new Error('战斗增量缺少有效基准')
     }
     return {
@@ -119,15 +123,15 @@ function bossDelta(message, compact = false) {
             totalVotes: int64(message.totalVotes),
             roomId: message.roomId,
             bossId: message.bossId,
-            bossVersion: int64(message.bossVersion),
+            bossVersion,
             ...(compact && {
-                baseVersion: int64(message.baseVersion),
+                baseVersion,
                 full: message.full,
-                epoch: int64(message.epoch),
+                epoch,
             }),
             bossRuntime: runtime ? {
                 status: runtime.status,
-                currentHp: int64(runtime.currentHp),
+                currentHp,
                 defeatedAt: int64(runtime.defeatedAt),
                 parts: compact ? compactParts(runtime) : runtime.parts.map((part) => ({
                     x: part.x,

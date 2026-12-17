@@ -68,4 +68,14 @@ describe('后台房间命令', () => {
         expect(admin.fetchAdminRoomSettings).toHaveBeenCalledTimes(3)
         expect(admin.setSuccess).not.toHaveBeenCalled()
     })
+
+    it('明确启动失败后使用新的命令号恢复服务', async () => {
+        const admin = setup()
+        admin.fetchWithTimeout.mockResolvedValueOnce(Response.json({error: 'ROOM_START_FAILED'}, {status: 503}))
+            .mockResolvedValueOnce(Response.json(room))
+        await admin.setRoomOpen(room, true)
+        expect(admin.errorMessage.value).toContain('未就绪')
+        await admin.setRoomOpen(room, true)
+        expect(admin.fetchWithTimeout.mock.calls[0][1].body).not.toEqual(admin.fetchWithTimeout.mock.calls[1][1].body)
+    })
 })

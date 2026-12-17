@@ -1,4 +1,5 @@
 import {createCommandId} from '../../utils/commandId'
+import {adminErrorMessage} from './request'
 
 export function createAdminPageActions(state) {
     const {
@@ -93,8 +94,9 @@ export function createAdminPageActions(state) {
                 body: JSON.stringify({...payload, commandId}),
             })
             if (!response.ok) {
-                if (response.status < 500) pendingRoomCommands.delete(key)
-                errorMessage.value = await readErrorMessage(response, '房间操作未确认，请刷新状态。')
+                const failure = await response.json().catch(() => ({}))
+                if (response.status < 500 || failure.error === 'ROOM_START_FAILED') pendingRoomCommands.delete(key)
+                errorMessage.value = adminErrorMessage(failure, '房间操作未确认，请刷新状态。')
                 return false
             }
             const room = await response.json()

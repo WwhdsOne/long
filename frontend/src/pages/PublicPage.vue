@@ -6,6 +6,7 @@ import MessagesPage from './MessagesPage.vue'
 import ShopPage from './ShopPage.vue'
 import TaskPage from './TaskPage.vue'
 import TalentsPage from './TalentsPage.vue'
+import BattleSessionBar from '../components/BattleSessionBar.vue'
 import {usePublicPageState} from './publicPageState'
 import {formatCompact} from '../utils/formatNumber.js'
 import wechatGroupImage from '../assets/community/wechat-group.png'
@@ -14,6 +15,7 @@ let loginTurnstileScriptPromise = null
 
 const {
   publicPages,
+  battleLocked,
   currentPublicPage,
   navigatePublicPage,
   hasClaimableTasks,
@@ -269,6 +271,7 @@ onBeforeUnmount(() => {
       {{ isLoggedIn ? '退出登录' : '登录/注册' }}
     </button>
   </nav>
+  <BattleSessionBar v-if="battleLocked"/>
   <main class="page-shell">
 
     <template v-if="!isBattlePage">

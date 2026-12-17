@@ -84,15 +84,16 @@ function roomOnlineText(room) {
 }
 
 function roomAvgHpText(room) {
-  const value = formatCompact(Math.max(0, Number(room?.currentBossAvgHp || 0)))
+  const value = formatCompact(room?.currentBossAvgHp || 0)
   return value === '0' ? '--' : value
 }
 
 function roomStatusLabel(room) {
   if (!room) return '未知'
   if (isCurrentRoom(room)) return '当前房间'
-  if (room?.joinable !== true) return '冷却中'
-  return room.cycleEnabled ? '可切换' : '待开放'
+  if (room?.joinable !== true) return '暂不可加入'
+  if (room.phase === 'intermission' || room.currentBossStatus === 'defeated') return '场间选择'
+  return room.cycleEnabled ? '循环战斗' : '单场战斗'
 }
 
 function roomActionLabel(room) {
@@ -122,6 +123,7 @@ function canJoin(room) {
       </div>
       <RoomSwitchCooldownTag :cooldown-remaining-seconds="cooldownRemainingSeconds"/>
     </div>
+    <p class="room-selector__hint">入房后锁定战斗配置和任务领奖。击败 Boss 后有 30 秒选择，未选择继续将返回大厅。</p>
     <div class="room-selector__list">
       <button
           v-for="(room, index) in rooms"
@@ -147,7 +149,7 @@ function canJoin(room) {
         </span>
         <span class="room-selector__stats">
           <span>
-            <small>在线</small>
+            <small>在房</small>
             <strong>{{ roomOnlineText(room) }}</strong>
           </span>
           <span>
@@ -174,12 +176,18 @@ function canJoin(room) {
   rgba(12, 21, 35, 0.78);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.34);
   backdrop-filter: blur(18px);
-  /* 改为：第一行头部20px，第二行占满剩余空间 */
-  grid-template-rows: 20px 1fr;
+  grid-template-rows: auto auto minmax(0, 1fr);
   /* 给整体一个最大高度（按需调整），防止无限撑高 */
   max-height: 920px; /* 放大到足够容纳 3 列 * 5 行房间卡 */
 
   overflow: hidden; /* 溢出交给内部列表处理 */
+}
+
+.room-selector__hint {
+  margin: 0;
+  font-size: .82rem;
+  color: #bad0ef;
+  line-height: 1.5;
 }
 
 .room-selector__head {

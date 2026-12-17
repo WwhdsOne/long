@@ -17,6 +17,7 @@ const {
   combatStats,
   nickname,
   actioningItemId,
+  battleLocked,
   gold,
   stones,
   inscriptionStones,
@@ -714,7 +715,8 @@ onBeforeUnmount(() => {
                 class="armory-backpack-cell__button"
                 type="button"
                 :disabled="!isLoggedIn || actioningItemId === (item.instanceId || item.itemId)"
-                @click="toggleItemEquip(item.instanceId || item.itemId, item.equipped)"
+                :aria-disabled="battleLocked"
+                @click="!battleLocked && toggleItemEquip(item.instanceId || item.itemId, item.equipped)"
                 @contextmenu="openItemContextMenu($event, item)"
             >
               <img
@@ -750,7 +752,7 @@ onBeforeUnmount(() => {
                 <span :class="equipmentNameClass(item)">{{ equipmentNameParts(item).text }}</span>
               </strong>
               <span>{{ item.slot || '未分类' }}</span>
-              <span>强化 +{{ item.enhanceLevel || 0 }} · {{ item.equipped ? '已装备' : '点击穿戴' }}</span>
+              <span>强化 +{{ item.enhanceLevel || 0 }} · {{ item.equipped ? '已装备' : battleLocked ? '战斗锁定' : '点击穿戴' }}</span>
               <span>词条 {{ item.affixCount || 0 }} / {{ item.affixLimit || 0 }}</span>
               <span>{{ item.locked ? '已锁定（不参与一键分解）' : '未锁定' }}</span>
             </div>
@@ -766,19 +768,19 @@ onBeforeUnmount(() => {
         :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
         @click.stop
     >
-      <button class="inventory-context-menu__item" type="button" @click="handleContextToggleEquip">
+      <button class="inventory-context-menu__item" type="button" :disabled="battleLocked" @click="handleContextToggleEquip">
         {{ contextMenu.item.equipped ? '卸下' : '穿戴' }}
       </button>
-      <button class="inventory-context-menu__item" type="button" @click="handleContextEnhance">
+      <button class="inventory-context-menu__item" type="button" :disabled="battleLocked" @click="handleContextEnhance">
         强化
       </button>
-      <button class="inventory-context-menu__item" type="button" @click="handleContextInscribe">
+      <button class="inventory-context-menu__item" type="button" :disabled="battleLocked" @click="handleContextInscribe">
         铭刻
       </button>
       <button class="inventory-context-menu__item" type="button" @click="handleContextToggleLock">
         {{ contextMenu.item.locked ? '解锁' : '锁定' }}
       </button>
-      <button class="inventory-context-menu__item" type="button" @click="handleContextSalvage">
+      <button class="inventory-context-menu__item" type="button" :disabled="battleLocked && contextMenu.item.equipped" @click="handleContextSalvage">
         分解
       </button>
     </section>
@@ -835,7 +837,7 @@ onBeforeUnmount(() => {
         <p v-if="enhanceFeedback" class="feedback feedback--error">{{ enhanceFeedback }}</p>
         <div class="announcement-modal__actions">
           <button class="nickname-form__ghost" type="button" @click="cancelEnhance">取消</button>
-          <button class="nickname-form__submit" type="button" :disabled="!enhanceCanConfirm" @click="confirmEnhance">
+          <button class="nickname-form__submit" type="button" :disabled="battleLocked || !enhanceCanConfirm" @click="confirmEnhance">
             确认强化
           </button>
         </div>
@@ -861,7 +863,7 @@ onBeforeUnmount(() => {
         <p v-if="inscribeFeedback" class="feedback feedback--error">{{ inscribeFeedback }}</p>
         <div class="announcement-modal__actions">
           <button class="nickname-form__ghost" type="button" @click="cancelInscribe">取消</button>
-          <button class="nickname-form__submit" type="button" @click="confirmInscribe">
+          <button class="nickname-form__submit" type="button" :disabled="battleLocked" @click="confirmInscribe">
             确认铭刻
           </button>
         </div>
@@ -986,7 +988,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="announcement-modal__actions">
           <button class="nickname-form__ghost" type="button" @click="cancelSalvage">取消</button>
-          <button class="nickname-form__submit" type="button" @click="confirmSalvage">确认分解</button>
+          <button class="nickname-form__submit" type="button" :disabled="battleLocked && salvageConfirmItem.equipped" @click="confirmSalvage">确认分解</button>
         </div>
       </article>
     </section>

@@ -5,7 +5,7 @@ import {effectAssetUrl} from '../utils/effectAssets'
 import {playUiActionSound} from '../utils/soundEffects'
 
 
-const {isLoggedIn, talentPoints: sharedTalentPoints} = usePublicPageState()
+const {battle, battleLocked, isLoggedIn, talentPoints: sharedTalentPoints} = usePublicPageState()
 
 const loading = ref(false)
 const learnLoading = ref(false)
@@ -457,6 +457,11 @@ async function selectTree(tree) {
 }
 
 async function handleNodeClick(item) {
+  if (battleLocked.value) {
+    selectNode(item)
+    showToast('战斗中无法升级天赋')
+    return
+  }
   if (!isLoggedIn.value || learnLoading.value) return
   const currentLevel = nodeLevel(item.id)
   const maxLevel = item.maxLevel || 5
@@ -482,6 +487,7 @@ async function handleNodeClick(item) {
     })
     if (!resp.ok) {
       const data = await safeJSON(resp)
+      if (data?.error === 'BATTLE_LOCKED') void battle.refresh()
       throw new Error(data?.message || '升级失败')
     }
     const data = await resp.json()
@@ -497,7 +503,7 @@ async function handleNodeClick(item) {
 }
 
 async function handleOverflowUpgrade() {
-  if (!isLoggedIn.value || learnLoading.value) return
+  if (battleLocked.value || !isLoggedIn.value || learnLoading.value) return
   if (overflowUpgradeCost.value > availableTalentPoints.value) {
     showToast('天赋点不足')
     return
@@ -514,6 +520,7 @@ async function handleOverflowUpgrade() {
     })
     if (!resp.ok) {
       const data = await safeJSON(resp)
+      if (data?.error === 'BATTLE_LOCKED') void battle.refresh()
       throw new Error(data?.message || '溢出强化失败')
     }
     const data = await resp.json()
@@ -531,9 +538,9 @@ function clearNode() {
 }
 
 async function resetTalents() {
-  if (!isLoggedIn.value) return
+  if (battleLocked.value || !isLoggedIn.value) return
   if (!(await showConfirm('确认洗点', '普通天赋与溢出强化都会被清空并返还，确定继续吗？'))) return
-
+  if (battleLocked.value) return
   loading.value = true
   errorMsg.value = ''
   try {
@@ -544,6 +551,7 @@ async function resetTalents() {
 
     if (!res.ok) {
       const payload = await safeJSON(res)
+      if (payload?.error === 'BATTLE_LOCKED') void battle.refresh()
       throw new Error(payload?.message || '洗点失败')
     }
 
@@ -580,7 +588,7 @@ watch(isLoggedIn, (val) => {
           <span>当前天赋点</span>
           <strong>{{ availableTalentPoints }}</strong>
         </div>
-        <button class="nickname-form__ghost" :disabled="loading" @click="resetTalents">洗点返还</button>
+        <button class="nickname-form__ghost" :disabled="battleLocked || loading" @click="resetTalents">洗点返还</button>
       </div>
     </header>
 
@@ -647,7 +655,7 @@ watch(isLoggedIn, (val) => {
           </div>
           <button
               class="talent-overflow__button"
-              :disabled="learnLoading || overflowUpgradeCost > availableTalentPoints"
+              :disabled="battleLocked || learnLoading || overflowUpgradeCost > availableTalentPoints"
               @click="handleOverflowUpgrade"
           >
             消耗 1000 点随机强化
@@ -732,6 +740,7 @@ watch(isLoggedIn, (val) => {
               { 'talent-dot--selected': selectedMarker?.id === item.id },
             ]"
               :style="ringNodeStyle(item)"
+              :aria-disabled="battleLocked"
               @click="handleNodeClick(item)"
               @mouseenter="selectNode(item)"
               @mouseleave="clearNode"

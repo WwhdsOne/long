@@ -3,7 +3,6 @@ import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {usePublicPageState} from './publicPageState'
 import PixelEffectCanvas from '../components/PixelEffectCanvas.vue'
 import RoomSelector from '../components/RoomSelector.vue'
-import RoomSwitchCooldownTag from '../components/RoomSwitchCooldownTag.vue'
 import {formatCompact, formatIntegerExact, ratioPercent} from '../utils/formatNumber.js'
 import wechatGroupImage from '../assets/community/wechat-group.png'
 
@@ -15,6 +14,8 @@ const {
   bossStoneRange,
   bossInscriptionStoneRange,
   bossTalentPointsOnKill,
+  canAttack,
+  battleLocked,
   currentRoomId,
   currentRoom,
   rooms,
@@ -149,7 +150,6 @@ const bossBattlePower = computed(() => {
 
 const comboMilestoneText = ref('')
 const comboMilestoneTick = ref(0)
-const pendingScrollToTopAfterExit = ref(false)
 let comboMilestoneTimer = 0
 
 watch(() => comboCount.value, (next, prev) => {
@@ -164,23 +164,13 @@ watch(() => comboCount.value, (next, prev) => {
   }, 900)
 })
 
-watch(() => currentRoomId.value, (next, prev) => {
-  if (!pendingScrollToTopAfterExit.value) return
-  if (String(prev || '') === HALL_ROOM_ID) {
-    pendingScrollToTopAfterExit.value = false
-    return
-  }
-  if (String(next || '') !== HALL_ROOM_ID) return
-  pendingScrollToTopAfterExit.value = false
-  window.scrollTo({top: 0, behavior: 'smooth'})
-})
-
 watch(() => currentRoomId.value, async (next, prev) => {
   if (String(next || '') === HALL_ROOM_ID && String(prev || '') !== HALL_ROOM_ID) {
+    if (prev) window.scrollTo({top: 0, behavior: 'smooth'})
     await loadHallLeaderboardSnapshot()
     return
   }
-  if (String(next || '') !== HALL_ROOM_ID && String(prev || '') === HALL_ROOM_ID) {
+  if (String(next || '') !== HALL_ROOM_ID) {
     resetHallLeaderboardSnapshot()
   }
 }, {immediate: true})
@@ -207,12 +197,6 @@ const roomJoinCooldownRemainingSeconds = computed(() => {
   if (!Number.isFinite(endsAt) || endsAt <= 0) return 0
   return Math.max(0, Math.ceil((endsAt - Date.now()) / 1000))
 })
-
-function exitCurrentRoom() {
-  if (roomSwitching.value) return
-  pendingScrollToTopAfterExit.value = true
-  joinRoom(HALL_ROOM_ID)
-}
 
 function showPreviousHallLeaderboardPage() {
   hallLeaderboardPage.value = Math.max(0, hallLeaderboardPage.value - 1)
@@ -558,6 +542,7 @@ function getBossZoneButtonKey(zone) {
 
 // 纯点击
 function clickBossZone(zone) {
+  if (!canAttack.value) return
   const key = getBossZoneButtonKey(zone)
   if (!key) return
   const el = findBossZoneElement(zone.x, zone.y)
@@ -571,7 +556,7 @@ function clickBossZone(zone) {
 
 function isBossZoneDisabled(zone) {
   const key = getBossZoneButtonKey(zone)
-  return !key || !isLoggedIn.value || !zone?.alive || pendingKeys.value.has(key)
+  return !key || !canAttack.value || !zone?.alive || pendingKeys.value.has(key)
 }
 
 function bossZoneAriaLabel(zone) {
@@ -816,7 +801,7 @@ const silverStormActive = computed(() => {
             v-if="isHallRoom"
             :rooms="rooms"
             :current-room-id="currentRoomId"
-            :switching="roomSwitching"
+            :switching="roomSwitching || battleLocked"
             :error="roomError"
             :logged-in="isLoggedIn"
             :cooldown-remaining-seconds="roomJoinCooldownRemainingSeconds"
@@ -1372,19 +1357,7 @@ const silverStormActive = computed(() => {
         <section v-else class="feedback-panel feedback-panel--compact">
           <p>当前战线：{{ currentRoomDisplay }}。我的战力 {{ formatCompact(myBattlePower) }}，Boss战力
             {{ formatCompact(bossBattlePower) }}。</p>
-          <RoomSwitchCooldownTag :cooldown-remaining-seconds="roomJoinCooldownRemainingSeconds"/>
-          <button
-              class="nickname-form__submit nickname-form__submit--ghost"
-              type="button"
-              :disabled="roomSwitching"
-              :style="{
-              position: 'relative',
-              minWidth: '172px',
-            }"
-              @click="exitCurrentRoom"
-          >
-            <span>退出当前房间</span>
-          </button>
+          <p>击败 Boss 后可在 30 秒内选择退出或继续。战斗中长时间不操作也会保留席位。</p>
         </section>
 
       </section>
