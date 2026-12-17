@@ -1,16 +1,16 @@
 # 项目文档索引
 
-当前运行方式与开发命令见[项目入口](../README.md)，协作规则见 [AGENTS.md](../AGENTS.md)。上线版本使用 Go 权威网关、独立 Rust/Tokio 房间、宿主机执行器和本地 YAML。
+当前运行方式与开发命令见[项目入口](../README.md)，协作规则见 [AGENTS.md](../AGENTS.md)。浏览器直连 Rust/Tokio 战斗房间，Go 处理准入、同步和结算。宿主机执行器按房间启动容器。
 
 ## 房间服务化
 
 1. [单机运维与回退](./operations/单机战斗房间运维.md)说明开关房间、约 1 GB 的资源预算、发布验收、恢复规则及隔离测试。
 2. [战斗会话与场间选择规则](./implementation/room-services/战斗会话与场间选择规则.md)定义移除挂机和体力、战斗锁、场间 30 秒选择和统一清退。
-3. [七阶段交付路线](./implementation/room-services/README.md)对应当前落地范围与后续拆分。[批量检查点](./implementation/room-services/06-房间内存战斗与检查点恢复.md)仍为后续方案，线上逐击向 Redis 确认。
+3. [直连架构和七阶段交付](./implementation/room-services/README.md)说明 gRPC-Web 双向流、准入票据、5 秒检查点、技能与连击恢复，以及 Go 和 Redis 何时参与。
 4. [单机中间件取舍与配置热更新](./architecture/2026-12-14-中间件取舍与配置热更新方案.md)说明 YAML、生效时机、回滚和后续后台发布设想。
-5. [Rust 战斗房间上线与性能实测](./reports/2026-12-17-Rust战斗房间上线与性能实测.md)给出单房与双房吞吐、九房故障恢复、前端渲染、传输体积和复测方法。附[逐轮数据](./reports/2026-12-17-战斗房间隔离压测.csv)。
-6. [房间 gRPC 与玩家实时通信](./architecture/2026-12-14-房间gRPC与玩家实时通信方案.md)明确权威服与房间的调用方向、断流恢复、WS 编码实测和 WebTransport 试点条件。
-7. [战斗增量编解码与前端状态合并优化](./architecture/2026-12-14-战斗增量编解码与前端状态合并优化方案.md)记录紧凑 Protobuf、Go 直接编码和前端索引合并的实测数据、兼容策略及分步验收。
+5. [直连战斗与检查点实测](./reports/2026-12-18-直连战斗与检查点实测.md)说明两种延迟、Redis 往返、九房故障、浏览器核验和容量建议，附[逐轮数据](./reports/2026-12-18-直连战斗隔离压测.csv)。
+6. [玩家实时通信的早期设计](./archive/architecture/2026-12-14-房间gRPC与玩家实时通信方案.md)、[七阶段原案](./archive/implementation/room-services/README.md)和[首版逐击同步实测](./archive/reports/2026-12-17-Rust战斗房间上线与性能实测.md)仅供历史对照。
+7. [增量编解码与前端状态合并](./architecture/2026-12-14-战斗增量编解码与前端状态合并优化方案.md)保留编解码对照、前端合并策略与后续评估方法。
 
 11 月 4 日的[战斗热状态与房间分片](./archive/architecture/2026-11-04-战斗热状态内存化与房间分片演进方案.md)及[房间内存战斗与总后台数据面](./archive/architecture/2026-11-04-房间内存战斗与总后台数据面方案.md)与[初版性能评估](./archive/reports/2026-12-14-战斗性能与Rust房间服务评估.md)已归档。[首次审核与估算](./archive/reports/2026-11-05-房间架构方案审核与工期评估.md)仅供追溯。
 

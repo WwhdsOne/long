@@ -56,16 +56,16 @@ Hai-world 是以 Boss 战斗为核心的实时点击游戏，包含房间分线�
 - 根组件：`src/App.vue`
 - 页面目录：`src/pages/`，公共页面状态在 `src/pages/publicPageState.js`。
 - 后台组件：`src/components/admin/`
-- 实时连接与协议：`src/utils/realtimeTransport.js`、`src/utils/realtimeProto.js`、`src/proto/realtime.js`
+- 实时连接与协议：大厅 `src/utils/realtimeTransport.js`，战斗 `src/utils/battleTransport.js`、`src/utils/battleGrpc.js`，共用 `src/proto/realtime.js`。
 - 工具模块：`src/utils/`
 - 静态资源：`src/assets/`、`public/`
 
 ## 当前架构事实
 
 - 前端不引入路由库，通过 `window.location.pathname` 区分页面。
-- 实时主通道为 WebSocket `/api/ws`，高频消息使用 Protobuf。主通道不可用时，状态推送回退到 SSE `/api/events`。
-- Redis 保存玩家账号、资产、战斗状态、排行榜和任务进度。MongoDB 必须启用，保存任务定义、商品目录、留言、日志和归档。
-- 管理员开房后由 Runner 启动单房容器。Go 和 Rust 经 Unix 套接字上的 gRPC 通信，玩家只连接 Go。Rust 计算候选结果，Go 在 Redis 核验身份、租约、快照和提交序号，确认后才向玩家回执。禁止通过脚本直接改房间和成员索引。
+- 大厅使用 `/api/ws` 和只读 SSE `/api/events`。战斗使用同源 `/battle/{房号}/realtime.Battle/Play`，由 Nginx（本地 Vite）按房号直达 Rust，采用 gRPC-Web 的 `grpc-websockets` 双向扩展。禁止降级为 Go 代打或自动重放未确认的攻击。
+- Rust 内存维护本场 Boss、成员、技能和连击。Go 批量校验检查点并提交 Redis 7.4+，保存可恢复战斗状态、账号、资产、排行榜和任务。MongoDB 保存定义、商品、留言、日志和归档。
+- 管理员开房由 Runner 启动单房容器。Go 与 Rust 通过 Unix 套接字上的 gRPC 同步，见 `proto/room/v1/direct.proto`。普攻直接返回已受理序号，约每 5 秒确认提交序号。致死须先提交再确认。禁止绕过接口改房间和成员索引。
 - 战斗中不因无操作清退。击杀后按原截止时间给出 30 秒场间窗口，未选择继续者退出。战斗锁、入场快照和奖励规则见 `docs/implementation/room-services/战斗会话与场间选择规则.md`。
 - 生产使用 `LONG_CONFIG_FILE` 指定的本地 YAML。可热更日志等级、广播间隔和通用点击限流规则。其他字段变更需要受控重启，热冷混改整份延后。未指定文件时保留 Consul 兼容入口。
 - Vite 输出到 `backend/public/`，Go 通过 `go:embed` 将静态资源编入服务，由 Hertz 提供访问。
@@ -110,7 +110,7 @@ make hooks-install
 
 - 根目录 `docker-compose.yml` 是服务器端 `/home/docker-images/long/docker-compose.yml` 的权威来源。
 - `dev` 和 `main` 推送均触发 `.github/workflows/build.yml`。先构建并校验前端、Go、Rust、隔离 Redis 与 Docker 实战回退，再由 `main` 使用固定公钥的 SSH 发布校验包。
-- 受信发布目录在 `/var/lib/long/releases/`。Go 与 Rust 分别使用 `scratch` 镜像，只有宿主机执行器可调用 Docker。不得向网关或房间挂载 Docker 套接字，不得同时启动两份权威服务写同一份数据。
+- 受信发布目录在 `/var/lib/long/releases/`。独立的 `long-edge` 仅挂载公开战斗套接字目录和代理配置。只有宿主机执行器可调用 Docker。不得向业务容器挂载 Docker 套接字，不得同时启动两份权威服务写同一份数据。
 - 线上验证按 `docs/operations/单机战斗房间运维.md` 执行。隔离压测和强杀演练不得指向线上数据或正式房间执行器。
 
 ## 测试特性
