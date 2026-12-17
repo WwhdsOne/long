@@ -124,14 +124,18 @@ export function createAdminPageActions(state) {
 
     function setRoomOpen(room, open) {
         if (saving.value || !room.generation) return false
-        if (!open && !window.confirm(`确定关闭房间 ${room.id}？将结束战斗并清退房内 ${room.memberCount || 0} 名玩家。`)) {
-            return false
+        if (!open) {
+            const prompt = room.state === 'waiting'
+                ? `确定取消房间 ${room.id} 的开房排队？`
+                : `确定关闭房间 ${room.id}？将结束战斗并清退房内 ${room.memberCount || 0} 名玩家。`
+            if (!window.confirm(prompt)) return false
         }
         return submitRoomCommand(`/api/admin/rooms/${encodeURIComponent(room.id)}/desired-state`, {
             open,
             expectedGeneration: room.generation,
         }, (result) => {
             if (result.state === 'open') return `房间 ${room.id} 已开放。`
+            if (result.state === 'waiting') return `房间 ${room.id} 正在等待容量，有空位后自动启动。`
             if (result.state === 'closed') return `房间 ${room.id} 已关闭。`
             return open ? `房间 ${room.id} 正在启动。` : `房间 ${room.id} 正在清退玩家。`
         })

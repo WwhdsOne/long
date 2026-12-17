@@ -34,6 +34,7 @@ work=$(mktemp -d)
 cp -r release "$work/good"
 sed -i 's/"16002:16002"/"127.0.0.1:26189:16002"/' "$work/good/docker-compose.yml"
 sed -i 's/127.0.0.1:16002/127.0.0.1:26189/g' "$work/good/deploy.sh"
+sed -i 's/-limit 10$/-limit 1/' "$work/good/long-roomrunner.service"
 package() {
   (cd "$1" && sha256sum Dockerfile .dockerignore docker-compose.yml long long-room roomrunner printcfg long-roomrunner.service deploy.sh Shanghai ca-certificates.crt >SHA256SUMS)
   tar -C "$1" -czf "$work/archive.tar.gz" .
@@ -43,7 +44,7 @@ publish() {
 }
 package "$work/good"
 publish "$GITHUB_SHA"
-node frontend/benchmarks/room-smoke.mjs
+LONG_SMOKE_CAPACITY=1 node frontend/benchmarks/room-smoke.mjs
 cp -r "$work/good" "$work/bad"
 # 不能启动的入口必须触发真实回退。仅缩短故障探测时间。
 printf '无效二进制\n' > "$work/bad/long"

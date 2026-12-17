@@ -479,7 +479,7 @@ func (s *Store) RoomsReady(ctx context.Context) bool {
 	if s.roomLifecycle == nil {
 		return false
 	}
-	ids, err := s.OpenRoomIDs(ctx)
+	ids, err := s.openRoomIDs(ctx, true)
 	if err != nil {
 		return false
 	}

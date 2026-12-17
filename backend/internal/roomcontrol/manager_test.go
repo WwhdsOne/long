@@ -52,6 +52,38 @@ func TestStaleOwnerCannotRenewOrRelease(t *testing.T) {
 	}
 }
 
+func TestRoomCapacityQueueOnlyBeforeFirstStart(t *testing.T) {
+	ctx, db := t.Context(), controlDB(t)
+	keys := []string{"room:control:1"}
+	if err := db.HSet(ctx, keys[0], "generation", 2, "new_open", 1).Err(); err != nil {
+		t.Fatal(err)
+	}
+	check := func(state, generation string) {
+		t.Helper()
+		r, err := db.HGetAll(ctx, keys[0]).Result()
+		if err != nil || r["state"] != state || r["generation"] != generation {
+			t.Fatalf("容量状态异常 %v %v", r, err)
+		}
+	}
+	run := func(script *redis.Script, args ...any) {
+		t.Helper()
+		if n, err := script.Run(ctx, db, keys, args...).Int64(); err != nil || n < 1 {
+			t.Fatal(n, err)
+		}
+	}
+	run(claim, "a", 10000)
+	run(release, "a", "waiting", "等待容量")
+	check("waiting", "2")
+	run(claim, "b", 10000)
+	check("waiting", "2")
+	run(renew, "b", 2, 10000)
+	run(renew, "b", 2, 10000)
+	// 自动开房后，旧的取消排队请求必须失效。
+	check("open", "3")
+	run(release, "b", "waiting", "等待容量")
+	check("starting", "3")
+}
+
 func sampleCmd(seq, hp int64) *roompb.Command {
 	return &roompb.Command{CommandId: "attack-" + strconv.FormatInt(seq, 10), SessionId: "player", PreviousSeq: seq,
 		Input: &roompb.CombatInput{BossId: "boss", MaxHp: 10000, CurrentHp: hp, NowMs: time.Now().UnixMilli(),

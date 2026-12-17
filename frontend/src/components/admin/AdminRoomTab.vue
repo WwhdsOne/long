@@ -21,7 +21,7 @@ const props = defineProps({
 
 const draftNames = reactive({})
 const newRoomName = ref('')
-const stateLabels = {open: '开放', closed: '关闭', starting: '启动中', draining: '清退中', failed: '运行异常'}
+const stateLabels = {open: '开放', closed: '关闭', starting: '启动中', waiting: '等待容量', draining: '清退中', failed: '运行异常'}
 const phaseLabels = {idle: '待机', fighting: '战斗中', settling: '结算中', intermission: '场间选择', awaiting_settlement: '等待结算', review: '旧场次待核查'}
 const settlementLabels = {pending: '正在结算', granted: '结算完成', retrying: '自动重试中', review: '待人工核查'}
 const failureLabels = {
@@ -46,7 +46,7 @@ watch(
           draftNames[room.id] = room.displayName || ''
         }
       }
-      if (nextRooms.some(room => room.state === 'starting' || room.state === 'draining' ||
+      if (nextRooms.some(room => ['starting', 'waiting', 'draining'].includes(room.state) ||
           ['pending', 'retrying'].includes(room.settlement?.state))) {
         const timer = setTimeout(props.refreshRooms, 3000)
         onCleanup(() => clearTimeout(timer))
@@ -109,7 +109,7 @@ watch(
           </button>
           <button v-if="room.open || room.state === 'failed'" class="nickname-form__ghost"
                   type="button" :disabled="saving || !room.generation" @click="setRoomOpen(room, false)">
-            {{ room.open ? '关房并清退' : '重试关闭' }}
+            {{ room.state === 'waiting' ? '取消排队' : room.open ? '关房并清退' : '重试关闭' }}
           </button>
         </div>
       </article>

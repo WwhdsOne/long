@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -139,6 +140,10 @@ func (s *Store) initRoomRegistry(ctx context.Context) error {
 }
 
 func (s *Store) OpenRoomIDs(ctx context.Context) ([]string, error) {
+	return s.openRoomIDs(ctx, false)
+}
+
+func (s *Store) openRoomIDs(ctx context.Context, readiness bool) ([]string, error) {
 	if err := s.initRoomRegistry(ctx); err != nil {
 		return nil, err
 	}
@@ -147,10 +152,11 @@ func (s *Store) OpenRoomIDs(ctx context.Context) ([]string, error) {
 	pipe := s.client.Pipeline()
 	records := make([]*redis.SliceCmd, len(ids))
 	for i, room := range ids {
-		records[i] = pipe.HMGet(ctx, s.roomControlKey(room), "desired", "duplicate_boss", "phase")
+		records[i] = pipe.HMGet(ctx, s.roomControlKey(room), "desired", "duplicate_boss", "phase", "state", "new_open")
 	}
 	_, batchErr := pipe.Exec(ctx)
 	var problems []error
+	var waiting []string
 	open := make([]string, 0, len(ids))
 	for i, room := range ids {
 		record, err := records[i].Result()
@@ -160,11 +166,32 @@ func (s *Store) OpenRoomIDs(ctx context.Context) ([]string, error) {
 		}
 		if stringValue(record, 0) == "1" {
 			if stringValue(record, 1) == "" && stringValue(record, 2) != phaseReview {
+				if stringValue(record, 3) == "waiting" && stringValue(record, 4) == "1" {
+					waiting = append(waiting, room)
+					continue
+				}
 				open = append(open, room)
 			}
 		} else if stringValue(record, 0) != "0" {
 			problems = append(problems, fmt.Errorf("房间 %s 目录无效 %w", room, ErrRoomNotFound))
 		}
+	}
+	// 先恢复已有的房间。只有尚未开放且无人入场的排队请求可以不阻塞发布。
+	if readiness && len(waiting) != 0 {
+		for i, room := range waiting {
+			waiting[i] = s.roomMembersKey(room)
+		}
+		n, err := s.client.Exists(ctx, waiting...).Result()
+		if err != nil {
+			return nil, err
+		}
+		if n != 0 {
+			return nil, ErrRoomStartFailed
+		}
+	} else if len(waiting) != 0 && s.roomLifecycle != nil && !slices.ContainsFunc(open, func(id string) bool {
+		return !s.roomLifecycle.Ready(ctx, id)
+	}) {
+		open = append(open, waiting...)
 	}
 	if len(problems) == 0 {
 		return open, batchErr
@@ -185,7 +212,7 @@ func (s *Store) roomStatus(ctx context.Context, room string, r map[string]string
 		if s.roomLifecycle.Ready(ctx, room) {
 			status.State = "open"
 			status.LastError = ""
-		} else if status.State != "failed" {
+		} else if status.State != "failed" && status.State != "waiting" {
 			status.State = "starting"
 		}
 	} else if status.State != "draining" && status.State != "failed" {
@@ -272,9 +299,12 @@ if r[5]=='review' then return 'locked' end
 if desired=='1' and redis.call('HEXISTS',KEYS[1],'duplicate_boss')==1 then return 'locked' end
 if desired=='0' and (r[5]=='settling' or (r[6] and r[7]~=r[8])) then return 'locked' end
 if desired=='1' and r[2]~='1' and (r[4]=='draining' or r[4]=='failed') then return 'stale' end
-if desired~=r[2] then redis.call('HINCRBY',KEYS[1],'generation',1) end
+if desired~=r[2] then
+ redis.call('HINCRBY',KEYS[1],'generation',1)
+ if desired=='1' then redis.call('HSET',KEYS[1],'new_open',1) else redis.call('HDEL',KEYS[1],'new_open') end
+end
 local state='draining'
-if desired=='1' then state='starting' end
+if desired=='1' then state=r[4]=='waiting' and 'waiting' or 'starting' end
 redis.call('HSET',KEYS[1],'desired',desired,'state',state,'operation_id',command)
 redis.call('HDEL',KEYS[1],'error')
 redis.call('SET',KEYS[2],digest)
@@ -322,6 +352,9 @@ func (s *Store) SetRoomDesiredState(ctx context.Context, roomID string, open boo
 	}
 	if !s.roomLifecycle.Ready(ctx, roomID) {
 		if err = s.roomLifecycle.OpenRoom(ctx, roomID); err != nil || !s.roomLifecycle.Ready(ctx, roomID) {
+			if s.client.HGet(ctx, key, "state").Val() == "waiting" {
+				return nil
+			}
 			return s.roomFailed(ctx, key, ErrRoomStartFailed)
 		}
 	}

@@ -85,6 +85,53 @@ func (r *blockingRoomRunner) CloseRoom(ctx context.Context, id string) error {
 	}
 }
 
+type waitingRoomRunner struct {
+	*roomTestRunner
+	store *Store
+}
+
+func (r waitingRoomRunner) OpenRoom(ctx context.Context, id string) error {
+	if err := r.store.client.HSet(ctx, r.store.roomControlKey(id), "state", "waiting", "error", "主机容量不足").Err(); err != nil {
+		return err
+	}
+	return errors.New("主机容量不足")
+}
+
+func TestRoomDirectoryCapacityWait(t *testing.T) {
+	ctx := t.Context()
+	s, runner, _ := setupSessionStore(t)
+	s.SetRoomLifecycle(waitingRoomRunner{runner, s})
+	requireRoomOK(t, s.SetRoomDesiredState(ctx, "2", true, "1", "open-queued"))
+	all, err := s.ListRooms(ctx, "")
+	requireRoomOK(t, err)
+	if room := all.Rooms[1]; !room.Open || room.State != "waiting" || room.Joinable || room.LastError == "" || !s.RoomsReady(ctx) {
+		t.Fatalf("新房排队不应中断其他房间 %+v", room)
+	}
+	ids, err := s.OpenRoomIDs(ctx)
+	requireRoomOK(t, err)
+	if !slices.Equal(ids, []string{"1", "2"}) {
+		t.Fatal("排队没有自动重试", ids)
+	}
+	requireRoomOK(t, runner.CloseRoom(ctx, "1"))
+	ids, err = s.OpenRoomIDs(ctx)
+	requireRoomOK(t, err)
+	if s.RoomsReady(ctx) || !slices.Equal(ids, []string{"1"}) {
+		t.Fatal("已有房间未优先恢复", ids)
+	}
+	requireRoomOK(t, runner.OpenRoom(ctx, "1"))
+	requireRoomOK(t, s.client.HSet(ctx, s.roomMembersKey("2"), "甲", "test").Err())
+	if s.RoomsReady(ctx) {
+		t.Fatal("有成员的排队房间不能跳过就绪检查")
+	}
+	requireRoomOK(t, s.client.HDel(ctx, s.roomMembersKey("2"), "甲").Err())
+	requireRoomOK(t, s.SetRoomDesiredState(ctx, "2", false, "2", "cancel-queued"))
+	ids, err = s.OpenRoomIDs(ctx)
+	requireRoomOK(t, err)
+	if !slices.Equal(ids, []string{"1"}) || !s.RoomsReady(ctx) {
+		t.Fatal("排队未取消", ids)
+	}
+}
+
 func TestRoomDirectoryPollIsolatesBlockedClose(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

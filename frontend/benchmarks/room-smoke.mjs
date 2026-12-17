@@ -119,10 +119,11 @@ async function run() {
     assert.equal(room.displayName, tag)
     assert.equal(room.state, 'closed')
     assert.equal((await api(admin, 'admin/rooms', create)).id, roomId)
-    const path = 'admin/rooms/' + roomId + '/desired-state'
-    const control = (open, expectedGeneration, commandId = randomUUID(), status = 200) =>
-        api(admin, path, {open, expectedGeneration, commandId}, status, 'PUT')
-    const inspect = async () => (await api(admin, 'admin/rooms')).find(r => r.id === roomId)
+    const controlRoom = (id) => (open, expectedGeneration, commandId = randomUUID(), status = 200) =>
+        api(admin, 'admin/rooms/' + id + '/desired-state', {open, expectedGeneration, commandId}, status, 'PUT')
+    const control = controlRoom(roomId)
+    const inspect = async (id = roomId) => (await api(admin, 'admin/rooms')).find(r => r.id === id)
+    let waiting
     const layout = [0, 4].map(x => ({x, y: 0, type: 'soft', maxHp: 1}))
     await api(admin, 'admin/boss/pool', {id: tag, name: '联调目标', layout, goldOnKill: 100, maxHp: 2})
     await api(admin, 'admin/boss/cycle/queue', {roomId, templateIds: [tag]}, 200, 'PUT')
@@ -137,6 +138,20 @@ async function run() {
         assert.equal(live.state, 'open')
         assert.equal((await control(true, room.generation, openCommand)).generation, live.generation)
         assert.equal((await control(false, room.generation, randomUUID(), 409)).error, 'ROOM_GENERATION_CONFLICT')
+        if (process.env.LONG_SMOKE_CAPACITY === '1') {
+            const spare = await api(admin, 'admin/rooms', {displayName: tag + '-q', commandId: randomUUID()})
+            const request = controlRoom(spare.id)
+            const queued = await request(true, spare.generation)
+            assert.equal(queued.state, 'waiting')
+            assert.equal(queued.memberCount, 0)
+            assert.ok(queued.lastError)
+            const cancelled = await request(false, queued.generation)
+            assert.equal(cancelled.state, 'closed')
+            waiting = await request(true, cancelled.generation)
+            assert.equal(waiting.state, 'waiting')
+            assert.equal((await api(admin, 'ready')).ok, true)
+            log('容量不足时排队、取消和已有房间就绪检查通过')
+        }
         for (const client of players) {
             const login = await api(client, 'player/auth/login', {nickname: client.nickname, password})
             assert.equal(login.nickname, client.nickname)
@@ -210,6 +225,17 @@ async function run() {
         }
     }
     for (const client of players) assert.equal((await session(client)).currentRoomId, 'hall')
+    if (waiting) {
+        const start = await until('等待自动开房', async () => {
+            const view = await inspect(waiting.id)
+            return view.state === 'open' && view
+        }, 20000)
+        assert.equal(start.displayName, tag + '-q')
+        const request = controlRoom(waiting.id)
+        assert.equal((await request(false, waiting.generation, randomUUID(), 409)).error, 'ROOM_GENERATION_CONFLICT')
+        assert.equal((await request(false, start.generation)).state, 'closed')
+        log('释放容量自动开房及拒绝旧取消命令通过')
+    }
     log('后台关闭测试房间，全部检查通过')
 }
 

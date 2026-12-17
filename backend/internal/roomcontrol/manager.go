@@ -121,21 +121,25 @@ var claim = redis.NewScript(redisNow + `
 if redis.call('HGET',KEYS[1],'desired')~='1' then return 0 end
 if tonumber(redis.call('HGET',KEYS[1],'lease_until') or 0)>now then return -1 end
 local epoch=redis.call('HINCRBY',KEYS[1],'epoch',1)
-redis.call('HSET',KEYS[1],'lease_until',now+ARGV[2],'instance',ARGV[1],'state','starting')
+redis.call('HSET',KEYS[1],'lease_until',now+ARGV[2],'instance',ARGV[1])
+if redis.call('HGET',KEYS[1],'state')~='waiting' then redis.call('HSET',KEYS[1],'state','starting') end
 return epoch`)
 
 var renew = redis.NewScript(redisNow + `
-local r=redis.call('HMGET',KEYS[1],'desired','instance','epoch','lease_until')
+local r=redis.call('HMGET',KEYS[1],'desired','instance','epoch','lease_until','state')
 if r[1]~='1' or r[2]~=ARGV[1] or r[3]~=ARGV[2] or tonumber(r[4] or 0)<=now then return 0 end
+if r[5]=='waiting' then redis.call('HINCRBY',KEYS[1],'generation',1) end
 redis.call('HSET',KEYS[1],'lease_until',now+ARGV[3],'state','open')
-redis.call('HDEL',KEYS[1],'error')
+redis.call('HDEL',KEYS[1],'error','new_open')
 return 1`)
 
 var release = redis.NewScript(`
 if redis.call('HGET',KEYS[1],'instance')~=ARGV[1] then return 0 end
 redis.call('HSET',KEYS[1],'lease_until',0)
 if redis.call('HGET',KEYS[1],'desired')=='1' then
- redis.call('HSET',KEYS[1],'state',ARGV[2],'error',ARGV[3])
+ local state=ARGV[2]
+ if state=='waiting' and redis.call('HGET',KEYS[1],'new_open')~='1' then state='starting' end
+ redis.call('HSET',KEYS[1],'state',state,'error',ARGV[3])
 end
 return 1`)
 
@@ -252,6 +256,7 @@ func (m *Manager) disconnect(r *room, state, reason string) {
 		if err := release.Run(ctx, m.db, []string{m.prefix + r.owner.RoomId}, r.owner.InstanceId, state, reason).Err(); err != nil {
 			slog.Warn("释放房间租约失败", "房间", r.owner.RoomId, "原因", err)
 		}
+		r.owner = nil
 	}
 }
 

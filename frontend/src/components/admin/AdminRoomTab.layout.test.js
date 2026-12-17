@@ -23,6 +23,8 @@ describe('AdminRoomTab 布局', () => {
         expect(source).toContain('room.memberCount')
         expect(source).toContain('重试启动')
         expect(source).toContain('重试关闭')
+        expect(source).toContain("waiting: '等待容量'")
+        expect(source).toContain('取消排队')
         expect(source).toContain('room.lastError')
         expect(source).toContain('创建房间')
         expect(source).toContain('关房')
