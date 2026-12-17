@@ -22,13 +22,16 @@ unset LONG_GATEWAY_IPV4
 if docker container inspect long >/dev/null 2>&1; then
   [[ $(docker inspect long --format '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}') == long/long ]]
   old_image=$(docker inspect long --format '{{.Image}}')
-  LONG_GATEWAY_IPV4=$(docker inspect long --format '{{with index .NetworkSettings.Networks "docker-compose_app-net"}}{{.IPAddress}}{{end}}')
+  # 新版 Docker 停机后会把 IP 显示成占位文本，只有运行中的地址可信。
+  if [[ $(docker inspect long --format '{{.State.Running}}') == true ]]; then
+    LONG_GATEWAY_IPV4=$(docker inspect long --format '{{(index .NetworkSettings.Networks "docker-compose_app-net").IPAddress}}')
+  fi
 fi
 if [[ -z ${LONG_GATEWAY_IPV4:-} && -f $base/current/gateway.ip ]]; then
   LONG_GATEWAY_IPV4=$(<"$base/current/gateway.ip")
 fi
 if [[ -n $old_image || -n ${LONG_GATEWAY_IPV4:-} ]]; then
-  [[ ${LONG_GATEWAY_IPV4:-} =~ ^[0-9]+(\.[0-9]+){3}$ ]]
+  [[ ${LONG_GATEWAY_IPV4:-} =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo '无法确认原网关地址' >&2; exit 1; }
   export LONG_GATEWAY_IPV4
 fi
 # 只使用校验过的 Compose 文件，不自动载入部署目录下的 .env 或覆盖文件。
@@ -44,7 +47,7 @@ if [[ -L $base/current ]]; then
   [[ $previous =~ ^/var/lib/long/releases/[0-9a-f]{40}$ ]]
   (cd "$previous" && sha256sum --quiet --check --strict SHA256SUMS)
   if [[ -z $old_image ]]; then old_image=$(<"$previous/gateway.id"); fi
-  [[ $(<"$previous/gateway.id") == "$old_image" ]]
+  [[ $(<"$previous/gateway.id") == "$old_image" ]] || { echo '现有网关与已确认的镜像不匹配' >&2; exit 1; }
   docker image inspect "$(<"$previous/room.id")" >/dev/null
 elif [[ -n $old_image ]]; then
   # 首次切换仅接管已知的旧版 Compose，保留原镜像和两个 Consul 启动参数。
