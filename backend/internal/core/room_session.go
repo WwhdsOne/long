@@ -97,6 +97,8 @@ func (s *Store) execBattleWrite(ctx context.Context, nickname string, pipe redis
 	return err
 }
 
+var roomSessionFields = []string{"id", "room_id", "version", "generation", "choice_window"}
+
 func (s *Store) GetRoomSession(ctx context.Context, nickname string) (RoomSessionView, error) {
 	view := RoomSessionView{CurrentRoomID: hallRoomID, ServerTime: s.now().UnixMilli()}
 	nickname = strings.TrimSpace(nickname)
@@ -108,7 +110,7 @@ func (s *Store) GetRoomSession(ctx context.Context, nickname string) (RoomSessio
 		view.CurrentRoomID = room
 		return view, err
 	}
-	values, err := s.client.HMGet(ctx, s.roomSessionKey(nickname), "id", "room_id", "version", "generation", "choice_window").Result()
+	values, err := s.client.HMGet(ctx, s.roomSessionKey(nickname), roomSessionFields...).Result()
 	if err != nil {
 		return view, err
 	}
@@ -121,21 +123,26 @@ func (s *Store) GetRoomSession(ctx context.Context, nickname string) (RoomSessio
 		return view, err
 	}
 	view.CurrentRoomID = room
-	view.Session = &RoomSession{SessionID: stringValue(values, 0), RoomID: room, MembershipVersion: stringValue(values, 2),
+	view.Session = roomSessionFromValues(values, control)
+	return view, nil
+}
+
+func roomSessionFromValues(values []any, control map[string]string) *RoomSession {
+	session := &RoomSession{SessionID: stringValue(values, 0), RoomID: stringValue(values, 1), MembershipVersion: stringValue(values, 2),
 		BossID: control["boss_id"], Phase: control["phase"], WindowID: control["window_id"],
 		StartedAt: int64FromString(control["started_at"]), DeadlineAt: int64FromString(control["deadline_at"])}
 	if control["generation"] != stringValue(values, 3) || control["desired"] != "1" {
 		// 仍有写入屏障时不能对玩家虚报已安全离房。
-		view.Session.Phase = phaseSettling
-		view.Session.WindowID = ""
-		view.Session.DeadlineAt = 0
-		return view, nil
+		session.Phase = phaseSettling
+		session.WindowID = ""
+		session.DeadlineAt = 0
+		return session
 	}
-	view.Session.SettlementPending = control["phase"] == phaseSettling || view.Session.WindowID != "" && control["settled_boss"] != view.Session.BossID
-	if view.Session.WindowID != "" && stringValue(values, 4) == view.Session.WindowID {
-		view.Session.Choice = "continue"
+	session.SettlementPending = control["phase"] == phaseSettling || session.WindowID != "" && control["settled_boss"] != session.BossID
+	if session.WindowID != "" && stringValue(values, 4) == session.WindowID {
+		session.Choice = "continue"
 	}
-	return view, nil
+	return session
 }
 
 func (s *Store) enterBattleRoom(ctx context.Context, nickname, roomID string) (RoomSwitchResult, error) {

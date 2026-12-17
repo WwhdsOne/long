@@ -346,6 +346,11 @@ func (s *Store) roomSwitchCooldownUntil(ctx context.Context, nickname string) (i
 
 // 大厅只需要血量、名字、状态和队列平均血量。所有房间共享两次管线读取，不反序列化部位和掉落表。
 func (s *Store) roomInfos(ctx context.Context, currentRoomID string, cooldownRemaining int64) ([]RoomInfo, error) {
+	return s.roomInfosWithControls(ctx, currentRoomID, cooldownRemaining, nil)
+}
+
+// 广播同时需要每个房间的场间窗口，复用同一组控制记录可避免状态与窗口来自不同批次。
+func (s *Store) roomInfosWithControls(ctx context.Context, currentRoomID string, cooldownRemaining int64, controls map[string]*redis.MapStringStringCmd) ([]RoomInfo, error) {
 	ids := s.configuredRoomIDs()
 	pipe := s.client.Pipeline()
 	names := pipe.HGetAll(ctx, s.roomNamesKey())
@@ -361,6 +366,9 @@ func (s *Store) roomInfos(ctx context.Context, currentRoomID string, cooldownRem
 		requests[i].cycle = pipe.HMGet(ctx, s.bossCycleKeyForRoom(id), "enabled", bossCycleQueueField)
 		if s.roomLifecycle != nil {
 			requests[i].control = pipe.HGetAll(ctx, s.roomControlKey(id))
+			if controls != nil {
+				controls[id] = requests[i].control
+			}
 			requests[i].count = pipe.HLen(ctx, s.roomMembersKey(id))
 		}
 	}

@@ -99,10 +99,9 @@ func registerRoomRoutes(router route.IRouter, options Options) {
 		}
 
 		publishChange(ctx, options.ChangePublisher, core.StateChange{
-			Type:             core.StateChangeBossChanged,
-			Nickname:         nickname,
-			RoomID:           result.CurrentRoomID,
-			BroadcastUserAll: true,
+			Type:     core.StateChangeRoomMembership,
+			Nickname: nickname,
+			RoomID:   result.CurrentRoomID,
 		})
 		writeBattleJSON(c, result)
 	})
@@ -145,7 +144,7 @@ func registerRoomRoutes(router route.IRouter, options Options) {
 		}
 		if body.Choice == "exit" {
 			publishChange(ctx, options.ChangePublisher, core.StateChange{
-				Type: core.StateChangeBossChanged, Nickname: nickname, RoomID: view.CurrentRoomID, BroadcastUserAll: true,
+				Type: core.StateChangeRoomMembership, Nickname: nickname, RoomID: view.CurrentRoomID,
 			})
 		}
 		writeJSON(c, consts.StatusOK, view)

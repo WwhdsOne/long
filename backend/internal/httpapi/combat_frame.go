@@ -22,6 +22,13 @@ func realtimeMessageForClient(event events.ServerEvent, combatV2 bool) (realtime
 		}
 		compact := combatV2 && event.Combat != nil && event.Combat.Compact
 		data, err := event.Binary(compact, func() ([]byte, error) {
+			if event.Rooms != nil {
+				return encodeRealtimeBinaryRoomState(realtimeRoomStatePayload{
+					CurrentRoomID:                  event.Rooms.CurrentRoomID,
+					SwitchCooldownRemainingSeconds: event.Rooms.SwitchCooldownRemainingSeconds,
+					Rooms:                          event.Rooms.Rooms,
+				})
+			}
 			if event.Combat != nil {
 				if compact {
 					return encodeCombatV2(event.Combat)

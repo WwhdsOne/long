@@ -122,6 +122,10 @@ type roomSnapshotReader interface {
 	GetBroadcastRoomSnapshots(context.Context, []string, core.Snapshot, bool) (map[string]core.Snapshot, error)
 }
 
+type roomDirectoryReader interface {
+	GetBroadcastRoomLists(context.Context, []string) (map[string]core.BroadcastRoomList, error)
+}
+
 type roomAudience struct {
 	snapshot core.Snapshot
 	names    []string
@@ -154,12 +158,25 @@ func (d *Dispatcher) broadcastPublic(ctx context.Context, includeMeta, includeRo
 	}
 	add("", snapshot.RoomID).snapshot = snapshot
 	var broadcastErr error
+	var lists map[string]core.BroadcastRoomList
+	directory, batch := d.cache.reader.(roomDirectoryReader)
+	batch = batch && includeRoomState && len(names) > 0
+	if batch {
+		lists, broadcastErr = directory.GetBroadcastRoomLists(ctx, names)
+	}
 	if reader, ok := d.cache.reader.(roomSnapshotReader); ok && len(names) > 0 {
-		byName, err := reader.ResolvePlayerRooms(ctx, names)
-		broadcastErr = err
+		var byName map[string]string
+		if !batch || lists == nil {
+			// 全局目录故障时仍要尽量推送已提交的战斗结果。
+			byName, err = reader.ResolvePlayerRooms(ctx, names)
+			broadcastErr = errors.Join(broadcastErr, err)
+		}
 		var rooms []string
 		for _, name := range names {
 			roomID := byName[name]
+			if list := lists[name].Directory; list != nil {
+				roomID = list.CurrentRoomID
+			}
 			if roomID == "" {
 				continue
 			}
@@ -196,7 +213,9 @@ func (d *Dispatcher) broadcastPublic(ctx context.Context, includeMeta, includeRo
 			broadcastErr = errors.Join(broadcastErr, err)
 		}
 	}
-	if includeRoomState {
+	if batch {
+		broadcastErr = errors.Join(broadcastErr, d.broadcastRoomLists(lists, needsJSON))
+	} else if includeRoomState {
 		for _, name := range names {
 			rooms, err := d.cache.ListRooms(ctx, name)
 			if err == nil {
@@ -206,6 +225,35 @@ func (d *Dispatcher) broadcastPublic(ctx context.Context, includeMeta, includeRo
 				broadcastErr = errors.Join(broadcastErr, err)
 			}
 		}
+	}
+	return broadcastErr
+}
+
+func (d *Dispatcher) broadcastRoomLists(lists map[string]core.BroadcastRoomList, needsJSON map[string]bool) error {
+	shared := make(map[*core.RoomList]*sharedFrames)
+	var broadcastErr error
+	for name, list := range lists {
+		if list.Directory == nil {
+			continue
+		}
+		event := ServerEvent{Name: RoomStateEventName, Rooms: list.Directory}
+		if needsJSON[name] {
+			// SSE 保留本人的场间选择与会话，JSON 缓存不能跨玩家复用。
+			view := *list.Directory
+			view.Session = list.Session
+			raw, err := sonic.Marshal(view)
+			if err != nil {
+				broadcastErr = errors.Join(broadcastErr, err)
+				continue
+			}
+			event.Payload, event.frames = raw, &sharedFrames{}
+		} else {
+			if shared[event.Rooms] == nil {
+				shared[event.Rooms] = &sharedFrames{}
+			}
+			event.frames = shared[event.Rooms]
+		}
+		d.hub.sendTo(name, event)
 	}
 	return broadcastErr
 }
@@ -247,6 +295,7 @@ func (d *Dispatcher) broadcastRoom(ctx context.Context, group *roomAudience, inc
 func affectsPublicState(changeType core.StateChangeType) bool {
 	switch changeType {
 	case core.StateChangeButtonClicked,
+		core.StateChangeRoomMembership,
 		core.StateChangeBossChanged,
 		core.StateChangeAnnouncementChanged,
 		core.StateChangeEquipmentMetaChanged:
@@ -280,7 +329,7 @@ func shouldBroadcastUserProfile(changeType core.StateChangeType) bool {
 
 func shouldBroadcastPublicMeta(changeType core.StateChangeType) bool {
 	switch changeType {
-	case core.StateChangeButtonClicked, core.StateChangeBossChanged, core.StateChangeAnnouncementChanged:
+	case core.StateChangeButtonClicked, core.StateChangeBossChanged, core.StateChangeRoomMembership, core.StateChangeAnnouncementChanged:
 		return true
 	default:
 		return false
@@ -288,5 +337,5 @@ func shouldBroadcastPublicMeta(changeType core.StateChangeType) bool {
 }
 
 func shouldBroadcastRoomState(change core.StateChange) bool {
-	return change.Type == core.StateChangeBossChanged && change.BroadcastUserAll
+	return change.Type == core.StateChangeRoomMembership || change.Type == core.StateChangeBossChanged && change.BroadcastUserAll
 }

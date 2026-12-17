@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"sync"
@@ -10,6 +11,115 @@ import (
 
 	"long/internal/core"
 )
+
+type directoryReader struct {
+	roomBroadcastReader
+	directories int
+	failure     error
+}
+
+func (r *directoryReader) GetBroadcastRoomLists(_ context.Context, names []string) (map[string]core.BroadcastRoomList, error) {
+	r.directories++
+	if r.failure != nil {
+		return nil, r.failure
+	}
+	directory := &core.RoomList{CurrentRoomID: "2", ServerTime: 12, Rooms: []core.RoomInfo{{ID: "2", Current: true}}}
+	result := make(map[string]core.BroadcastRoomList, len(names))
+	for _, name := range names {
+		result[name] = core.BroadcastRoomList{Directory: directory, Session: &core.RoomSession{RoomID: "2", SessionID: "私有" + name}}
+	}
+	return result, nil
+}
+
+func TestDispatcherDirectoryFailurePreservesCombat(t *testing.T) {
+	reader := &directoryReader{failure: errors.New("房间目录异常")}
+	reader.snapshotByNickname = map[string]core.Snapshot{"甲": combatFixture()}
+	hub := NewHub()
+	changes, closeClient := hub.SubscribeWebSocket("甲")
+	defer closeClient()
+	d := NewDispatcher(NewCache(reader), hub)
+	if err := d.BroadcastLeaderboard(t.Context()); !errors.Is(err, reader.failure) {
+		t.Fatalf("应报告目录故障，实际 %v", err)
+	}
+	event := readEventByName(t, changes, PublicStateEventName)
+	if event.Combat == nil || event.Combat.RoomID != "2" || reader.batches != 1 {
+		t.Fatal("目录故障时应独立读取战斗路由")
+	}
+	readEventByName(t, changes, PublicMetaEventName)
+	assertNoEvent(t, changes, "故障目录")
+}
+
+func TestDispatcherMembershipUpdatesOnlyOwnerAndSharesDirectory(t *testing.T) {
+	reader := &directoryReader{}
+	reader.snapshotByNickname = map[string]core.Snapshot{"甲": combatFixture()}
+	hub := NewHub()
+	d := NewDispatcher(NewCache(reader), hub, 1)
+	clients := make(map[string]<-chan ServerEvent)
+	for i := range 64 {
+		name := strconv.Itoa(i)
+		subscribe := hub.SubscribeWebSocket
+		if i < 2 {
+			subscribe = hub.Subscribe
+		}
+		ch, closeClient := subscribe(name)
+		defer closeClient()
+		clients[name] = ch
+	}
+	for _, ch := range clients {
+		drainEvents(ch)
+	}
+	// 让当事人的私有消息先于异步目录批次进入队列。
+	d.broadcastMu.Lock()
+	err := d.HandleChange(t.Context(), core.StateChange{Type: core.StateChangeRoomMembership, Nickname: "0", RoomID: "2"})
+	d.broadcastMu.Unlock()
+	if err != nil || reader.realtimeCalls != 1 || reader.fullCalls != 0 {
+		t.Fatalf("进房后应只读取一人的实时状态，实际 %d，错误 %v", reader.realtimeCalls, err)
+	}
+	check := func() {
+		t.Helper()
+		var first ServerEvent
+		for name, ch := range clients {
+			public := readEventByName(t, ch, PublicStateEventName)
+			if public.Combat == nil || public.Combat.RoomID != "2" {
+				t.Fatal("没有按批量目录中的当前房间路由")
+			}
+			readEventByName(t, ch, PublicMetaEventName)
+			event := readEventByName(t, ch, RoomStateEventName)
+			if event.Rooms == nil || event.Rooms.Session != nil || event.Rooms.CurrentRoomID != "2" {
+				t.Fatal("公开目录不应含个人会话")
+			}
+			if name == "0" || name == "1" {
+				var payload core.RoomSessionView
+				if err := json.Unmarshal(event.browserJSON(), &payload); err != nil || payload.Session == nil || payload.Session.SessionID != "私有"+name {
+					t.Fatalf("场间会话不能跨玩家复用 %s: %s，错误 %v", name, event.Payload, err)
+				}
+				continue
+			}
+			if first.frames == nil {
+				first = event
+			}
+			if event.Payload != nil || event.frames == nil || event.frames != first.frames || event.Rooms != first.Rooms {
+				t.Fatal("同目录 WS 应共享只读帧并跳过 JSON")
+			}
+		}
+	}
+	select {
+	case event := <-clients["0"]:
+		if event.Name != UserStateEventName {
+			t.Fatalf("入房玩家未收到个人状态 %+v", event)
+		}
+	default:
+		t.Fatal("入房未发出个人状态")
+	}
+	check()
+	if err := d.BroadcastLeaderboard(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if reader.batches != 0 || reader.directories != 2 || reader.calls != 2 {
+		t.Fatalf("入房和周期榜应各读一批目录和战况，目录 %d，重复路由 %d，战况 %d", reader.directories, reader.batches, reader.calls)
+	}
+}
 
 type roomBroadcastReader struct {
 	dispatcherTestReader

@@ -76,6 +76,7 @@ type ServerEvent struct {
 	Name    string
 	Payload []byte
 	Combat  *CombatFrame
+	Rooms   *core.RoomList
 	Resync  bool
 	frames  *sharedFrames
 }

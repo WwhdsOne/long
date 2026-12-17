@@ -20,6 +20,28 @@ type combatWireFixture struct {
 	updates    <-chan events.ServerEvent
 }
 
+func TestCombatRoomDirectoryMatchesLegacyFrame(t *testing.T) {
+	directory := &core.RoomList{
+		CurrentRoomID: "2", SwitchCooldownRemainingSeconds: 3,
+		Rooms: []core.RoomInfo{{ID: "2", DisplayName: "二线", Current: true, Joinable: true, OnlineCount: 18, CycleEnabled: true, QueueID: "q", CooldownRemainingS: 3,
+			CurrentBossID: "b", CurrentBossStatus: "active", CurrentBossName: "木桩", CurrentBossHP: 9007199254740993, CurrentBossMaxHP: math.MaxInt64, CurrentBossAvgHP: 1024}},
+	}
+	raw, err := events.MarshalBrowserJSON(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := encodeRealtimeBinaryRoomStateFromJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v2 := range []bool{false, true} {
+		frame, ok, err := realtimeMessageForClient(events.ServerEvent{Name: events.RoomStateEventName, Rooms: directory}, v2)
+		if err != nil || !ok || !slices.Equal(frame.payload, expected) {
+			t.Fatalf("共享目录和旧协议的 Protobuf 字节不一致，V2=%v，错误 %v", v2, err)
+		}
+	}
+}
+
 func newCombatWireFixture(t testing.TB, wsOnly bool) *combatWireFixture {
 	t.Helper()
 	boss := &core.Boss{ID: "boss-1234567890123456789", RoomID: "2", Status: "active", MaxHP: 160000000000, CurrentHP: 160000000000}

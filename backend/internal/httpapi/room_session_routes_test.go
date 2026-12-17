@@ -26,6 +26,11 @@ func (r httpRoomRunner) Ready(_ context.Context, id string) bool      { return r
 
 func roomRouteHandler(t *testing.T) (http.Handler, *core.Store, *redis.Client) {
 	t.Helper()
+	return roomRouteHandlerWithPublisher(t, nil)
+}
+
+func roomRouteHandlerWithPublisher(t *testing.T, publisher ChangePublisher) (http.Handler, *core.Store, *redis.Client) {
+	t.Helper()
 	ctx := t.Context()
 	db := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: db.Addr()})
@@ -38,7 +43,7 @@ func roomRouteHandler(t *testing.T) (http.Handler, *core.Store, *redis.Client) {
 	if _, err := store.OpenRoomIDs(ctx); err != nil {
 		t.Fatal(err)
 	}
-	handler := NewHandler(Options{Store: store, Broadcaster: &mockBroadcaster{}, AdminAuthenticator: admin.NewAuthenticator(admin.Config{Username: "admin", Password: "secret", SessionSecret: "room-secret"}), PlayerAuthenticator: &mockPlayerAuthenticator{verifyNickname: "阿明"}})
+	handler := NewHandler(Options{Store: store, ChangePublisher: publisher, Broadcaster: &mockBroadcaster{}, AdminAuthenticator: admin.NewAuthenticator(admin.Config{Username: "admin", Password: "secret", SessionSecret: "room-secret"}), PlayerAuthenticator: &mockPlayerAuthenticator{verifyNickname: "阿明"}})
 	return handler, store, client
 }
 
@@ -66,7 +71,8 @@ func requestRoom(t *testing.T, h http.Handler, method, path string, cookie *http
 }
 
 func TestRoomSessionRoutesRejectUnauthorizedAndStaleChoices(t *testing.T) {
-	handler, store, client := roomRouteHandler(t)
+	publisher := &mockChangePublisher{}
+	handler, store, client := roomRouteHandlerWithPublisher(t, publisher)
 	ctx := t.Context()
 	player := &http.Cookie{Name: playerSessionCookieName, Value: "player-token"}
 	var guest core.RoomSessionView
@@ -86,6 +92,18 @@ func TestRoomSessionRoutesRejectUnauthorizedAndStaleChoices(t *testing.T) {
 		Rooms []core.RoomStatus `json:"rooms"`
 	}
 	requestRoom(t, handler, "POST", "/api/rooms/join", player, join, 200, &joined)
+	checkMembership := func(room string) {
+		t.Helper()
+		if len(publisher.changes) == 0 {
+			t.Fatal("入房和离房应刷新房间目录")
+		}
+		event := publisher.changes[len(publisher.changes)-1]
+		if event.Type != "room_membership_changed" || event.BroadcastUserAll || event.Nickname != "阿明" || event.RoomID != room {
+			t.Fatalf("个人资料应只刷新已验证的当事人，收到 %+v", event)
+		}
+		publisher.changes = nil
+	}
+	checkMembership("1")
 	if joined.Session == nil || joined.Session.RoomID != "1" || joined.Session.BossID != "b" || joined.Session.Phase != "fighting" || joined.ServerTime <= 0 || joined.Rooms[0].MemberCount != 1 {
 		t.Fatalf("入房响应 %+v", joined)
 	}
@@ -132,6 +150,7 @@ func TestRoomSessionRoutesRejectUnauthorizedAndStaleChoices(t *testing.T) {
 	for range 2 {
 		var exited core.RoomSessionView
 		requestRoom(t, handler, "POST", "/api/rooms/choice", player, choice, 200, &exited)
+		checkMembership("hall")
 		if exited.CurrentRoomID != "hall" || exited.Session != nil {
 			t.Fatalf("离房失败 %+v", exited)
 		}
