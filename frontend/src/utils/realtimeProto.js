@@ -11,22 +11,6 @@ export const realtimeBinaryType = {
     bossDeltaV2: 8,
 }
 
-const decodeOptions = {
-    arrays: true,
-    objects: true,
-}
-
-const sparseDecodeOptions = {
-    arrays: false,
-    objects: true,
-}
-
-const nestedDecodeOptions = {
-    defaults: true,
-    arrays: true,
-    objects: true,
-}
-
 function packFrame(messageType, encoded) {
     const body = encoded instanceof Uint8Array ? encoded : new Uint8Array(encoded)
     const frame = new Uint8Array(1 + body.length)
@@ -52,34 +36,36 @@ function int64(value) {
     return Number.isSafeInteger(number) ? number : value.toString()
 }
 
-// 保留 protobufjs 的 Long，避免转换成 Number 后再转字符串时丢失低位。
-function mapLongs(object) {
-    for (const key of Object.keys(object)) {
-        const value = object[key]
-        if (value && typeof value === 'object') {
-            object[key] = typeof value.toNumber === 'function' ? int64(value) : mapLongs(value)
+// pbjs 在原型上声明标量默认值。房间和旧版部位需要补全，其他增量只保留实际发送的字段。
+const roomDefaults = toPlain(realtime.RoomInfo.prototype)
+const partDefaults = toPlain(realtime.BossPart.prototype)
+
+function toPlain(message, sparse = false) {
+    const result = message instanceof realtime.RoomInfo ? {...roomDefaults}
+        : message instanceof realtime.BossPart ? {...partDefaults} : {}
+    for (const key of Object.keys(message)) {
+        const value = message[key]
+        if (key === '$unknowns' || key === '__proto__') continue
+        if (Array.isArray(value)) {
+            // 新解码的列表只属于当前帧。复用数组并一次处理嵌套消息、字典和 Long。
+            if (sparse && !value.length) continue
+            for (let i = 0; i < value.length; i++) value[i] = fieldValue(value[i], sparse)
+            result[key] = value
+        } else {
+            result[key] = fieldValue(value, sparse)
         }
     }
-    return object
+    return result
 }
 
-function toPlain(messageType, message, options = decodeOptions) {
-    return mapLongs(messageType.toObject(message, options))
-}
-
-function normalizeBossPartsFromMessage(payload, message) {
-    if (!payload?.boss || !message?.boss?.parts) {
-        return payload
-    }
-    payload.boss.parts = message.boss.parts.map((part) => (
-        toPlain(realtime.BossPart, part, nestedDecodeOptions)
-    ))
-    return payload
+function fieldValue(value, sparse) {
+    if (!value || typeof value !== 'object') return value
+    return typeof value.toNumber === 'function' ? int64(value) : toPlain(value, sparse)
 }
 
 function clickAck(message) {
     // 一次转换，补回 proto3 省略的零值。击碎部位的 afterHp 与第一格的 x、y 均可为 0。
-    const payload = toPlain(realtime.ClickAck, message)
+    const payload = toPlain(message)
     payload.critical ??= false
     for (const delta of payload.partStateDeltas) {
         delta.x ??= 0
@@ -158,17 +144,6 @@ function bossDelta(message, compact = false) {
     }
 }
 
-function normalizeRoomStateRoomsFromMessage(payload, message) {
-    payload.switchCooldownRemainingSeconds ??= 0
-    if (!payload?.rooms || !message?.rooms) {
-        return payload
-    }
-    payload.rooms = message.rooms.map((room) => (
-        toPlain(realtime.RoomInfo, room, nestedDecodeOptions)
-    ))
-    return payload
-}
-
 export function encodeRealtimeClickRequest({slug, comboCount = 0, slotPlusOne, commandId, bossId, roomId, sessionId}) {
     const request = slotPlusOne ? {slotPlusOne, commandId, roomId, bossId, sessionId, comboCount} : {slug, comboCount}
     const encoded = realtime.ClickRequest.encode(request).finish()
@@ -182,22 +157,17 @@ export function decodeRealtimeBinaryMessage(frame) {
         case realtimeBinaryType.clickRequest:
             return {
                 type: 'click_request',
-                payload: {comboCount: 0, ...toPlain(realtime.ClickRequest, realtime.ClickRequest.decode(body))},
+                payload: {comboCount: 0, ...toPlain(realtime.ClickRequest.decode(body))},
             }
         case realtimeBinaryType.clickAck:
             return {type: 'click_ack', payload: clickAck(realtime.ClickAck.decode(body))}
         case realtimeBinaryType.publicDelta: {
-            const message = realtime.PublicDelta.decode(body)
-            return {
-                type: 'public_delta',
-                payload: normalizeBossPartsFromMessage(
-                    toPlain(realtime.PublicDelta, message, sparseDecodeOptions),
-                    message,
-                ),
-            }
+            const payload = toPlain(realtime.PublicDelta.decode(body), true)
+            if (payload.boss) payload.boss.parts ??= []
+            return {type: 'public_delta', payload}
         }
         case realtimeBinaryType.userDelta: {
-            const payload = toPlain(realtime.UserDelta, realtime.UserDelta.decode(body))
+            const payload = toPlain(realtime.UserDelta.decode(body))
             for (const event of payload.talentEvents) {
                 event.partX ??= 0
                 event.partY ??= 0
@@ -209,17 +179,12 @@ export function decodeRealtimeBinaryMessage(frame) {
             }
         }
         case realtimeBinaryType.roomState: {
-            const message = realtime.RoomState.decode(body)
-            return {
-                type: 'room_state',
-                payload: normalizeRoomStateRoomsFromMessage(
-                    toPlain(realtime.RoomState, message),
-                    message,
-                ),
-            }
+            const payload = toPlain(realtime.RoomState.decode(body))
+            payload.switchCooldownRemainingSeconds ??= 0
+            return {type: 'room_state', payload}
         }
         case realtimeBinaryType.publicMeta: {
-            const payload = toPlain(realtime.PublicMeta, realtime.PublicMeta.decode(body), sparseDecodeOptions)
+            const payload = toPlain(realtime.PublicMeta.decode(body), true)
             for (const item of payload.leaderboard ?? []) item.clickCount ??= 0
             for (const item of payload.bossLeaderboard ?? []) item.damage ??= 0
             return {type: 'public_meta', payload}

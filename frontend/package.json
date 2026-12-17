@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "proto": "pbjs -t static-module -w esm --no-verify --no-convert --no-delimited --no-typeurl -o src/proto/realtime.js ../backend/internal/realtimepb/realtime.proto",
     "preview": "vite preview",
     "lint": "eslint .",
     "test": "vitest run"

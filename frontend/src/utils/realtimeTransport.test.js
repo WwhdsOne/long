@@ -77,6 +77,31 @@ class FakeEventSource {
 }
 
 describe('realtimeTransport', () => {
+    it('精简的协议仍区分未推送的榜单、空列表和嵌套部位默认值', () => {
+        const frame = (id, type, value) => Uint8Array.from([id, ...type.encode(value).finish()])
+        const high = '9223372036854775807'
+        const delta = decodeRealtimeBinaryMessage(frame(realtimeBinaryType.publicDelta, realtime.PublicDelta, {
+            boss: {id: 'b', parts: [{maxHp: high}]},
+        })).payload
+        expect(delta).not.toHaveProperty('leaderboard')
+        expect(delta).not.toHaveProperty('bossLeaderboard')
+        expect(delta.boss.parts).toStrictEqual([{
+            x: 0, y: 0, type: '', damageAffinity: '', displayName: '', imagePath: '',
+            maxHp: high, currentHp: 0, armor: 0, alive: false,
+        }])
+        const user = decodeRealtimeBinaryMessage(frame(realtimeBinaryType.userDelta, realtime.UserDelta, {
+            userStats: {clickCount: high},
+            talentCombatState: {bleeds: {part: {totalDamage: high}}, doomMarkCumDamage: {part: high}, collapseParts: [0, 3]},
+        })).payload
+        expect(user.userStats).toStrictEqual({clickCount: high})
+        expect(user.talentCombatState.bleeds).toStrictEqual({part: {totalDamage: high}})
+        expect(user.talentCombatState.doomMarkCumDamage).toStrictEqual({part: high})
+        expect(user.talentCombatState.collapseParts).toStrictEqual([0, 3])
+        expect(user.talentCombatState.partHeavyClickCount).toStrictEqual({})
+        expect(user.talentCombatState.doomMarks).toStrictEqual([])
+        expect(user.recentRewards).toStrictEqual([])
+        expect(user.talentEvents).toStrictEqual([])
+    })
     it('Boss 大数与私有回执在解码时保留精度，省略的死亡字段解码为零', () => {
         const high = '9007199254740993'
         const frame = (id, type, value) => Uint8Array.from([id, ...type.encode(value).finish()])
@@ -311,7 +336,7 @@ describe('realtimeTransport', () => {
     })
 
     it('击碎首格时补齐回执省略的坐标和剩余血量，保留大整数', () => {
-        const bytes = realtime.ClickAck.encode(realtime.ClickAck.fromObject({
+        const bytes = realtime.ClickAck.encode(realtime.ClickAck.create({
             partStateDeltas: [{beforeHp: '9007199254740993', damage: '9007199254740993'}],
             talentEvents: [{talentId: 'a'}],
             userDelta: {},
@@ -719,7 +744,7 @@ describe('战斗增量 V2', () => {
             slotPlusOne: 12, comboCount: 3, roomId: '2', bossId: 'b', sessionId: 's', commandId: expect.stringMatching(/^179900000\d{4}\.[a-f0-9-]{32,36}$/),
         })
         const ack = (commandId) => socket.emitBinary(Uint8Array.from([2, ...realtime.ClickAck.encode(
-            realtime.ClickAck.fromObject({commandId, clickCount: '9007199254740993'}),
+            realtime.ClickAck.create({commandId, clickCount: '9007199254740993'}),
         ).finish()]))
         ack('expired')
         ack(request.commandId)
