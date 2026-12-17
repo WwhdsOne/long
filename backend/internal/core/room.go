@@ -343,80 +343,92 @@ func (s *Store) roomSwitchCooldownUntil(ctx context.Context, nickname string) (i
 	return int64FromString(value), nil
 }
 
+// 大厅只需要血量、名字、状态和队列平均血量。所有房间共享两次管线读取，不反序列化部位和掉落表。
 func (s *Store) roomInfos(ctx context.Context, currentRoomID string, cooldownRemaining int64) ([]RoomInfo, error) {
 	ids := s.configuredRoomIDs()
-	statuses, err := s.roomStatuses(ctx, ids)
-	if err != nil {
+	pipe := s.client.Pipeline()
+	names := pipe.HGetAll(ctx, s.roomNamesKey())
+	type summary struct {
+		boss, cycle *redis.SliceCmd
+		control     *redis.MapStringStringCmd
+		count       *redis.IntCmd
+		queue       []string
+	}
+	requests := make([]summary, len(ids))
+	for i, id := range ids {
+		requests[i].boss = pipe.HMGet(ctx, s.bossCurrentKeyForRoom(id), "id", "name", "status", "current_hp", "max_hp")
+		requests[i].cycle = pipe.HMGet(ctx, s.bossCycleKeyForRoom(id), "enabled", bossCycleQueueField)
+		if s.roomLifecycle != nil {
+			requests[i].control = pipe.HGetAll(ctx, s.roomControlKey(id))
+			requests[i].count = pipe.HLen(ctx, s.roomMembersKey(id))
+		}
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
 		return nil, err
 	}
-	rooms := make([]RoomInfo, 0, len(ids))
-	for _, id := range ids {
-		boss, err := s.currentBossForRoom(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		onlineCount := 0
-		if s.roomLifecycle != nil {
-			onlineCount = statuses[id].MemberCount
-		} else if boss != nil {
-			count, err := s.client.ZCard(ctx, s.bossDamageKey(boss.ID)).Result()
-			if err != nil {
-				return nil, err
+	templates := make(map[string]*redis.SliceCmd)
+	for i := range requests {
+		query := &requests[i]
+		query.queue = decodeBossCycleQueue(stringValue(query.cycle.Val(), 1))
+		for _, template := range query.queue {
+			if templates[template] == nil {
+				templates[template] = pipe.HMGet(ctx, s.bossTemplateKey(template), "max_hp")
 			}
-			onlineCount = int(count)
 		}
-		avgBossHP, err := s.roomCycleAverageBossHP(ctx, id)
-		if err != nil {
+		if id := stringValue(query.boss.Val(), 0); s.roomLifecycle == nil && id != "" {
+			query.count = pipe.ZCard(ctx, s.bossDamageKey(id))
+		}
+	}
+	if pipe.Len() > 0 {
+		if _, err := pipe.Exec(ctx); err != nil {
 			return nil, err
 		}
-		enabled, err := s.bossCycleEnabledForRoom(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		displayName, err := s.GetRoomDisplayName(ctx, id)
-		if err != nil {
-			return nil, err
-		}
+	}
+	rooms := make([]RoomInfo, len(ids))
+	for i, id := range ids {
+		query := requests[i]
+		boss := query.boss.Val()
+		enabled := stringValue(query.cycle.Val(), 0) == "1"
+		status := stringValue(boss, 2)
 		info := RoomInfo{
-			RoomStatus:         statuses[id],
-			ID:                 id,
-			DisplayName:        displayName,
-			Current:            id == currentRoomID,
-			Joinable:           enabled || (boss != nil && boss.Status == bossStatusActive),
-			OnlineCount:        onlineCount,
-			CycleEnabled:       enabled,
-			QueueID:            s.queueIDForRoom(id),
-			CooldownRemainingS: cooldownRemaining,
+			ID: id, DisplayName: firstNonEmpty(strings.TrimSpace(names.Val()[id]), defaultRoomDisplayName(id)),
+			Current: id == currentRoomID, Joinable: enabled || status == bossStatusActive, CycleEnabled: enabled,
+			QueueID: s.queueIDForRoom(id), CooldownRemainingS: cooldownRemaining,
+			CurrentBossID: stringValue(boss, 0), CurrentBossName: stringValue(boss, 1), CurrentBossStatus: status,
+			CurrentBossHP: int64Value(boss, 3), CurrentBossMaxHP: int64Value(boss, 4),
 		}
-		if s.roomLifecycle != nil {
-			info.Joinable = info.Joinable && info.State == "open" && info.Phase != phaseAwaiting && info.Phase != phaseSettling
+		if query.count != nil {
+			info.OnlineCount = int(query.count.Val())
 		}
-		if boss != nil {
-			info.CurrentBossID = boss.ID
-			info.CurrentBossName = boss.Name
-			info.CurrentBossStatus = boss.Status
-			info.CurrentBossHP = boss.CurrentHP
-			info.CurrentBossMaxHP = boss.MaxHP
+		if query.control != nil {
+			record := query.control.Val()
+			info.RoomStatus = s.roomStatus(ctx, id, record, info.OnlineCount)
+			info.Joinable = info.Joinable && info.State == "open" && info.Phase != phaseAwaiting && info.Phase != phaseSettling &&
+				(info.Phase != phaseIntermission || int64FromString(record["deadline_at"]) > s.now().UnixMilli())
 		}
-		info.CurrentBossAvgHP = avgBossHP
-		rooms = append(rooms, info)
+		// 各模板血量可能接近 int64 上限，先拆成商和余数再求均值。
+		var count int64
+		for _, template := range query.queue {
+			if templates[template].Val()[0] != nil {
+				count++
+			}
+		}
+		if count > 0 {
+			var remainder int64
+			for _, template := range query.queue {
+				v := templates[template].Val()
+				if v[0] == nil {
+					continue
+				}
+				hp := maxInt64(1, int64Value(v, 0))
+				info.CurrentBossAvgHP += hp / count
+				remainder += hp % count
+			}
+			info.CurrentBossAvgHP += remainder / count
+		}
+		rooms[i] = info
 	}
 	return rooms, nil
-}
-
-func (s *Store) roomCycleAverageBossHP(ctx context.Context, roomID string) (int64, error) {
-	queue, err := s.loadBossTemplateQueueForRoom(ctx, roomID)
-	if err != nil {
-		if errors.Is(err, ErrBossCycleQueueEmpty) || errors.Is(err, ErrBossPoolEmpty) {
-			return 0, nil
-		}
-		return 0, err
-	}
-	var total int64
-	for _, template := range queue {
-		total += template.MaxHP
-	}
-	return total / int64(len(queue)), nil
 }
 
 func (s *Store) roomJoinable(ctx context.Context, roomID string) (bool, error) {
@@ -428,4 +440,13 @@ func (s *Store) roomJoinable(ctx context.Context, roomID string) (bool, error) {
 		return true, nil
 	}
 	return s.bossCycleEnabledForRoom(ctx, roomID)
+}
+
+func (s *Store) RoomEpoch(ctx context.Context, id string) uint64 {
+	if r, ok := s.roomLifecycle.(interface {
+		RoomEpoch(context.Context, string) uint64
+	}); ok {
+		return r.RoomEpoch(ctx, id)
+	}
+	return 0
 }

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/bytedance/sonic"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -67,6 +68,7 @@ func (s *Store) initRoomRegistry(ctx context.Context) error {
 	if errors.Is(err, redis.Nil) {
 		count = int64(s.roomConfig.Count)
 		pipe := s.client.TxPipeline()
+		existing := make(map[string]string)
 		for _, room := range s.configuredRoomIDs() {
 			boss, readErr := s.currentBossForRoom(ctx, room)
 			if readErr != nil {
@@ -81,6 +83,12 @@ func (s *Store) initRoomRegistry(ctx context.Context) error {
 			pipe.HSetNX(ctx, key, "desired", boolToRedis(enabled || boss != nil && boss.Status == bossStatusActive))
 			pipe.HSetNX(ctx, key, "phase", phaseIdle)
 			if boss != nil {
+				if other := existing[boss.ID]; other != "" {
+					// 历史贡献按实例编号记录，发生重号时隔离双方，不迁移、清零或重发旧账。
+					pipe.HSet(ctx, key, "duplicate_boss", boss.ID)
+					pipe.HSet(ctx, s.roomControlKey(other), "duplicate_boss", boss.ID)
+				}
+				existing[boss.ID] = room
 				pipe.HSetNX(ctx, key, "boss_id", boss.ID)
 				pipe.HSetNX(ctx, s.bossInstanceDirectory(), boss.ID, room)
 				pipe.HSetNX(ctx, s.bossCurrentKeyForRoom(room), "settlement_seed", newSettlementSeed())
@@ -116,7 +124,9 @@ func (s *Store) OpenRoomIDs(ctx context.Context) ([]string, error) {
 		}
 		switch record["desired"] {
 		case "1":
-			open = append(open, room)
+			if record["duplicate_boss"] == "" {
+				open = append(open, room)
+			}
 		case "0":
 			if s.roomLifecycle != nil && (record["state"] == "draining" || record["state"] == "failed") {
 				if err := s.resumeRoomClose(ctx, room); err != nil {
@@ -130,37 +140,23 @@ func (s *Store) OpenRoomIDs(ctx context.Context) ([]string, error) {
 	return open, nil
 }
 
-func (s *Store) roomStatuses(ctx context.Context, ids []string) (map[string]RoomStatus, error) {
-	out := make(map[string]RoomStatus, len(ids))
-	if s.roomLifecycle == nil {
-		return out, nil
-	}
-	pipe := s.client.Pipeline()
-	records := make([]*redis.MapStringStringCmd, len(ids))
-	counts := make([]*redis.IntCmd, len(ids))
-	for i, room := range ids {
-		records[i] = pipe.HGetAll(ctx, s.roomControlKey(room))
-		counts[i] = pipe.HLen(ctx, s.roomMembersKey(room))
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		return nil, err
-	}
-	for i, room := range ids {
-		r := records[i].Val()
-		status := RoomStatus{Open: r["desired"] == "1", Generation: r["generation"], Phase: r["phase"], MemberCount: int(counts[i].Val()), State: r["state"], LastError: r["error"], OperationID: r["operation_id"]}
-		if status.Open {
-			if s.roomLifecycle.Ready(ctx, room) {
-				status.State = "open"
-				status.LastError = ""
-			} else if status.State != "failed" {
-				status.State = "starting"
-			}
-		} else if status.State != "draining" && status.State != "failed" {
-			status.State = "closed"
+func (s *Store) roomStatus(ctx context.Context, room string, r map[string]string, count int) RoomStatus {
+	status := RoomStatus{Open: r["desired"] == "1", Generation: r["generation"], Phase: r["phase"], MemberCount: count,
+		State: r["state"], LastError: r["error"], OperationID: r["operation_id"]}
+	if r["duplicate_boss"] != "" {
+		status.State = "failed"
+		status.LastError = "旧 Boss 实例编号跨房间重复，请核对贡献后更换实例"
+	} else if status.Open {
+		if s.roomLifecycle.Ready(ctx, room) {
+			status.State = "open"
+			status.LastError = ""
+		} else if status.State != "failed" {
+			status.State = "starting"
 		}
-		out[room] = status
+	} else if status.State != "draining" && status.State != "failed" {
+		status.State = "closed"
 	}
-	return out, nil
+	return status
 }
 
 // CreateRoom 在同一笔事务中分配永久编号、写入关闭意图和幂等回执。
@@ -237,6 +233,7 @@ if previous then
  return 'duplicate'
 end
 if r[1]~=generation then return 'stale' end
+if desired=='1' and redis.call('HEXISTS',KEYS[1],'duplicate_boss')==1 then return 'locked' end
 if desired=='0' and (r[5]=='settling' or (r[6] and r[7]~=r[8])) then return 'locked' end
 if desired=='1' and r[2]~='1' and (r[4]=='draining' or r[4]=='failed') then return 'stale' end
 if desired~=r[2] then redis.call('HINCRBY',KEYS[1],'generation',1) end
@@ -336,4 +333,42 @@ func (s *Store) EnsureRoomIdle(ctx context.Context, roomID string) error {
 		return ErrBattleLocked
 	}
 	return nil
+}
+
+// 先锁定涉及的队列并校验所有房间，避免先删模板、更新队列时才发现仍在战斗。
+func (s *Store) removeRoomTemplate(ctx context.Context, templateID string) error {
+	defer s.lockRoom("cycle-queue")()
+	pipe := s.client.TxPipeline()
+	for _, room := range s.configuredRoomIDs() {
+		queue, err := s.GetBossCycleQueueForRoom(ctx, room)
+		if err != nil {
+			return err
+		}
+		filtered := queue[:0]
+		for _, id := range queue {
+			if id != templateID {
+				filtered = append(filtered, id)
+			}
+		}
+		if len(filtered) == len(queue) {
+			continue
+		}
+		defer s.lockRoom(room)()
+		if err := s.EnsureRoomIdle(ctx, room); err != nil {
+			return err
+		}
+		encoded, err := sonic.MarshalString(filtered)
+		if err != nil {
+			return err
+		}
+		key := s.bossCycleKeyForRoom(room)
+		pipe.HSet(ctx, key, bossCycleQueueField, encoded)
+		if len(filtered) == 0 {
+			pipe.HSet(ctx, key, "enabled", "0")
+		}
+	}
+	pipe.Del(ctx, s.bossTemplateKey(templateID), s.bossTemplateLootKey(templateID))
+	pipe.SRem(ctx, s.bossTemplateIndexKey, templateID)
+	_, err := pipe.Exec(ctx)
+	return err
 }

@@ -208,7 +208,7 @@ func (s *Store) admitRoomMember(ctx context.Context, nickname, room string) erro
 	if err != nil {
 		return err
 	}
-	if control["desired"] != "1" || !s.roomLifecycle.Ready(ctx, room) {
+	if control["desired"] != "1" || control["duplicate_boss"] != "" || !s.roomLifecycle.Ready(ctx, room) {
 		return ErrRoomNotJoinable
 	}
 	phase := control["phase"]

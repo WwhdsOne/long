@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,6 +11,60 @@ import (
 )
 
 const roomChoicePeriod = 30 * time.Second
+
+type roomAdvance struct {
+	generation, window, previous, epoch, instance string
+}
+
+// 旧 owner 即使已经算出下一只 Boss，也不能越过已失效的租约提交。
+// 结算引用、旧场次、继续名单、Boss 快照和房间阶段在同一条脚本里切换。
+var advanceRoomScript = redis.NewScript(`
+local generation,window,old,epoch,instance,nextID=unpack(ARGV,1,6)
+local room=redis.call('HMGET',KEYS[1],'desired','generation','window_id','phase','boss_id','settled_boss','epoch','instance')
+if room[1]~='1' or room[2]~=generation or room[3]~=window or room[4]~='awaiting_settlement' or
+   room[5]~=old or room[6]~=old then return 0 end
+local count=redis.call('HLEN',KEYS[2])
+local current=redis.call('HMGET',KEYS[3],'id','status')
+if nextID=='' then
+ if count~=0 or current[1]~=old then return 0 end
+ redis.call('HSET',KEYS[1],'phase','idle')
+else
+ if count==0 or (room[7] or '')~=epoch or (room[8] or '')~=instance then return 0 end
+ if epoch~='' then
+  local time=redis.call('TIME')
+  if tonumber(redis.call('HGET',KEYS[1],'lease_until') or 0)<=time[1]*1000+math.floor(time[2]/1000) then return 0 end
+ end
+ local fields=tonumber(ARGV[7])
+ if fields>0 then
+  if current[1]~=old or current[2]~='defeated' then return 0 end
+  for i=8+fields,#ARGV,2 do if not tonumber(ARGV[i]) then return 0 end end
+  redis.call('DEL',KEYS[3],KEYS[4])
+  redis.call('HSET',KEYS[3],unpack(ARGV,8,7+fields))
+  for i=8+fields,#ARGV,2 do redis.call('ZADD',KEYS[4],ARGV[i],ARGV[i+1]) end
+ elseif current[1]~=nextID or current[2]~='active' then return 0 end
+ redis.call('HSET',KEYS[1],'phase','fighting','boss_id',nextID)
+end
+redis.call('HDEL',KEYS[1],'window_id','started_at','deadline_at','settled_boss')
+return 1`)
+
+func (s *Store) commitRoomAdvance(ctx context.Context, room string, a roomAdvance, nextID string, values map[string]any, loot []redis.Z) error {
+	keys := []string{s.roomControlKey(room), s.roomMembersKey(room), s.bossCurrentKeyForRoom(room), s.bossLootKey(nextID)}
+	args := []any{a.generation, a.window, a.previous, a.epoch, a.instance, nextID, 2 * len(values)}
+	for field, value := range values {
+		args = append(args, field, value)
+	}
+	for _, item := range loot {
+		args = append(args, item.Score, item.Member)
+	}
+	accepted, err := advanceRoomScript.Run(ctx, s.client, keys, args...).Int()
+	if err != nil {
+		return err
+	}
+	if accepted == 0 {
+		return ErrRoomGenerationConflict
+	}
+	return nil
+}
 
 type RoomChoice struct {
 	SessionID         string `json:"sessionId"`
@@ -274,9 +329,9 @@ func (s *Store) advanceIntermission(ctx context.Context, room string) ([]string,
 		}
 		changed = true
 	}
-	phase, id := phaseIdle, r["boss_id"]
+	a := roomAdvance{generation: r["generation"], window: r["window_id"], previous: r["boss_id"], epoch: r["epoch"], instance: r["instance"]}
 	if count > 0 {
-		if !s.roomLifecycle.Ready(ctx, room) {
+		if !s.roomLifecycle.Ready(ctx, room) || a.epoch != "" && strconv.FormatUint(s.RoomEpoch(ctx, room), 10) != a.epoch {
 			return released, changed, nil
 		}
 		boss, err := s.currentBossForRoom(ctx, room)
@@ -287,20 +342,21 @@ func (s *Store) advanceIntermission(ctx context.Context, room string) ([]string,
 			return released, changed, ErrRoomNotJoinable
 		}
 		// 上次切换可能已成功写入新 Boss，恢复时沿用该实例。
-		if boss.ID == id {
-			boss, err = s.activateNextBossFromCycleForRoom(ctx, room, boss.TemplateID)
+		if boss.ID == a.previous {
+			boss, err = s.activateNextBossFromCycleForRoom(ctx, room, boss.TemplateID, a)
 			if err != nil {
 				return released, changed, err
+			}
+			if boss != nil {
+				return released, true, nil
 			}
 		}
 		if boss == nil || boss.Status != bossStatusActive || strings.TrimSpace(boss.ID) == "" {
 			return released, changed, ErrRoomNotJoinable
 		}
-		phase, id = phaseFighting, boss.ID
+		err = s.commitRoomAdvance(ctx, room, a, boss.ID, nil, nil)
+		return released, changed || err == nil, err
 	}
-	pipe := s.client.TxPipeline()
-	pipe.HSet(ctx, key, "phase", phase, "boss_id", id)
-	pipe.HDel(ctx, key, "window_id", "started_at", "deadline_at", "settled_boss")
-	_, err = pipe.Exec(ctx)
-	return released, true, err
+	err = s.commitRoomAdvance(ctx, room, a, "", nil, nil)
+	return released, changed || err == nil, err
 }

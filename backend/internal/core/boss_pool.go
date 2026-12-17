@@ -115,6 +115,9 @@ func (s *Store) DeleteBossTemplate(ctx context.Context, templateID string) error
 		return nil
 	}
 
+	if s.roomLifecycle != nil {
+		return s.removeRoomTemplate(ctx, templateID)
+	}
 	pipe := s.client.TxPipeline()
 	pipe.Del(ctx, s.bossTemplateKey(templateID))
 	pipe.Del(ctx, s.bossTemplateLootKey(templateID))
@@ -243,6 +246,7 @@ func (s *Store) SetBossCycleQueue(ctx context.Context, templateIDs []string) ([]
 // SetBossCycleQueueForRoom 保存指定房间的 Boss 循环队列。
 func (s *Store) SetBossCycleQueueForRoom(ctx context.Context, roomID string, templateIDs []string) ([]string, error) {
 	if s.roomLifecycle != nil {
+		defer s.lockRoom("cycle-queue")()
 		roomID = firstNonEmpty(strings.TrimSpace(roomID), s.defaultRoomID())
 		if !s.isKnownRoom(roomID) {
 			return nil, ErrRoomNotFound
@@ -259,10 +263,11 @@ func (s *Store) SetBossCycleQueueForRoom(ctx context.Context, roomID string, tem
 	}
 
 	queueRaw, _ := sonic.Marshal(queue)
-	if err := s.client.HSet(ctx, s.bossCycleKeyForRoom(roomID),
-		bossCycleQueueField, string(queueRaw),
-		"queue_id", s.queueIDForRoom(roomID),
-	).Err(); err != nil {
+	fields := []any{bossCycleQueueField, string(queueRaw), "queue_id", s.queueIDForRoom(roomID)}
+	if s.roomLifecycle != nil && len(queue) == 0 {
+		fields = append(fields, "enabled", "0")
+	}
+	if err := s.client.HSet(ctx, s.bossCycleKeyForRoom(roomID), fields...).Err(); err != nil {
 		return nil, err
 	}
 
@@ -283,13 +288,13 @@ func (s *Store) GetBossCycleQueueForRoom(ctx context.Context, roomID string) ([]
 		}
 		return nil, err
 	}
-	if strings.TrimSpace(queueRaw) == "" {
-		return []string{}, nil
-	}
+	return decodeBossCycleQueue(queueRaw), nil
+}
 
+func decodeBossCycleQueue(queueRaw string) []string {
 	var queue []string
-	if err := sonic.Unmarshal([]byte(queueRaw), &queue); err != nil {
-		return []string{}, nil
+	if strings.TrimSpace(queueRaw) == "" || sonic.UnmarshalString(queueRaw, &queue) != nil {
+		return []string{}
 	}
 	cleaned := make([]string, 0, len(queue))
 	seen := make(map[string]struct{}, len(queue))
@@ -304,7 +309,7 @@ func (s *Store) GetBossCycleQueueForRoom(ctx context.Context, roomID string) ([]
 		seen[templateID] = struct{}{}
 		cleaned = append(cleaned, templateID)
 	}
-	return cleaned, nil
+	return cleaned
 }
 
 func (s *Store) normalizeBossCycleQueue(ctx context.Context, templateIDs []string) ([]string, error) {
@@ -384,7 +389,7 @@ func (s *Store) activateNextBossFromCycle(ctx context.Context, defeatedTemplateI
 	return s.activateNextBossFromCycleForRoom(ctx, s.defaultRoomID(), defeatedTemplateID)
 }
 
-func (s *Store) activateNextBossFromCycleForRoom(ctx context.Context, roomID string, defeatedTemplateID string) (*Boss, error) {
+func (s *Store) activateNextBossFromCycleForRoom(ctx context.Context, roomID string, defeatedTemplateID string, advance ...roomAdvance) (*Boss, error) {
 	roomID = s.normalizeRoomID(roomID)
 	queue, err := s.loadBossTemplateQueueForRoom(ctx, roomID)
 	if err != nil {
@@ -403,14 +408,14 @@ func (s *Store) activateNextBossFromCycleForRoom(ctx context.Context, roomID str
 		}
 	}
 
-	return s.activateBossTemplateInstanceForRoom(ctx, roomID, queue[nextIndex])
+	return s.activateBossTemplateInstanceForRoom(ctx, roomID, queue[nextIndex], advance...)
 }
 
 func (s *Store) activateBossTemplateInstance(ctx context.Context, template BossTemplate) (*Boss, error) {
 	return s.activateBossTemplateInstanceForRoom(ctx, s.defaultRoomID(), template)
 }
 
-func (s *Store) activateBossTemplateInstanceForRoom(ctx context.Context, roomID string, template BossTemplate) (*Boss, error) {
+func (s *Store) activateBossTemplateInstanceForRoom(ctx context.Context, roomID string, template BossTemplate, advance ...roomAdvance) (*Boss, error) {
 	instanceID, err := s.nextBossInstanceID(ctx, template.ID)
 	if err != nil {
 		return nil, err
@@ -441,7 +446,7 @@ func (s *Store) activateBossTemplateInstanceForRoom(ctx context.Context, roomID 
 		StartedAt:          time.Now().Unix(),
 	}
 
-	if err := s.setCurrentBoss(ctx, current, template.Loot); err != nil {
+	if err := s.setCurrentBoss(ctx, current, template.Loot, advance...); err != nil {
 		return nil, err
 	}
 
@@ -462,7 +467,7 @@ func (s *Store) nextBossInstanceID(ctx context.Context, templateID string) (stri
 	return baseID + "-" + strconv.FormatInt(seq, 10), nil
 }
 
-func (s *Store) setCurrentBoss(ctx context.Context, boss *Boss, loot []BossLootEntry) error {
+func (s *Store) setCurrentBoss(ctx context.Context, boss *Boss, loot []BossLootEntry, advance ...roomAdvance) error {
 	if boss == nil || strings.TrimSpace(boss.ID) == "" {
 		return nil
 	}
@@ -506,14 +511,10 @@ func (s *Store) setCurrentBoss(ctx context.Context, boss *Boss, loot []BossLootE
 	partsRaw, _ := sonic.Marshal(boss.Parts)
 	values["parts"] = string(partsRaw)
 
-	pipe := s.client.TxPipeline()
-	pipe.Del(ctx, s.bossCurrentKeyForRoom(roomID))
 	if s.roomLifecycle != nil {
 		values["settlement_seed"] = newSettlementSeed()
 		values["settlement_version"] = roomRewardVersion
 	}
-	pipe.HSet(ctx, s.bossCurrentKeyForRoom(roomID), values)
-	pipe.Del(ctx, s.bossLootKey(boss.ID))
 
 	entries := make([]redis.Z, 0, len(loot))
 	for _, item := range loot {
@@ -525,6 +526,16 @@ func (s *Store) setCurrentBoss(ctx context.Context, boss *Boss, loot []BossLootE
 			Score:  dropRatePercent,
 			Member: strings.TrimSpace(item.ItemID),
 		})
+	}
+	if len(advance) != 0 {
+		return s.commitRoomAdvance(ctx, roomID, advance[0], boss.ID, values, entries)
+	}
+	pipe := s.client.TxPipeline()
+	pipe.Del(ctx, s.bossCurrentKeyForRoom(roomID))
+	pipe.HSet(ctx, s.bossCurrentKeyForRoom(roomID), values)
+	pipe.Del(ctx, s.bossLootKey(boss.ID))
+	if s.roomLifecycle != nil {
+		pipe.HDel(ctx, s.roomControlKey(roomID), "duplicate_boss")
 	}
 	if len(entries) > 0 {
 		pipe.ZAdd(ctx, s.bossLootKey(boss.ID), entries...)

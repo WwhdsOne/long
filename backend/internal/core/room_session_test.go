@@ -134,9 +134,10 @@ func TestRoomSessionDirectoryGenerationAndRestart(t *testing.T) {
 	if err = s.SetRoomDesiredState(ctx, id, true, "1", "open"); !errors.Is(err, ErrRoomStartFailed) {
 		t.Fatal(err)
 	}
-	status, err := s.roomStatuses(ctx, []string{id})
+	list, err := s.ListRooms(ctx, "")
 	requireRoomOK(t, err)
-	if status[id].Generation != "2" || status[id].State != "failed" || status[id].LastError == "" {
+	status := list.Rooms[2]
+	if status.Generation != "2" || status.State != "failed" || status.LastError == "" {
 		t.Fatalf("启动失败状态不对 %+v", status)
 	}
 	r.failOpen = false
@@ -304,9 +305,10 @@ func TestRoomSessionChoiceExpiryAndFrozenRecovery(t *testing.T) {
 	}
 	*now = now.Add(31 * time.Second)
 	requireRoomOK(t, restarted.TickRoomSessions(ctx))
-	status, err := restarted.roomStatuses(ctx, []string{"1"})
+	list, err := restarted.ListRooms(ctx, "")
 	requireRoomOK(t, err)
-	if status["1"].Phase != phaseIdle || status["1"].MemberCount != 0 || !r.Ready(ctx, "1") {
+	status := list.Rooms[0]
+	if status.Phase != phaseIdle || status.MemberCount != 0 || !r.Ready(ctx, "1") {
 		t.Fatalf("未进入空闲 %+v", status)
 	}
 	sleeping, err := restarted.currentBossForRoom(ctx, "1")
