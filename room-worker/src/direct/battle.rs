@@ -33,6 +33,7 @@ pub(super) struct Game {
     pub frozen: bool,
     pub clock: i64,
     pub players: HashMap<String, Player>,
+    pub prior_top: HashMap<String, i64>,
     pub tickets: HashMap<String, Ticket>,
     pub addresses: HashMap<String, Window>,
     pub history: History,
@@ -58,6 +59,12 @@ impl Game {
             || input.committed_seq < 0
             || input.checkpoint_ms > now + 10_000
             || input.leaderboard_count < 0
+            || input.top_damage.len() > 10
+            || input.top_damage.len() as i64 > input.leaderboard_count
+            || input
+                .top_damage
+                .iter()
+                .any(|(nick, damage)| !valid_id(nick) || *damage <= 0 || *damage > input.max_hp)
             || input.boss_static.len() > 32 * 1024
             || boss.parts.len() != input.parts.len()
             || input.parts.iter().any(|p| {
@@ -92,6 +99,7 @@ impl Game {
             frozen: false,
             clock: now.max(input.checkpoint_ms),
             players: HashMap::new(),
+            prior_top: input.top_damage,
             tickets: HashMap::new(),
             addresses: HashMap::new(),
             history: History::default(),

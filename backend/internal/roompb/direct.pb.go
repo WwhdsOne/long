@@ -230,8 +230,10 @@ type BattleInstall struct {
 	Members          []*BattleMember `protobuf:"bytes,8,rep,name=members,proto3" json:"members,omitempty"`
 	LeaderboardCount int64           `protobuf:"varint,9,opt,name=leaderboard_count,json=leaderboardCount,proto3" json:"leaderboard_count,omitempty"`
 	CheckpointMs     int64           `protobuf:"varint,10,opt,name=checkpoint_ms,json=checkpointMs,proto3" json:"checkpoint_ms,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// 同一首领重开时，前十可能含尚未重新入场的人。
+	TopDamage     map[string]int64 `protobuf:"bytes,11,rep,name=top_damage,json=topDamage,proto3" json:"top_damage,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BattleInstall) Reset() {
@@ -332,6 +334,13 @@ func (x *BattleInstall) GetCheckpointMs() int64 {
 		return x.CheckpointMs
 	}
 	return 0
+}
+
+func (x *BattleInstall) GetTopDamage() map[string]int64 {
+	if x != nil {
+		return x.TopDamage
+	}
+	return nil
 }
 
 type BattleMember struct {
@@ -1040,7 +1049,7 @@ const file_room_v1_direct_proto_rawDesc = "" +
 	"\buntil_ms\x18\x02 \x01(\x03R\auntilMs\x12'\n" +
 	"\x05rules\x18\x03 \x03(\v2\x11.room.v1.RateRuleR\x05rules\x12\x1f\n" +
 	"\vdebounce_ms\x18\x04 \x01(\x03R\n" +
-	"debounceMs\"\xf8\x02\n" +
+	"debounceMs\"\xfc\x03\n" +
 	"\rBattleInstall\x12$\n" +
 	"\x05owner\x18\x01 \x01(\v2\x0e.room.v1.OwnerR\x05owner\x12\x17\n" +
 	"\aboss_id\x18\x02 \x01(\tR\x06bossId\x12#\n" +
@@ -1054,7 +1063,12 @@ const file_room_v1_direct_proto_rawDesc = "" +
 	"\amembers\x18\b \x03(\v2\x15.room.v1.BattleMemberR\amembers\x12+\n" +
 	"\x11leaderboard_count\x18\t \x01(\x03R\x10leaderboardCount\x12#\n" +
 	"\rcheckpoint_ms\x18\n" +
-	" \x01(\x03R\fcheckpointMs\"\x94\x04\n" +
+	" \x01(\x03R\fcheckpointMs\x12D\n" +
+	"\n" +
+	"top_damage\x18\v \x03(\v2%.room.v1.BattleInstall.TopDamageEntryR\ttopDamage\x1a<\n" +
+	"\x0eTopDamageEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"\x94\x04\n" +
 	"\fBattleMember\x12\x1a\n" +
 	"\bnickname\x18\x01 \x01(\tR\bnickname\x12\x1d\n" +
 	"\n" +
@@ -1150,7 +1164,7 @@ func file_room_v1_direct_proto_rawDescGZIP() []byte {
 	return file_room_v1_direct_proto_rawDescData
 }
 
-var file_room_v1_direct_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_room_v1_direct_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_room_v1_direct_proto_goTypes = []any{
 	(*BattleProgress)(nil),    // 0: room.v1.BattleProgress
 	(*RateRule)(nil),          // 1: room.v1.RateRule
@@ -1163,48 +1177,50 @@ var file_room_v1_direct_proto_goTypes = []any{
 	(*Checkpoint)(nil),        // 8: room.v1.Checkpoint
 	(*DirtyPlayer)(nil),       // 9: room.v1.DirtyPlayer
 	(*Receipt)(nil),           // 10: room.v1.Receipt
-	(*Owner)(nil),             // 11: room.v1.Owner
-	(*CombatPart)(nil),        // 12: room.v1.CombatPart
-	(*CombatStats)(nil),       // 13: room.v1.CombatStats
-	(*CombatRules)(nil),       // 14: room.v1.CombatRules
-	(*CombatState)(nil),       // 15: room.v1.CombatState
-	(*CombatEvent)(nil),       // 16: room.v1.CombatEvent
+	nil,                       // 11: room.v1.BattleInstall.TopDamageEntry
+	(*Owner)(nil),             // 12: room.v1.Owner
+	(*CombatPart)(nil),        // 13: room.v1.CombatPart
+	(*CombatStats)(nil),       // 14: room.v1.CombatStats
+	(*CombatRules)(nil),       // 15: room.v1.CombatRules
+	(*CombatState)(nil),       // 16: room.v1.CombatState
+	(*CombatEvent)(nil),       // 17: room.v1.CombatEvent
 }
 var file_room_v1_direct_proto_depIdxs = []int32{
-	11, // 0: room.v1.BattleLease.owner:type_name -> room.v1.Owner
+	12, // 0: room.v1.BattleLease.owner:type_name -> room.v1.Owner
 	1,  // 1: room.v1.BattleLease.rules:type_name -> room.v1.RateRule
-	11, // 2: room.v1.BattleInstall.owner:type_name -> room.v1.Owner
-	12, // 3: room.v1.BattleInstall.parts:type_name -> room.v1.CombatPart
+	12, // 2: room.v1.BattleInstall.owner:type_name -> room.v1.Owner
+	13, // 3: room.v1.BattleInstall.parts:type_name -> room.v1.CombatPart
 	4,  // 4: room.v1.BattleInstall.members:type_name -> room.v1.BattleMember
-	13, // 5: room.v1.BattleMember.stats:type_name -> room.v1.CombatStats
-	14, // 6: room.v1.BattleMember.rules:type_name -> room.v1.CombatRules
-	15, // 7: room.v1.BattleMember.state:type_name -> room.v1.CombatState
-	10, // 8: room.v1.BattleMember.receipts:type_name -> room.v1.Receipt
-	11, // 9: room.v1.BattleInvite.owner:type_name -> room.v1.Owner
-	4,  // 10: room.v1.BattleInvite.member:type_name -> room.v1.BattleMember
-	11, // 11: room.v1.CheckpointRequest.owner:type_name -> room.v1.Owner
-	11, // 12: room.v1.CheckpointAck.owner:type_name -> room.v1.Owner
-	11, // 13: room.v1.Checkpoint.owner:type_name -> room.v1.Owner
-	12, // 14: room.v1.Checkpoint.parts:type_name -> room.v1.CombatPart
-	9,  // 15: room.v1.Checkpoint.players:type_name -> room.v1.DirtyPlayer
-	15, // 16: room.v1.DirtyPlayer.state:type_name -> room.v1.CombatState
-	16, // 17: room.v1.DirtyPlayer.bleed_events:type_name -> room.v1.CombatEvent
-	10, // 18: room.v1.DirtyPlayer.receipts:type_name -> room.v1.Receipt
-	3,  // 19: room.v1.Direct.Install:input_type -> room.v1.BattleInstall
-	5,  // 20: room.v1.Direct.Invite:input_type -> room.v1.BattleInvite
-	2,  // 21: room.v1.Direct.Renew:input_type -> room.v1.BattleLease
-	6,  // 22: room.v1.Direct.Next:input_type -> room.v1.CheckpointRequest
-	7,  // 23: room.v1.Direct.Confirm:input_type -> room.v1.CheckpointAck
-	0,  // 24: room.v1.Direct.Install:output_type -> room.v1.BattleProgress
-	0,  // 25: room.v1.Direct.Invite:output_type -> room.v1.BattleProgress
-	0,  // 26: room.v1.Direct.Renew:output_type -> room.v1.BattleProgress
-	8,  // 27: room.v1.Direct.Next:output_type -> room.v1.Checkpoint
-	0,  // 28: room.v1.Direct.Confirm:output_type -> room.v1.BattleProgress
-	24, // [24:29] is the sub-list for method output_type
-	19, // [19:24] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	11, // 5: room.v1.BattleInstall.top_damage:type_name -> room.v1.BattleInstall.TopDamageEntry
+	14, // 6: room.v1.BattleMember.stats:type_name -> room.v1.CombatStats
+	15, // 7: room.v1.BattleMember.rules:type_name -> room.v1.CombatRules
+	16, // 8: room.v1.BattleMember.state:type_name -> room.v1.CombatState
+	10, // 9: room.v1.BattleMember.receipts:type_name -> room.v1.Receipt
+	12, // 10: room.v1.BattleInvite.owner:type_name -> room.v1.Owner
+	4,  // 11: room.v1.BattleInvite.member:type_name -> room.v1.BattleMember
+	12, // 12: room.v1.CheckpointRequest.owner:type_name -> room.v1.Owner
+	12, // 13: room.v1.CheckpointAck.owner:type_name -> room.v1.Owner
+	12, // 14: room.v1.Checkpoint.owner:type_name -> room.v1.Owner
+	13, // 15: room.v1.Checkpoint.parts:type_name -> room.v1.CombatPart
+	9,  // 16: room.v1.Checkpoint.players:type_name -> room.v1.DirtyPlayer
+	16, // 17: room.v1.DirtyPlayer.state:type_name -> room.v1.CombatState
+	17, // 18: room.v1.DirtyPlayer.bleed_events:type_name -> room.v1.CombatEvent
+	10, // 19: room.v1.DirtyPlayer.receipts:type_name -> room.v1.Receipt
+	3,  // 20: room.v1.Direct.Install:input_type -> room.v1.BattleInstall
+	5,  // 21: room.v1.Direct.Invite:input_type -> room.v1.BattleInvite
+	2,  // 22: room.v1.Direct.Renew:input_type -> room.v1.BattleLease
+	6,  // 23: room.v1.Direct.Next:input_type -> room.v1.CheckpointRequest
+	7,  // 24: room.v1.Direct.Confirm:input_type -> room.v1.CheckpointAck
+	0,  // 25: room.v1.Direct.Install:output_type -> room.v1.BattleProgress
+	0,  // 26: room.v1.Direct.Invite:output_type -> room.v1.BattleProgress
+	0,  // 27: room.v1.Direct.Renew:output_type -> room.v1.BattleProgress
+	8,  // 28: room.v1.Direct.Next:output_type -> room.v1.Checkpoint
+	0,  // 29: room.v1.Direct.Confirm:output_type -> room.v1.BattleProgress
+	25, // [25:30] is the sub-list for method output_type
+	20, // [20:25] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_room_v1_direct_proto_init() }
@@ -1220,7 +1236,7 @@ func file_room_v1_direct_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_room_v1_direct_proto_rawDesc), len(file_room_v1_direct_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -186,6 +186,49 @@ func TestDirectBattleCloseFlushAndLostConfirm(t *testing.T) {
 	}
 }
 
+func TestDirectBattleRejoinSameBoss(t *testing.T) {
+	ctx := t.Context()
+	db, _ := roomLoadDB(t)
+	s, _ := prepareRoomLoad(t, db, 1)
+	_, root := startDirectLoadManager(t, s)
+	join := func(name string) (*directLoadSocket, *realtimepb.BattleSnapshot) {
+		t.Helper()
+		joinSession(t, s, name)
+		ticket, err := s.IssueBattleTicket(ctx, name, "local")
+		requireRoomOK(t, err)
+		c, snapshot, err := dialDirectLoad(ctx, root, ticket)
+		requireRoomOK(t, err)
+		t.Cleanup(func() { _ = c.Close() })
+		return c, snapshot
+	}
+	first, before := join("原贡献者")
+	hit, err := first.click(testBattleCommand(), 1)
+	requireRoomOK(t, err)
+	for _, open := range []bool{false, true} {
+		gen, err := db.HGet(ctx, s.roomControlKey("1"), "generation").Result()
+		requireRoomOK(t, err)
+		requireRoomOK(t, s.SetRoomDesiredState(ctx, "1", open, gen, testBattleCommand()))
+	}
+	guest, next := join("新队友")
+	if before.BossStatic.Id != next.BossStatic.Id {
+		t.Fatal("重开后首领实例改变")
+	}
+	out, err := guest.read()
+	requireRoomOK(t, err)
+	if rank := out.GetRank(); rank == nil || rank.Count != 1 || len(rank.Entries) != 1 || rank.Entries[0].Damage != hit.MyBossDamage {
+		t.Errorf("新队友没有看到已提交的榜单 %v", rank)
+	}
+	back, snapshot := join("原贡献者")
+	if snapshot.GetMyBossStats().GetDamage() != hit.MyBossDamage {
+		t.Errorf("新会话未恢复同一首领的历史贡献 %v", snapshot.GetMyBossStats())
+	}
+	ack, err := back.click(testBattleCommand(), 1)
+	requireRoomOK(t, err)
+	if ack.MyBossDamage != hit.MyBossDamage+ack.BossDamage || ack.BossLeaderboardCount != 1 {
+		t.Fatalf("原贡献者的累计伤害或榜单人数异常 %d %d", ack.MyBossDamage, ack.BossLeaderboardCount)
+	}
+}
+
 func TestDirectBattleSharedRecoveryClock(t *testing.T) {
 	ctx := t.Context()
 	s, db := newDirectoryFixture(t, 1)

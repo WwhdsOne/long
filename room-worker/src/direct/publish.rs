@@ -227,24 +227,21 @@ impl Game {
         let mut players: Vec<_> = self
             .players
             .values()
-            .map(|p| &p.member)
-            .filter(|m| m.damage > 0)
+            .map(|p| (p.member.damage, &p.member.nickname))
+            .filter(|(damage, _)| *damage > 0)
+            .chain(self.prior_top.iter().map(|(name, damage)| (*damage, name)))
             .collect();
-        players.sort_unstable_by(|a, b| {
-            b.damage
-                .cmp(&a.damage)
-                .then_with(|| b.nickname.cmp(&a.nickname))
-        });
+        players.sort_unstable_by(|a, b| b.cmp(a));
         BattleRank {
             count: self.leaderboard,
             entries: players
                 .into_iter()
                 .take(10)
                 .enumerate()
-                .map(|(index, m)| BossLeaderboardEntry {
+                .map(|(index, (damage, nickname))| BossLeaderboardEntry {
                     rank: index as i32 + 1,
-                    nickname: m.nickname.clone(),
-                    damage: m.damage,
+                    nickname: nickname.clone(),
+                    damage,
                 })
                 .collect(),
         }

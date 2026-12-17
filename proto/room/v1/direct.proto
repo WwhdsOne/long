@@ -47,6 +47,8 @@ message BattleInstall {
   repeated BattleMember members = 8;
   int64 leaderboard_count = 9;
   int64 checkpoint_ms = 10;
+  // 同一首领重开时，前十可能含尚未重新入场的人。
+  map<string, int64> top_damage = 11;
 }
 
 message BattleMember {

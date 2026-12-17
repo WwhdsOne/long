@@ -31,13 +31,14 @@ type directBattles struct {
 
 // 仅在持有对应的房间锁时安装或替换。长轮询在锁外执行。
 type battleStream struct {
-	owner      *roompb.Owner
-	client     roompb.DirectClient
-	boss       *Boss
-	generation string
-	shift      int64
-	seq        int64
-	members    map[string]string
+	owner       *roompb.Owner
+	client      roompb.DirectClient
+	boss        *Boss
+	generation  string
+	shift       int64
+	seq         int64
+	members     map[string]string
+	priorDamage map[string]int64
 }
 
 func (s *Store) EnableDirectBattles(manager battleManager, static func(*Boss) ([]byte, error), whitelist []string) {
@@ -91,7 +92,7 @@ func (s *Store) IssueBattleTicket(ctx context.Context, nickname, clientID string
 	}
 	member := &roompb.BattleMember{Nickname: nickname, SessionId: sid, MembershipVersion: session.MembershipVersion}
 	if b.members[nickname] != sid {
-		players, err := s.battleMembers(ctx, b, map[string]string{nickname: sid}, nil, nil)
+		players, err := s.battleMembers(ctx, b, map[string]string{nickname: sid}, b.priorDamage, nil)
 		if err != nil {
 			return BattleTicket{}, err
 		}
@@ -162,14 +163,18 @@ func (s *Store) ensureBattle(ctx context.Context, room, bossID string) (*battleS
 		return nil, err
 	}
 	damage := make(map[string]int64, len(rank))
-	for _, p := range rank {
+	top := make(map[string]int64)
+	for i, p := range rank {
 		damage[p.Nickname] = p.Damage
+		if i < 10 {
+			top[p.Nickname] = p.Damage
+		}
 	}
 	receipts, err := s.recentRoomReceipts(ctx, room, bossID)
 	if err != nil {
 		return nil, err
 	}
-	b := &battleStream{owner: owner, client: client, boss: boss, generation: ctrl["generation"], seq: int64FromString(ctrl["seq"]), members: members}
+	b := &battleStream{owner: owner, client: client, boss: boss, generation: ctrl["generation"], seq: int64FromString(ctrl["seq"]), members: members, priorDamage: damage}
 	now := s.now().UnixMilli()
 	if ctrl["clock_boss"] == bossID {
 		b.shift = int64FromString(ctrl["battle_shift_ms"])
@@ -189,7 +194,7 @@ func (s *Store) ensureBattle(ctx context.Context, room, bossID string) (*battleS
 	res, err := client.Install(ctx, &roompb.BattleInstall{
 		Owner: owner, BossId: bossID, CommittedSeq: b.seq, CurrentHp: boss.CurrentHP, MaxHp: boss.MaxHP,
 		Parts: combatSnapshot(boss, NewTalentCombatState(), now).Parts, BossStatic: static, Members: players,
-		LeaderboardCount: int64(len(rank)), CheckpointMs: now,
+		LeaderboardCount: int64(len(rank)), TopDamage: top, CheckpointMs: now,
 	}, grpc.MaxCallSendMsgSize(16<<20))
 	if err != nil {
 		return nil, fmt.Errorf("安装房间 %s 失败 %w", room, err)

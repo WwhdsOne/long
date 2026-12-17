@@ -106,6 +106,10 @@ impl Game {
             || member.last_click_ms < 0
             || member.last_combo < 0
             || member.click_count < 0
+            || self
+                .prior_top
+                .get(&member.nickname)
+                .is_some_and(|v| *v != member.damage)
             || member.damage < 0
             || member.damage > self.boss.max_hp
             || member
@@ -129,6 +133,7 @@ impl Game {
         self.history
             .restore(index, &mut member, self.committed, now)?;
         let next_bleed = Player::next_bleed(&member);
+        self.prior_top.remove(&member.nickname);
         self.players.insert(
             member.session_id.clone(),
             Player {
