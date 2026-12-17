@@ -13,7 +13,7 @@ impl Fight {
         }
         let duration = hit.crit.bleed_duration.saturating_mul(1000);
         self.state.bleeds.insert(
-            hit.key.clone(),
+            hit.key.into(),
             CombatBleed {
                 started_at_ms: self.now_ms,
                 next_tick_at_ms: self.now_ms.saturating_add(200),
@@ -36,16 +36,13 @@ impl Fight {
     }
 
     pub(super) fn bleed(&mut self) {
-        // 多格同时出血时按坐标稳定排序，重试回执的事件顺序不受散列表迭代顺序影响。
-        let mut keys: Vec<_> = self.state.bleeds.keys().cloned().collect();
-        keys.sort_unstable();
-        for key in keys {
-            let Some(mut b) = self.state.bleeds.remove(&key) else {
-                continue;
-            };
+        // 每格只有一项流血。原地保留后续跳数，避免逐项复制键、删除再插入。
+        let mut bleeds = std::mem::take(&mut self.state.bleeds);
+        let count = bleeds.len();
+        bleeds.retain(|key, b| {
             let Some(i) = self.parts.iter().position(|p| p.key() == key) else {
                 self.output.changed = true;
-                continue;
+                return false;
             };
             if b.tick_interval_ms <= 0
                 || b.total_ticks <= 0
@@ -57,11 +54,10 @@ impl Fight {
                 || self.parts[i].magic_only
             {
                 self.output.changed = true;
-                continue;
+                return false;
             }
             if self.now_ms < b.next_tick_at_ms {
-                self.state.bleeds.insert(key, b);
-                continue;
+                return true;
             }
             let due = ((self.now_ms.saturating_sub(b.next_tick_at_ms)) / b.tick_interval_ms)
                 .saturating_add(1)
@@ -75,6 +71,10 @@ impl Fight {
             let pending = accrued - total_at(b.applied_ticks);
             self.output.changed = true;
             if pending > 0 {
+                if self.output.deltas.is_empty() {
+                    self.output.deltas.reserve_exact(count);
+                    self.output.events.reserve_exact(count);
+                }
                 let actual = self.damage(i, pending);
                 self.event(
                     Some(i),
@@ -95,8 +95,18 @@ impl Fight {
                 b.next_tick_at_ms = b
                     .next_tick_at_ms
                     .saturating_add(due.saturating_mul(b.tick_interval_ms));
-                self.state.bleeds.insert(key, b);
+                return true;
             }
-        }
+            false
+        });
+        self.state.bleeds = bleeds;
+        // 各部位独立扣血，统一按坐标排列回执，消除散列表迭代顺序造成的差异。
+        self.output
+            .events
+            .sort_unstable_by_key(|ev| (ev.part_x, ev.part_y));
+        self.output.deltas.sort_unstable_by_key(|delta| {
+            let part = &self.parts[delta.index as usize];
+            (part.x, part.y)
+        });
     }
 }

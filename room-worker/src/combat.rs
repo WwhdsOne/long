@@ -46,6 +46,7 @@ pub fn attack(input: CombatInput) -> Result<CombatOutput, String> {
         || input.current_hp <= 0
         || input.current_hp > input.max_hp
         || input.now_ms < 0
+        || input.state.as_ref().is_some_and(|s| s.bleeds.len() > 25)
     {
         return Err("战斗快照无效".into());
     }
@@ -130,7 +131,7 @@ struct Fight {
 
 struct Hit {
     index: usize,
-    key: String,
+    key: &'static str,
     critical: bool,
     combo: i64,
     stats: CombatStats,
@@ -141,8 +142,16 @@ struct Hit {
 }
 
 impl CombatPart {
-    fn key(&self) -> String {
-        format!("{}-{}", self.x, self.y)
+    fn key(&self) -> &'static str {
+        // attack 在读取前已验证坐标，固定 5 × 5 棋盘无需逐格格式化和分配。
+        const KEYS: [[&str; 5]; 5] = [
+            ["0-0", "0-1", "0-2", "0-3", "0-4"],
+            ["1-0", "1-1", "1-2", "1-3", "1-4"],
+            ["2-0", "2-1", "2-2", "2-3", "2-4"],
+            ["3-0", "3-1", "3-2", "3-3", "3-4"],
+            ["4-0", "4-1", "4-2", "4-3", "4-4"],
+        ];
+        KEYS[self.x as usize][self.y as usize]
     }
 }
 
@@ -191,7 +200,7 @@ impl Fight {
         self.output.critical = hit.critical;
         if self.state.silver_storm_active && self.state.silver_storm_ends_at > 0 {
             let seconds = (self.state.silver_storm_ends_at - self.now).max(0);
-            self.state.silver_storm_remaining = seconds as i32;
+            self.state.silver_storm_remaining = seconds.min(i32::MAX as i64) as i32;
             if seconds == 0 {
                 self.state.silver_storm_active = false;
                 self.state.silver_storm_ends_at = 0;
@@ -203,7 +212,7 @@ impl Fight {
         let weak = self
             .state
             .skinner_parts
-            .get(&hit.key)
+            .get(hit.key)
             .is_some_and(|&end| end > self.now);
         let amount = if magic_only {
             0

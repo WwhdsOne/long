@@ -34,11 +34,12 @@ impl Fight {
                 "主目标奥术爆裂",
             );
             if self.now >= self.state.magic_ultimate_cooldown_at {
-                *self
+                let count = self
                     .state
                     .part_magic_trigger_count
-                    .entry(hit.key.clone())
-                    .or_default() += 1;
+                    .entry(hit.key.into())
+                    .or_default();
+                *count = count.saturating_add(1);
             }
             self.output.damage_type = "magic".into();
         }
@@ -64,7 +65,7 @@ impl Fight {
             || self
                 .state
                 .part_magic_trigger_count
-                .get(&hit.key)
+                .get(hit.key)
                 .copied()
                 .unwrap_or(0)
                 < m.ultimate_trigger_count
@@ -73,8 +74,8 @@ impl Fight {
         }
         self.state
             .part_magic_trigger_count
-            .insert(hit.key.clone(), 0);
-        self.state.magic_ultimate_cooldown_at = self.now + m.ultimate_cooldown_sec;
+            .insert(hit.key.into(), 0);
+        self.state.magic_ultimate_cooldown_at = self.now.saturating_add(m.ultimate_cooldown_sec);
         let blast = hit.magic_damage(
             m.ultimate_main_ratio,
             m.damage_multiplier,
@@ -106,18 +107,19 @@ impl Fight {
         }
         let active = s.magic_echo_expires_at > self.now;
         if !active && s.magic_echo_target_part != hit.key {
-            s.magic_echo_target_part.clone_from(&hit.key);
+            hit.key.clone_into(&mut s.magic_echo_target_part);
             s.magic_echo_stacks = 0;
         }
         if m.echo_cooldown_sec > 0
             && self.now >= s.magic_echo_cooldown_ends_at
             && s.magic_echo_expires_at == 0
         {
-            s.magic_echo_stacks += 1;
+            s.magic_echo_stacks = s.magic_echo_stacks.saturating_add(1);
             if m.echo_required_hits > 0 && s.magic_echo_stacks >= m.echo_required_hits {
                 s.magic_echo_stacks = 0;
                 s.magic_echo_expires_at = self.now + ECHO_WINDOW;
-                s.magic_echo_cooldown_ends_at = s.magic_echo_expires_at + m.echo_cooldown_sec;
+                s.magic_echo_cooldown_ends_at =
+                    s.magic_echo_expires_at.saturating_add(m.echo_cooldown_sec);
                 self.event(
                     Some(hit.index),
                     "magic_echo_mark",

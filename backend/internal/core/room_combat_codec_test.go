@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -111,7 +112,7 @@ func combatReplayRoll(seed uint64) func(int) int {
 	}
 }
 
-func recordCombatReplay(t *testing.T, f *os.File, src *Boss, in *roompb.CombatInput, gold ClickResult, changed bool) {
+func recordCombatReplay(t testing.TB, f io.Writer, src *Boss, in *roompb.CombatInput, gold ClickResult, changed bool) *roompb.CombatOutput {
 	t.Helper()
 	out := &roompb.CombatOutput{
 		Damage: gold.BossDamage, Critical: gold.Critical, DamageType: gold.DamageType, State: encodeRoomCombatState(gold.TalentCombatState),
@@ -133,6 +134,7 @@ func recordCombatReplay(t *testing.T, f *os.File, src *Boss, in *roompb.CombatIn
 	if _, err := protodelim.MarshalTo(f, out); err != nil {
 		t.Fatal(err)
 	}
+	return out
 }
 
 func TestRoomCombatRustParity(t *testing.T) {

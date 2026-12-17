@@ -80,6 +80,67 @@ fn replay_is_deterministic_and_rejects_invalid_input() {
 }
 
 #[test]
+fn saturated_counters_and_cooldowns_never_wrap() {
+    let mut v = sample();
+    v.target = 1;
+    v.critical = true;
+    let mut state = CombatState {
+        omen_stacks: OMEN_CAP,
+        auto_strike_target_part: "1-0".into(),
+        auto_strike_combo_count: i64::MAX,
+        magic_echo_target_part: "1-0".into(),
+        magic_echo_stacks: i64::MAX,
+        ..Default::default()
+    };
+    state.part_heavy_click_count.insert("1-0".into(), i64::MAX);
+    state.part_judgment_day_count.insert("1-0".into(), i64::MAX);
+    state.part_storm_combo_count.insert("1-0".into(), i64::MAX);
+    state
+        .part_magic_trigger_count
+        .insert("1-0".into(), i64::MAX);
+    v.state = Some(state);
+    v.rules = Some(CombatRules {
+        normal: Some(NormalRules {
+            trigger_count: 5,
+            chase_ratio: 0.1,
+            ..Default::default()
+        }),
+        armor: Some(ArmorRules {
+            collapse_trigger: 1,
+            collapse_duration: i64::MAX,
+            auto_strike_trigger: 3,
+            ultimate_trigger: 1,
+            ..Default::default()
+        }),
+        magic: Some(MagicRules {
+            main_ratio: 1.0,
+            damage_multiplier: 1.0,
+            echo_required_hits: 2,
+            echo_cooldown_sec: i64::MAX,
+            ultimate_trigger_count: 3,
+            ultimate_main_ratio: 1.0,
+            ultimate_cooldown_sec: i64::MAX,
+            ..Default::default()
+        }),
+        crit: Some(CritRules {
+            skinner_chance: 1.0,
+            skinner_duration: i64::MAX,
+            skinner_cooldown: i64::MAX,
+            omen_per_weak_crit: i32::MAX,
+            ..Default::default()
+        }),
+    });
+    let s = attack(v.clone()).unwrap().state.unwrap();
+    assert_eq!(s.collapse_ends_at, i64::MAX);
+    assert_eq!(s.magic_ultimate_cooldown_at, i64::MAX);
+    assert_eq!(s.magic_echo_cooldown_ends_at, i64::MAX);
+    assert_eq!(s.skinner_cooldown_ends_at, i64::MAX);
+    assert_eq!(s.auto_strike_combo_count, 0);
+    v.parts[1].kind = "weak".into();
+    assert_eq!(attack(v).unwrap().state.unwrap().omen_stacks, OMEN_CAP);
+}
+
+#[test]
 fn magic_only_and_multiple_hits() {
     let mut v = sample();
     v.parts[0].magic_only = true;
@@ -110,6 +171,40 @@ fn magic_only_and_multiple_hits() {
     assert_eq!(
         magic.state.unwrap().magic_ultimate_cooldown_at,
         1_700_000_010
+    );
+}
+
+#[test]
+fn bleed_orders_deltas_even_when_snapshot_order_is_reversed() {
+    let mut v = sample();
+    v.bleed_tick = true;
+    v.parts.reverse();
+    let mut state = CombatState::default();
+    for key in ["0-0", "1-0", "过期坐标"] {
+        state.bleeds.insert(
+            key.into(),
+            CombatBleed {
+                started_at_ms: v.now_ms - 200,
+                next_tick_at_ms: v.now_ms,
+                ends_at_ms: v.now_ms + 200,
+                tick_interval_ms: 200,
+                total_ticks: 2,
+                total_damage: 10,
+                ..Default::default()
+            },
+        );
+    }
+    v.state = Some(state);
+    let out = attack(v).unwrap();
+    assert_eq!(out.damage, 10);
+    assert_eq!(out.state.unwrap().bleeds.len(), 2);
+    assert_eq!(
+        out.events.iter().map(|ev| ev.part_x).collect::<Vec<_>>(),
+        [0, 1]
+    );
+    assert_eq!(
+        out.deltas.iter().map(|d| d.index).collect::<Vec<_>>(),
+        [1, 0]
     );
 }
 

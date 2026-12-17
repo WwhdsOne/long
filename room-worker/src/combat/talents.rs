@@ -7,7 +7,11 @@ impl Fight {
             return;
         }
         if weak || self.parts[hit.index].kind == "weak" {
-            self.state.omen_stacks = (self.state.omen_stacks + c.omen_per_weak_crit).min(OMEN_CAP);
+            self.state.omen_stacks = self
+                .state
+                .omen_stacks
+                .saturating_add(c.omen_per_weak_crit)
+                .clamp(0, OMEN_CAP);
         }
         if c.skinner_chance <= 0.0 || self.now < self.state.skinner_cooldown_ends_at {
             return;
@@ -20,7 +24,7 @@ impl Fight {
                 && self
                     .state
                     .skinner_parts
-                    .get(&p.key())
+                    .get(p.key())
                     .is_none_or(|&end| end <= self.now)
             {
                 indices[n] = i;
@@ -32,11 +36,11 @@ impl Fight {
             let key = self.parts[indices[pick]].key();
             self.state
                 .skinner_parts
-                .insert(key.clone(), self.now + c.skinner_duration);
+                .insert(key.into(), self.now.saturating_add(c.skinner_duration));
             self.state
                 .skinner_duration_by_part
-                .insert(key, c.skinner_duration);
-            self.state.skinner_cooldown_ends_at = self.now + c.skinner_cooldown;
+                .insert(key.into(), c.skinner_duration);
+            self.state.skinner_cooldown_ends_at = self.now.saturating_add(c.skinner_cooldown);
             self.state.skinner_cooldown_duration = c.skinner_cooldown;
         }
     }
@@ -50,9 +54,9 @@ impl Fight {
             let clicks = self
                 .state
                 .part_heavy_click_count
-                .entry(hit.key.clone())
+                .entry(hit.key.into())
                 .or_default();
-            *clicks += 1;
+            *clicks = clicks.saturating_add(1);
             if *clicks >= hit.armor.collapse_trigger && !self.collapsed(hit) {
                 self.collapse(hit);
                 self.event(
@@ -63,7 +67,7 @@ impl Fight {
                     0,
                     &format!("结构崩塌！护甲归零 {} 秒", hit.armor.collapse_duration),
                 );
-                self.state.part_heavy_click_count.insert(hit.key.clone(), 0);
+                self.state.part_heavy_click_count.insert(hit.key.into(), 0);
             }
         }
         if hit.armor.auto_strike_trigger > 0 {
@@ -107,9 +111,9 @@ impl Fight {
         let count = self
             .state
             .part_storm_combo_count
-            .entry(hit.key.clone())
+            .entry(hit.key.into())
             .or_default();
-        *count += 1;
+        *count = count.saturating_add(1);
         if *count < n.trigger_count {
             return;
         }
@@ -143,7 +147,7 @@ impl Fight {
         if !self.state.collapse_parts.contains(&(hit.index as i32)) {
             self.state.collapse_parts.push(hit.index as i32);
         }
-        self.state.collapse_ends_at = self.now + duration;
+        self.state.collapse_ends_at = self.now.saturating_add(duration);
         self.state.collapse_duration = duration;
     }
 
@@ -162,14 +166,14 @@ impl Fight {
         if s.auto_strike_target_part != hit.key
             || (s.auto_strike_expires_at > 0 && self.now > s.auto_strike_expires_at)
         {
-            s.auto_strike_target_part.clone_from(&hit.key);
+            hit.key.clone_into(&mut s.auto_strike_target_part);
             s.auto_strike_combo_count = 0;
             s.auto_strike_expires_at = 0;
         }
         if s.auto_strike_expires_at == 0 {
             s.auto_strike_expires_at = self.now + STRIKE_WINDOW;
         }
-        s.auto_strike_combo_count += 1;
+        s.auto_strike_combo_count = s.auto_strike_combo_count.saturating_add(1);
         if s.auto_strike_combo_count < hit.armor.auto_strike_trigger {
             return;
         }
@@ -193,23 +197,21 @@ impl Fight {
 
     fn judgment(&mut self, hit: &Hit, base: i64, weak: bool) {
         let a = &hit.armor;
-        if let Some(&last) = self.state.judgment_day_used.get(&hit.key)
+        if let Some(&last) = self.state.judgment_day_used.get(hit.key)
             && last > 0
         {
             if self.now - last < a.ultimate_cooldown {
                 return;
             }
-            self.state.judgment_day_used.remove(&hit.key);
-            self.state
-                .part_judgment_day_count
-                .insert(hit.key.clone(), 0);
+            self.state.judgment_day_used.remove(hit.key);
+            self.state.part_judgment_day_count.insert(hit.key.into(), 0);
         }
         let count = self
             .state
             .part_judgment_day_count
-            .entry(hit.key.clone())
+            .entry(hit.key.into())
             .or_default();
-        *count += 1;
+        *count = count.saturating_add(1);
         if *count < a.ultimate_trigger {
             return;
         }
@@ -230,7 +232,7 @@ impl Fight {
         );
         self.state
             .judgment_day_used
-            .insert(hit.key.clone(), self.now);
+            .insert(hit.key.into(), self.now);
         self.event(
             None,
             "armor_ultimate",
@@ -261,7 +263,11 @@ impl Fight {
         if self.parts[hit.index].current_hp == 0
             && self.state.doom_marks.contains(&(hit.index as i32))
         {
-            self.state.omen_stacks = (self.state.omen_stacks + c.doom_omen_per_mark).min(OMEN_CAP);
+            self.state.omen_stacks = self
+                .state
+                .omen_stacks
+                .saturating_add(c.doom_omen_per_mark)
+                .clamp(0, OMEN_CAP);
             self.state.doom_marks.retain(|&v| v != hit.index as i32);
             self.event(
                 Some(hit.index),
@@ -296,8 +302,8 @@ impl Fight {
         }
         if self.parts[hit.index].current_hp == 0 && n.silver_storm_duration > 0 {
             self.state.silver_storm_active = true;
-            self.state.silver_storm_remaining = n.silver_storm_duration as i32;
-            self.state.silver_storm_ends_at = self.now + n.silver_storm_duration;
+            self.state.silver_storm_remaining = n.silver_storm_duration.min(i32::MAX as i64) as i32;
+            self.state.silver_storm_ends_at = self.now.saturating_add(n.silver_storm_duration);
             self.event(
                 None,
                 "normal_ultimate",
