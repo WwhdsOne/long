@@ -79,15 +79,20 @@ func prepareRoom(path string) error {
 	if err := os.Chown(path, UID, UID); err != nil {
 		return err
 	}
-	sock := filepath.Join(path, "worker.sock")
-	info, err := os.Lstat(sock)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	for _, name := range []string{"worker.sock", "battle.sock"} {
+		sock := filepath.Join(path, name)
+		info, err := os.Lstat(sock)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || info.Mode()&os.ModeSocket == 0 {
+			return errors.New("房间套接字路径被占用")
+		}
+		if err := os.Remove(sock); err != nil {
+			return err
+		}
 	}
-	if err != nil || info.Mode()&os.ModeSocket == 0 {
-		return errors.New("房间套接字路径被占用")
-	}
-	return os.Remove(sock)
+	return nil
 }
 
 func validate(o *roompb.Owner) error {

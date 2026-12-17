@@ -27,7 +27,7 @@ pub fn valid_id(id: &str) -> bool {
     !id.trim().is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
 }
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -88,6 +88,7 @@ struct State {
 
 struct Shared {
     owner: Owner,
+    battle: crate::direct::BattleRoom,
     state: Mutex<State>,
     active: watch::Sender<u64>,
     next: AtomicU64,
@@ -100,6 +101,7 @@ pub struct Runtime(Arc<Shared>);
 impl Runtime {
     pub fn new(owner: Owner) -> Self {
         Self(Arc::new(Shared {
+            battle: crate::direct::BattleRoom::new(owner.clone()),
             owner,
             state: Mutex::new(State::default()),
             active: watch::channel(0).0,
@@ -110,7 +112,12 @@ impl Runtime {
     }
 
     pub fn stop(&self) {
+        self.0.battle.drain();
         self.0.active.send_replace(DRAINING);
+    }
+
+    pub fn battle(&self) -> crate::direct::BattleRoom {
+        self.0.battle.clone()
     }
 
     pub async fn stopped(&self) {
@@ -137,11 +144,14 @@ impl Runtime {
             .and_then(|c| c.request.input.as_ref())
             .map(|input| input.boss_id.clone())
             .unwrap_or_default();
+        let current = self.0.battle.progress();
         Ok(RoomStatus {
             owner: Some(self.0.owner.clone()),
             ready: *self.0.active.borrow() != DRAINING,
-            committed_seq: state.committed,
-            boss_id,
+            committed_seq: current
+                .as_ref()
+                .map_or(state.committed, |p| p.committed_seq),
+            boss_id: current.map_or(boss_id, |p| p.boss_id),
             version: env!("CARGO_PKG_VERSION").into(),
         })
     }
@@ -175,6 +185,9 @@ impl Runtime {
         let active = *self.0.active.borrow();
         if active == DRAINING {
             return Err(Status::unavailable("房间正在关闭"));
+        }
+        if self.0.battle.progress().is_some() {
+            return Err(Status::failed_precondition("直连房间禁止兼容流执行攻击"));
         }
         if first {
             if !command.restore || id <= active {

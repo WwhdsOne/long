@@ -5,10 +5,15 @@ edition = "2024"
 publish = false
 
 [dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.4"
+http-body = "1"
+http-body-util = "0.1"
 libc = "0.2"
 prost = "0.14"
-tokio = { version = "1", features = ["macros", "net", "rt", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["net"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 tonic = { version = "0.14", default-features = false, features = ["server", "router", "codegen"] }
 tonic-prost = "0.14"
 

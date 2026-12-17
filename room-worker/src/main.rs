@@ -1,7 +1,10 @@
-//! 单房间进程，仅监听权威服指定的 Unix 套接字。
+//! 单房间单线程，管理流和直连战斗流分别使用私有 Unix 套接字。
+mod direct;
 mod runtime;
+mod websocket;
 
-use long_room::pb::{Owner, room_server::RoomServer};
+use direct::CONTROL_LIMIT;
+use long_room::pb::{Owner, direct_server::DirectServer, room_server::RoomServer};
 use runtime::{MAX_FRAME, Runtime};
 use std::{
     env, fs, io,
@@ -66,6 +69,19 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<(PathBuf, Owner)
     ))
 }
 
+fn bind(path: PathBuf) -> io::Result<(UnixListener, SocketGuard)> {
+    let listener = UnixListener::bind(&path)?;
+    let metadata = fs::symlink_metadata(&path)?;
+    let guard = SocketGuard { path, metadata };
+    if guard.metadata.mode() & 0o777 != 0o600 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "房间套接字权限必须为 0600",
+        ));
+    }
+    Ok((listener, guard))
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (path, owner) = parse_args(env::args().skip(1))?;
@@ -74,16 +90,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // SAFETY: 单线程专用进程，仅在启动时收紧权限，不影响父进程。
     unsafe { libc::umask(0o177) };
-    let listener = UnixListener::bind(&path)?;
-    let metadata = fs::symlink_metadata(&path)?;
-    let _guard = SocketGuard { path, metadata };
-    if _guard.metadata.mode() & 0o777 != 0o600 {
-        return Err(
-            io::Error::new(io::ErrorKind::PermissionDenied, "房间套接字权限必须为 0600").into(),
-        );
-    }
-
+    let battle_path = path.with_file_name("battle.sock");
+    let (listener, _guard) = bind(path)?;
+    let (ws, _ws_guard) = bind(battle_path)?;
     let runtime = Runtime::new(owner);
+    let battle = runtime.battle();
+    let direct = DirectServer::new(battle.clone())
+        .max_decoding_message_size(CONTROL_LIMIT)
+        .max_encoding_message_size(CONTROL_LIMIT);
     let service = RoomServer::new(runtime.clone())
         .max_decoding_message_size(MAX_FRAME)
         .max_encoding_message_size(MAX_FRAME);
@@ -94,6 +108,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .initial_stream_window_size(64 * 1024)
         .initial_connection_window_size(128 * 1024)
         .add_service(service)
+        .add_service(direct)
         .serve_with_incoming_shutdown(UnixListenerStream::new(listener), async move {
             shutdown.stopped().await;
         });
@@ -101,6 +116,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::pin!(server);
     tokio::select! {
         result = &mut server => return result.map_err(Into::into),
+        result = websocket::serve(ws, battle.clone()) => return result.map_err(Into::into),
+        result = battle.timers() => return result.map_err(Into::into),
         _ = term.recv() => runtime.stop(),
         _ = interrupt.recv() => runtime.stop(),
         _ = runtime.stopped() => {}

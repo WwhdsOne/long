@@ -122,8 +122,15 @@ func (m *Manager) start(ctx context.Context, r *room) error {
 			return err
 		}
 		// 本机模式使用管理器私有目录，进程异常退出时只回收该房间自己的套接字。
-		if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+		for _, path := range []string{socket, filepath.Join(dir, "battle.sock")} {
+			if st, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil || st.Mode()&os.ModeSocket == 0 {
+				return errors.New("本机房间套接字路径被占用")
+			}
+			if err := os.Remove(path); err != nil {
+				return err
+			}
 		}
 		cmd := exec.Command(m.worker, socket, id, strconv.FormatUint(r.owner.Epoch, 10), r.owner.InstanceId)
 		cmd.Env = []string{"LANG=C"}
