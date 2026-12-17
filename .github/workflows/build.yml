@@ -54,7 +54,7 @@ jobs:
       - name: 构建独立房间并校验跨语言回放
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y protobuf-compiler musl-tools redis-server python3-yaml shellcheck sshpass
+          sudo apt-get install -y protobuf-compiler musl-tools python3-yaml shellcheck sshpass
           rustup target add x86_64-unknown-linux-musl
           cargo fmt --manifest-path room-worker/Cargo.toml --check
           cargo test --locked --manifest-path room-worker/Cargo.toml
@@ -63,8 +63,12 @@ jobs:
           cp room-worker/target/x86_64-unknown-linux-musl/release/long-room backend/long-room
           if readelf -l backend/long-room | grep -q INTERP; then exit 1; fi
           db=$(mktemp -d)
-          redis-server --save "" --appendonly no --port 0 --unixsocket "$db/test.sock" --dir "$db" --pidfile "$db/pid" --daemonize yes
-          trap 'redis-cli -s "$db/test.sock" shutdown nosave || true' EXIT
+          # 使用与生产 8.6.2 一致的镜像，系统包可能尚不支持按字段过期。
+          docker run -d --name checkpoint-redis --network none --user "$(id -u):$(id -g)" \
+            -v "$db:/data" redis@sha256:832d7785830f3f4b559300e6191fc914b15642c1935252338825cf4332200148 redis-server --save "" --appendonly no --port 0 --unixsocket /data/test.sock
+          trap 'docker rm -f checkpoint-redis >/dev/null' EXIT
+          for _ in {1..50}; do test -S "$db/test.sock" && break; sleep 0.1; done
+          test -S "$db/test.sock"
           export LONG_ROOM_BENCH_REDIS="$db/test.sock"
           LONG_ROOM_TEST_BINARY="$PWD/backend/long-room" LONG_COMBAT_RUST_TEST=1 LONG_BROWSER_INTEROP=1 go -C backend test -count=1 -skip "^TestRoom(Load|Capacity)$" ./...
           go -C backend vet ./...
@@ -84,11 +88,11 @@ jobs:
       - name: 打包并校验网关、执行器和战斗房间
         run: |
           mkdir release
-          cp Dockerfile .dockerignore docker-compose.yml backend/long backend/long-room backend/roomrunner printcfg release/
+          cp Dockerfile .dockerignore docker-compose.yml battle-nginx.conf backend/long backend/long-room backend/roomrunner printcfg release/
           cp deploy/{long-roomrunner.service,deploy.sh} /etc/ssl/certs/ca-certificates.crt /usr/share/zoneinfo/Asia/Shanghai release/
           for script in deploy/*.sh; do bash -n "$script"; done
           shellcheck -S error deploy/*.sh
-          (cd release && docker compose config --quiet && sha256sum Dockerfile .dockerignore docker-compose.yml long long-room roomrunner printcfg long-roomrunner.service deploy.sh Shanghai ca-certificates.crt > SHA256SUMS)
+          (cd release && docker compose config --quiet && sha256sum Dockerfile .dockerignore docker-compose.yml battle-nginx.conf long long-room roomrunner printcfg long-roomrunner.service deploy.sh Shanghai ca-certificates.crt > SHA256SUMS)
           tar -C release -czf release.tar.gz .
 
       - name: 演练部署、三人实战与故障回退
