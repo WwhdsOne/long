@@ -149,7 +149,19 @@ impl Game {
                 })
                 .collect(),
         };
+        let combo_remaining_ms = if member.last_click_ms > 0 {
+            (5000 - now.saturating_sub(member.last_click_ms)).clamp(0, 5000)
+        } else {
+            0
+        };
         let snapshot = BattleSnapshot {
+            talent_combat_state: member.state.clone(),
+            combo_count: if combo_remaining_ms > 0 {
+                member.last_combo
+            } else {
+                0
+            },
+            combo_remaining_ms,
             session_id: sid.to_owned(),
             server_time: now,
             boss_version: self.version,

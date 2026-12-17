@@ -282,6 +282,8 @@ func run() error {
 		return fmt.Errorf("初始化战斗房间: %w", err)
 	}
 	defer rooms.Close()
+	hub := events.NewHub()
+	rooms.OnBattleSubscribers(hub.AddBattleSubscribers)
 	applyBattleRules(rooms, cfg.Runtime())
 	store.SetRoomLifecycle(rooms)
 	store.EnableDirectBattles(rooms, httpapi.MarshalBattleBoss, cfg.AntiScript.ClickRateLimit.NicknameWhitelist)
@@ -291,7 +293,6 @@ func run() error {
 		}
 		logger.Warn("部分房间暂时不可用", zap.Error(initErr))
 	}
-	hub := events.NewHub()
 	stateCache := events.NewCache(store)
 	dispatcher := events.NewDispatcher(stateCache, hub, cfg.Realtime.DebounceMs)
 	changeBus := events.NewRedisChangeBus(redisClient, core.RealtimeEventChannel(cfg.RedisPrefix))

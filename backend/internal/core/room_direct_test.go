@@ -1,12 +1,14 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
 	"long/internal/realtimepb"
@@ -97,6 +99,9 @@ func TestDirectBattleRecovery(t *testing.T) {
 	manager.Invalidate("1", ticket.Epoch)
 	requireRoomOK(t, manager.OpenRoom(ctx, "1"))
 	restored, after, newTicket := connect()
+	if after.TalentCombatState == nil || after.ComboCount != 0 || after.ComboRemainingMs != 0 {
+		t.Fatal("技能未同步或过期连击在重启时复活")
+	}
 	if newTicket.Epoch <= ticket.Epoch || after.CommittedSeq != first.GetAcceptedSeq() || after.AcceptedSeq != after.CommittedSeq ||
 		after.BossRuntime.CurrentHp != before.BossRuntime.CurrentHp-first.BossDamage {
 		t.Fatalf("房间未恢复到最近一次提交 seq=%d hp=%d", after.CommittedSeq, after.BossRuntime.CurrentHp)
@@ -119,5 +124,116 @@ func TestDirectBattleRecovery(t *testing.T) {
 	}
 	if _, err = s.IssueBattleTicket(ctx, nick, "本机"); err == nil {
 		t.Fatal("停机后仍能领票")
+	}
+}
+
+type lostConfirm struct {
+	roompb.DirectClient
+	attempts int
+}
+
+func (c *lostConfirm) Confirm(ctx context.Context, ack *roompb.CheckpointAck, opts ...grpc.CallOption) (*roompb.BattleProgress, error) {
+	c.attempts++
+	progress, err := c.DirectClient.Confirm(ctx, ack, opts...)
+	if err == nil && c.attempts == 1 {
+		return nil, context.DeadlineExceeded
+	}
+	return progress, err
+}
+
+func TestDirectBattleCloseFlushAndLostConfirm(t *testing.T) {
+	ctx := t.Context()
+	db, _ := roomLoadDB(t)
+	s, ids := prepareRoomLoad(t, db, 1)
+	_, root := startDirectLoadManager(t, s)
+	const name = "关房测试"
+	joinSession(t, s, name)
+	ticket, err := s.IssueBattleTicket(ctx, name, "local")
+	requireRoomOK(t, err)
+	socket, before, err := dialDirectLoad(ctx, root, ticket)
+	requireRoomOK(t, err)
+	defer socket.Close()
+	room, ctrl := "1", s.roomControlKey("1")
+	gen, err := db.HGet(ctx, ctrl, "generation").Result()
+	requireRoomOK(t, err)
+	if err := s.SetRoomDesiredState(ctx, room, false, gen+"0", "过期操作"); !errors.Is(err, ErrRoomGenerationConflict) {
+		t.Fatalf("过期关房命令被接受 %v", err)
+	}
+	first, err := socket.click(testBattleCommand(), 1)
+	requireRoomOK(t, err)
+	b := s.serialRoom(room).battle
+	// 先封存第一批，不确认，再增加第二批。关房时二者必须全部确认。
+	if cp, err := b.next(ctx, false); err != nil || cp.Seq != first.GetAcceptedSeq() {
+		t.Fatalf("第一批未封存 %v", err)
+	}
+	second, err := socket.click(testBattleCommand(), 2)
+	requireRoomOK(t, err)
+	loss := &lostConfirm{DirectClient: b.client}
+	b.client = loss
+	for range 2 {
+		requireRoomOK(t, s.SetRoomDesiredState(ctx, room, false, gen, "关房一次"))
+	}
+	after, err := s.currentBossForRoom(ctx, "1")
+	requireRoomOK(t, err)
+	if loss.attempts != 3 || after.ID != ids[0] || after.CurrentHP != before.BossRuntime.CurrentHp-first.BossDamage-second.BossDamage ||
+		db.HGet(ctx, s.userPrefix+name, "click_count").Val() != "2" || db.HGet(ctx, ctrl, "state").Val() != "closed" {
+		t.Fatalf("关服收尾未按顺序提交两批，确认次数 %d", loss.attempts)
+	}
+	view, err := s.GetRoomSession(ctx, name)
+	requireRoomOK(t, err)
+	if view.Session != nil || s.serialRoom(room).battle != nil {
+		t.Fatal("关房后遗留战斗会话")
+	}
+}
+
+func TestDirectBattleSharedRecoveryClock(t *testing.T) {
+	ctx := t.Context()
+	s, db := newDirectoryFixture(t, 1)
+	now := time.Now().Truncate(time.Second)
+	db.SetTime(now)
+	s.now = func() time.Time { return now }
+	cp := checkpointFixture(t, s, now, "甲", "乙")
+	s.EnableDirectBattles(nil, marshalTestBoss, nil)
+	s.SetRoomLifecycle(renewingRunner{roomTestRunner: s.roomLifecycle.(*roomTestRunner), epoch: 1})
+	original := now.UnixMilli()
+	b := &battleStream{owner: cp.Owner, boss: &Boss{ID: cp.BossId}, generation: "1"}
+	requireRoomOK(t, s.recordBattleClock(ctx, b, original))
+	for i, p := range cp.Players {
+		checkpointClick(t, cp, p, original-100+int64(i), 5)
+		p.State.OmenStacks = int32(i + 1)
+		p.State.SilverStormEndsAt = now.Unix() + 6
+		p.State.JudgmentDayUsed = map[string]int64{"0:0": now.Unix() - 1}
+		p.State.Bleeds = map[string]*roompb.CombatBleed{"0:0": {StartedAtMs: original - 100, NextTickAtMs: original + 100, EndsAtMs: original + 2400, DurationMs: 2500, TickIntervalMs: 200, TotalDamage: 24, TotalTicks: 12}}
+	}
+	commitCheckpoint(t, s, cp, false)
+	b.seq = cp.Seq
+	members, err := s.client.HGetAll(ctx, s.roomMembersKey("1")).Result()
+	requireRoomOK(t, err)
+	b.boss, err = s.currentBossForRoom(ctx, "1")
+	requireRoomOK(t, err)
+	for _, elapsed := range []int64{3000, 11000} {
+		now = time.UnixMilli(original + elapsed)
+		db.SetTime(now)
+		b.shift = elapsed
+		players, err := s.battleMembers(ctx, b, members, nil, nil)
+		requireRoomOK(t, err)
+		if len(players) != 2 {
+			t.Fatal("恢复时遗漏其他玩家")
+		}
+		for _, p := range players {
+			effect := p.State.Bleeds["0:0"]
+			if effect == nil || effect.NextTickAtMs-now.UnixMilli() != 100 || effect.EndsAtMs-now.UnixMilli() != 2400 ||
+				p.State.SilverStormEndsAt-now.Unix() != 6 || p.State.JudgmentDayUsed["0:0"] != now.Unix()-1 ||
+				p.LastCombo != 1 || p.State.OmenStacks != map[string]int32{"甲": 1, "乙": 2}[p.Nickname] {
+				t.Fatalf("第二次恢复重置了 %s 的计时或触发状态 %v", p.Nickname, p.State)
+			}
+		}
+		requireRoomOK(t, s.recordBattleClock(ctx, b, now.UnixMilli()))
+	}
+	previous := proto.CloneOf(cp.Owner)
+	previous.Epoch++
+	b.owner = previous
+	if err := s.recordBattleClock(ctx, b, now.UnixMilli()+10000); !errors.Is(err, ErrRoomGenerationConflict) {
+		t.Fatal("过期进程覆盖了时钟")
 	}
 }

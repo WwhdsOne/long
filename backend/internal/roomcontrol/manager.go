@@ -36,11 +36,13 @@ type Manager struct {
 	rooms                sync.Map
 	rules                atomic.Pointer[roompb.BattleLease]
 	temporary            bool
+	reportOnline         func(int)
 }
 
 type room struct {
 	mu       sync.Mutex
 	checking atomic.Bool
+	online   int
 	until    atomic.Int64
 	epoch    atomic.Uint64
 	owner    *roompb.Owner
@@ -107,6 +109,18 @@ func (m *Manager) slot(id string) *room {
 		v, _ = m.rooms.LoadOrStore(id, &room{})
 	}
 	return v.(*room)
+}
+
+// 启动前设置，租约丢失时立即扣回该进程最后上报的人数。
+func (m *Manager) OnBattleSubscribers(report func(int)) {
+	m.reportOnline = report
+}
+
+func (m *Manager) updateOnline(r *room, online int) {
+	if m.reportOnline != nil && r.online != online {
+		m.reportOnline(online - r.online)
+	}
+	r.online = online
 }
 
 func (m *Manager) SetBattleRules(rules []*roompb.RateRule, debounceMs int64) {
@@ -265,12 +279,13 @@ func (m *Manager) check(ctx context.Context, r *room, startup bool) error {
 		return ErrUnavailable
 	}
 	if rules := m.rules.Load(); rules != nil {
-		_, err = roompb.NewDirectClient(r.conn).Renew(ctx, &roompb.BattleLease{
+		progress, err := roompb.NewDirectClient(r.conn).Renew(ctx, &roompb.BattleLease{
 			Owner: r.owner, UntilMs: deadline, Rules: rules.Rules, DebounceMs: rules.DebounceMs,
 		})
 		if err != nil {
 			return err
 		}
+		m.updateOnline(r, int(progress.Online))
 	}
 	r.until.Store(deadline)
 	return nil
@@ -287,6 +302,7 @@ func (r *room) resetStream() {
 
 func (m *Manager) disconnect(r *room, state, reason string) {
 	r.until.Store(0)
+	m.updateOnline(r, 0)
 	r.resetStream()
 	if r.conn != nil {
 		if m.rules.Load() != nil && state != "draining" && r.owner != nil {

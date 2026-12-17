@@ -117,6 +117,7 @@ impl Game {
             accepted_seq: self.accepted,
             committed_seq: self.committed,
             frozen: self.frozen,
+            online: self.players.values().filter(|p| p.conn.is_some()).count() as u32,
         }
     }
 
@@ -170,6 +171,7 @@ impl Game {
         ClickAck {
             command_id: req.command_id,
             click_count: m.click_count + 1,
+            combo_count: Some(out.combo_count),
             delta: 1,
             accepted_seq: Some(self.accepted + 1),
             committed_seq: Some(self.committed),

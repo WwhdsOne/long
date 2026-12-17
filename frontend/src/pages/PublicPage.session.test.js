@@ -104,7 +104,8 @@ describe('公共页战斗锁', () => {
             roomId: '2', bossId: session.bossId, bossVersion: 3, epoch: hp,
             bossStatic: {roomId: '2', parts: [{x: 0, y: 0, maxHp: 10}]},
             bossRuntime: {status: 'active', currentHp: hp, parts: [{x: 0, y: 0, currentHp: hp, alive: true}]},
-        }, {userStats: {clickCount}, myBossStats: {damage: 10 - hp}})
+        }, {userStats: {clickCount}, myBossStats: {damage: 10 - hp},
+            comboCount: clickCount, comboRemainingMs: 1200, talentCombatState: {omenStacks: clickCount}})
         sendSnapshot(7, 3)
         handlers.onBattleSync('pending')
         expect(state.canAttack.value).toBe(true)
@@ -112,6 +113,10 @@ describe('公共页战斗锁', () => {
         expect(state.canAttack.value).toBe(false)
         handlers.onBattleRollback()
         sendSnapshot(9, 1)
+        expect(state.comboCount.value).toBe(1)
+        expect(state.talentCombatState.value.omenStacks).toBe(1)
+        await vi.advanceTimersByTimeAsync(1600)
+        expect(state.comboCount.value).toBe(0)
         expect(state.battleRollback.value).toBe(true)
         expect(state.boss.value.currentHp).toBe('9')
         expect(state.myClicks.value).toBe(1)

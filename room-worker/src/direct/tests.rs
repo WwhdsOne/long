@@ -215,6 +215,17 @@ fn restore_recovers_receipts_and_reconnect_preserves_player_and_timer() {
     let mut g = Game::install(setup, &new_owner, now + 2).unwrap();
     let (old, mut inbox) = connect(&mut g, "A", now + 3);
     let (new, mut restored) = connect(&mut g, "A", now + 4);
+    assert_eq!(g.progress().online, 1);
+    g.snapshot("A", now + 5);
+    let Body::Snapshot(snapshot) = receive(&mut restored) else {
+        panic!("重连后未收到完整状态");
+    };
+    assert_eq!(snapshot.combo_count, 1);
+    assert_eq!(snapshot.combo_remaining_ms, 4995);
+    assert_eq!(
+        snapshot.talent_combat_state.unwrap().bleeds["2-1"].next_tick_at_ms,
+        now + 200
+    );
     assert!(!g.connected(&old));
     assert!(matches!(receive(&mut inbox),Body::Error(e) if e.code=="SESSION_REPLACED"));
     assert!(g.register("A", &mpsc::channel(1).0, now + 5).is_err());

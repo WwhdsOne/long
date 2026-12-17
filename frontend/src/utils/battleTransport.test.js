@@ -120,6 +120,19 @@ describe('同源 gRPC 战斗双向流', () => {
         expect(handlers.createEventSource).not.toHaveBeenCalled()
     })
 
+    it('重连首帧恢复技能进度与连击剩余时间，不等下一次攻击', async () => {
+        await join({...snapshot, comboCount: 6, comboRemainingMs: 2800, talentCombatState: {
+            omenStacks: 4, magicEchoExpiresAt: 1799000005, partMagicTriggerCount: {'0-0': 12},
+            bleeds: {'0-0': {startedAtMs: 1799000000000, nextTickAtMs: 1799000000200}},
+        }})
+        expect(handlers.onSnapshot).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({
+            comboCount: 6, comboRemainingMs: 2800, talentCombatState: expect.objectContaining({
+                omenStacks: 4, magicEchoExpiresAt: 1799000005, partMagicTriggerCount: {'0-0': 12},
+                bleeds: {'0-0': {startedAtMs: 1799000000000, nextTickAtMs: 1799000000200}},
+            }),
+        }), false)
+    })
+
     it('个人回执领先公共广播时保持未同步，纯同步帧无需部位变化即可确认，保留 int64 精度', async () => {
         const high = '9007199254740993'
         const ws = await join()

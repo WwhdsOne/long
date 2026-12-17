@@ -40,7 +40,7 @@ export function int64(value) {
 const roomDefaults = toPlain(realtime.RoomInfo.prototype)
 const partDefaults = toPlain(realtime.BossPart.prototype)
 
-function toPlain(message, sparse = false) {
+export function toPlain(message, sparse = false) {
     const result = message instanceof realtime.RoomInfo ? {...roomDefaults}
         : message instanceof realtime.BossPart ? {...partDefaults} : {}
     for (const key of Object.keys(message)) {

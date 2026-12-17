@@ -44,6 +44,9 @@ message BattleSnapshot {
   BossRuntime boss_runtime = 8;
   UserStats user_stats = 9;
   BossUserStats my_boss_stats = 10;
+  TalentCombatState talent_combat_state = 11;
+  int64 combo_count = 12;
+  int64 combo_remaining_ms = 13;
 }
 
 message BattleError {
@@ -80,6 +83,7 @@ message ClickAck {
   optional int64 accepted_seq = 14;
   optional int64 committed_seq = 15;
   optional int64 epoch = 16;
+  optional int64 combo_count = 17;
 }
 
 message UserDeltaPatch {

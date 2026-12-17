@@ -303,19 +303,22 @@ func (x *BattleRank) GetCount() int32 {
 }
 
 type BattleSnapshot struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	ServerTime    int64                  `protobuf:"varint,2,opt,name=server_time,json=serverTime,proto3" json:"server_time,omitempty"`
-	BossVersion   int64                  `protobuf:"varint,3,opt,name=boss_version,json=bossVersion,proto3" json:"boss_version,omitempty"`
-	AcceptedSeq   int64                  `protobuf:"varint,4,opt,name=accepted_seq,json=acceptedSeq,proto3" json:"accepted_seq,omitempty"`
-	CommittedSeq  int64                  `protobuf:"varint,5,opt,name=committed_seq,json=committedSeq,proto3" json:"committed_seq,omitempty"`
-	Epoch         int64                  `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	BossStatic    *BossStatic            `protobuf:"bytes,7,opt,name=boss_static,json=bossStatic,proto3" json:"boss_static,omitempty"`
-	BossRuntime   *BossRuntime           `protobuf:"bytes,8,opt,name=boss_runtime,json=bossRuntime,proto3" json:"boss_runtime,omitempty"`
-	UserStats     *UserStats             `protobuf:"bytes,9,opt,name=user_stats,json=userStats,proto3" json:"user_stats,omitempty"`
-	MyBossStats   *BossUserStats         `protobuf:"bytes,10,opt,name=my_boss_stats,json=myBossStats,proto3" json:"my_boss_stats,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	SessionId         string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	ServerTime        int64                  `protobuf:"varint,2,opt,name=server_time,json=serverTime,proto3" json:"server_time,omitempty"`
+	BossVersion       int64                  `protobuf:"varint,3,opt,name=boss_version,json=bossVersion,proto3" json:"boss_version,omitempty"`
+	AcceptedSeq       int64                  `protobuf:"varint,4,opt,name=accepted_seq,json=acceptedSeq,proto3" json:"accepted_seq,omitempty"`
+	CommittedSeq      int64                  `protobuf:"varint,5,opt,name=committed_seq,json=committedSeq,proto3" json:"committed_seq,omitempty"`
+	Epoch             int64                  `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	BossStatic        *BossStatic            `protobuf:"bytes,7,opt,name=boss_static,json=bossStatic,proto3" json:"boss_static,omitempty"`
+	BossRuntime       *BossRuntime           `protobuf:"bytes,8,opt,name=boss_runtime,json=bossRuntime,proto3" json:"boss_runtime,omitempty"`
+	UserStats         *UserStats             `protobuf:"bytes,9,opt,name=user_stats,json=userStats,proto3" json:"user_stats,omitempty"`
+	MyBossStats       *BossUserStats         `protobuf:"bytes,10,opt,name=my_boss_stats,json=myBossStats,proto3" json:"my_boss_stats,omitempty"`
+	TalentCombatState *TalentCombatState     `protobuf:"bytes,11,opt,name=talent_combat_state,json=talentCombatState,proto3" json:"talent_combat_state,omitempty"`
+	ComboCount        int64                  `protobuf:"varint,12,opt,name=combo_count,json=comboCount,proto3" json:"combo_count,omitempty"`
+	ComboRemainingMs  int64                  `protobuf:"varint,13,opt,name=combo_remaining_ms,json=comboRemainingMs,proto3" json:"combo_remaining_ms,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *BattleSnapshot) Reset() {
@@ -416,6 +419,27 @@ func (x *BattleSnapshot) GetMyBossStats() *BossUserStats {
 		return x.MyBossStats
 	}
 	return nil
+}
+
+func (x *BattleSnapshot) GetTalentCombatState() *TalentCombatState {
+	if x != nil {
+		return x.TalentCombatState
+	}
+	return nil
+}
+
+func (x *BattleSnapshot) GetComboCount() int64 {
+	if x != nil {
+		return x.ComboCount
+	}
+	return 0
+}
+
+func (x *BattleSnapshot) GetComboRemainingMs() int64 {
+	if x != nil {
+		return x.ComboRemainingMs
+	}
+	return 0
 }
 
 type BattleError struct {
@@ -589,6 +613,7 @@ type ClickAck struct {
 	AcceptedSeq   *int64 `protobuf:"varint,14,opt,name=accepted_seq,json=acceptedSeq,proto3,oneof" json:"accepted_seq,omitempty"`
 	CommittedSeq  *int64 `protobuf:"varint,15,opt,name=committed_seq,json=committedSeq,proto3,oneof" json:"committed_seq,omitempty"`
 	Epoch         *int64 `protobuf:"varint,16,opt,name=epoch,proto3,oneof" json:"epoch,omitempty"`
+	ComboCount    *int64 `protobuf:"varint,17,opt,name=combo_count,json=comboCount,proto3,oneof" json:"combo_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -731,6 +756,13 @@ func (x *ClickAck) GetCommittedSeq() int64 {
 func (x *ClickAck) GetEpoch() int64 {
 	if x != nil && x.Epoch != nil {
 		return *x.Epoch
+	}
+	return 0
+}
+
+func (x *ClickAck) GetComboCount() int64 {
+	if x != nil && x.ComboCount != nil {
+		return *x.ComboCount
 	}
 	return 0
 }
@@ -3684,7 +3716,7 @@ const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"\n" +
 	"BattleRank\x128\n" +
 	"\aentries\x18\x01 \x03(\v2\x1e.realtime.BossLeaderboardEntryR\aentries\x12\x14\n" +
-	"\x05count\x18\x02 \x01(\x05R\x05count\"\xb3\x03\n" +
+	"\x05count\x18\x02 \x01(\x05R\x05count\"\xcf\x04\n" +
 	"\x0eBattleSnapshot\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1f\n" +
@@ -3700,7 +3732,11 @@ const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"\n" +
 	"user_stats\x18\t \x01(\v2\x13.realtime.UserStatsR\tuserStats\x12;\n" +
 	"\rmy_boss_stats\x18\n" +
-	" \x01(\v2\x17.realtime.BossUserStatsR\vmyBossStats\"Z\n" +
+	" \x01(\v2\x17.realtime.BossUserStatsR\vmyBossStats\x12K\n" +
+	"\x13talent_combat_state\x18\v \x01(\v2\x1b.realtime.TalentCombatStateR\x11talentCombatState\x12\x1f\n" +
+	"\vcombo_count\x18\f \x01(\x03R\n" +
+	"comboCount\x12,\n" +
+	"\x12combo_remaining_ms\x18\r \x01(\x03R\x10comboRemainingMs\"Z\n" +
 	"\vBattleError\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x12\n" +
@@ -3716,7 +3752,7 @@ const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"\aboss_id\x18\x05 \x01(\tR\x06bossId\x12\x17\n" +
 	"\aroom_id\x18\x06 \x01(\tR\x06roomId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\a \x01(\tR\tsessionId\"\xf4\x05\n" +
+	"session_id\x18\a \x01(\tR\tsessionId\"\xaa\x06\n" +
 	"\bClickAck\x12\x14\n" +
 	"\x05delta\x18\x01 \x01(\x03R\x05delta\x12\x1a\n" +
 	"\bcritical\x18\x02 \x01(\bR\bcritical\x12\x1f\n" +
@@ -3739,10 +3775,13 @@ const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"clickCount\x12&\n" +
 	"\faccepted_seq\x18\x0e \x01(\x03H\x00R\vacceptedSeq\x88\x01\x01\x12(\n" +
 	"\rcommitted_seq\x18\x0f \x01(\x03H\x01R\fcommittedSeq\x88\x01\x01\x12\x19\n" +
-	"\x05epoch\x18\x10 \x01(\x03H\x02R\x05epoch\x88\x01\x01B\x0f\n" +
+	"\x05epoch\x18\x10 \x01(\x03H\x02R\x05epoch\x88\x01\x01\x12$\n" +
+	"\vcombo_count\x18\x11 \x01(\x03H\x03R\n" +
+	"comboCount\x88\x01\x01B\x0f\n" +
 	"\r_accepted_seqB\x10\n" +
 	"\x0e_committed_seqB\b\n" +
-	"\x06_epoch\"g\n" +
+	"\x06_epochB\x0e\n" +
+	"\f_combo_count\"g\n" +
 	"\x0eUserDeltaPatch\x12\x12\n" +
 	"\x04gold\x18\x01 \x01(\x03R\x04gold\x12\x16\n" +
 	"\x06stones\x18\x02 \x01(\x03R\x06stones\x12#\n" +
@@ -4161,53 +4200,54 @@ var file_internal_realtimepb_realtime_proto_depIdxs = []int32{
 	14, // 8: realtime.BattleSnapshot.boss_runtime:type_name -> realtime.BossRuntime
 	21, // 9: realtime.BattleSnapshot.user_stats:type_name -> realtime.UserStats
 	26, // 10: realtime.BattleSnapshot.my_boss_stats:type_name -> realtime.BossUserStats
-	31, // 11: realtime.ClickAck.talent_events:type_name -> realtime.TalentTriggerEvent
-	32, // 12: realtime.ClickAck.part_state_deltas:type_name -> realtime.BossPartStateDelta
-	34, // 13: realtime.ClickAck.talent_combat_state:type_name -> realtime.TalentCombatState
-	7,  // 14: realtime.ClickAck.user_delta:type_name -> realtime.UserDeltaPatch
-	8,  // 15: realtime.ClickAck.button:type_name -> realtime.ButtonRef
-	22, // 16: realtime.PublicDelta.leaderboard:type_name -> realtime.LeaderboardEntry
-	24, // 17: realtime.PublicDelta.boss:type_name -> realtime.Boss
-	25, // 18: realtime.PublicDelta.boss_leaderboard:type_name -> realtime.BossLeaderboardEntry
-	22, // 19: realtime.PublicMeta.leaderboard:type_name -> realtime.LeaderboardEntry
-	25, // 20: realtime.PublicMeta.boss_leaderboard:type_name -> realtime.BossLeaderboardEntry
-	11, // 21: realtime.BossStatic.parts:type_name -> realtime.BossPartStatic
-	13, // 22: realtime.BossRuntime.parts:type_name -> realtime.BossPartRuntime
-	14, // 23: realtime.BossDelta.runtime:type_name -> realtime.BossRuntime
-	16, // 24: realtime.BossDeltaV2.runtime:type_name -> realtime.BossRuntimeV2
-	18, // 25: realtime.RoomState.rooms:type_name -> realtime.RoomInfo
-	21, // 26: realtime.UserDelta.user_stats:type_name -> realtime.UserStats
-	26, // 27: realtime.UserDelta.my_boss_stats:type_name -> realtime.BossUserStats
-	28, // 28: realtime.UserDelta.loadout:type_name -> realtime.Loadout
-	29, // 29: realtime.UserDelta.combat_stats:type_name -> realtime.CombatStats
-	30, // 30: realtime.UserDelta.recent_rewards:type_name -> realtime.Reward
-	31, // 31: realtime.UserDelta.talent_events:type_name -> realtime.TalentTriggerEvent
-	34, // 32: realtime.UserDelta.talent_combat_state:type_name -> realtime.TalentCombatState
-	23, // 33: realtime.Boss.parts:type_name -> realtime.BossPart
-	27, // 34: realtime.Loadout.weapon:type_name -> realtime.InventoryItem
-	27, // 35: realtime.Loadout.helmet:type_name -> realtime.InventoryItem
-	27, // 36: realtime.Loadout.chest:type_name -> realtime.InventoryItem
-	27, // 37: realtime.Loadout.gloves:type_name -> realtime.InventoryItem
-	27, // 38: realtime.Loadout.legs:type_name -> realtime.InventoryItem
-	27, // 39: realtime.Loadout.accessory:type_name -> realtime.InventoryItem
-	35, // 40: realtime.TalentCombatState.bleeds:type_name -> realtime.TalentCombatState.BleedsEntry
-	36, // 41: realtime.TalentCombatState.doom_mark_cum_damage:type_name -> realtime.TalentCombatState.DoomMarkCumDamageEntry
-	37, // 42: realtime.TalentCombatState.judgment_day_used:type_name -> realtime.TalentCombatState.JudgmentDayUsedEntry
-	38, // 43: realtime.TalentCombatState.part_heavy_click_count:type_name -> realtime.TalentCombatState.PartHeavyClickCountEntry
-	39, // 44: realtime.TalentCombatState.part_judgment_day_count:type_name -> realtime.TalentCombatState.PartJudgmentDayCountEntry
-	40, // 45: realtime.TalentCombatState.part_retained_clicks:type_name -> realtime.TalentCombatState.PartRetainedClicksEntry
-	41, // 46: realtime.TalentCombatState.part_storm_combo_count:type_name -> realtime.TalentCombatState.PartStormComboCountEntry
-	42, // 47: realtime.TalentCombatState.skinner_parts:type_name -> realtime.TalentCombatState.SkinnerPartsEntry
-	43, // 48: realtime.TalentCombatState.skinner_duration_by_part:type_name -> realtime.TalentCombatState.SkinnerDurationByPartEntry
-	44, // 49: realtime.TalentCombatState.part_magic_trigger_count:type_name -> realtime.TalentCombatState.PartMagicTriggerCountEntry
-	33, // 50: realtime.TalentCombatState.BleedsEntry.value:type_name -> realtime.TalentBleedState
-	0,  // 51: realtime.Battle.Play:input_type -> realtime.BattleInput
-	1,  // 52: realtime.Battle.Play:output_type -> realtime.BattleOutput
-	52, // [52:53] is the sub-list for method output_type
-	51, // [51:52] is the sub-list for method input_type
-	51, // [51:51] is the sub-list for extension type_name
-	51, // [51:51] is the sub-list for extension extendee
-	0,  // [0:51] is the sub-list for field type_name
+	34, // 11: realtime.BattleSnapshot.talent_combat_state:type_name -> realtime.TalentCombatState
+	31, // 12: realtime.ClickAck.talent_events:type_name -> realtime.TalentTriggerEvent
+	32, // 13: realtime.ClickAck.part_state_deltas:type_name -> realtime.BossPartStateDelta
+	34, // 14: realtime.ClickAck.talent_combat_state:type_name -> realtime.TalentCombatState
+	7,  // 15: realtime.ClickAck.user_delta:type_name -> realtime.UserDeltaPatch
+	8,  // 16: realtime.ClickAck.button:type_name -> realtime.ButtonRef
+	22, // 17: realtime.PublicDelta.leaderboard:type_name -> realtime.LeaderboardEntry
+	24, // 18: realtime.PublicDelta.boss:type_name -> realtime.Boss
+	25, // 19: realtime.PublicDelta.boss_leaderboard:type_name -> realtime.BossLeaderboardEntry
+	22, // 20: realtime.PublicMeta.leaderboard:type_name -> realtime.LeaderboardEntry
+	25, // 21: realtime.PublicMeta.boss_leaderboard:type_name -> realtime.BossLeaderboardEntry
+	11, // 22: realtime.BossStatic.parts:type_name -> realtime.BossPartStatic
+	13, // 23: realtime.BossRuntime.parts:type_name -> realtime.BossPartRuntime
+	14, // 24: realtime.BossDelta.runtime:type_name -> realtime.BossRuntime
+	16, // 25: realtime.BossDeltaV2.runtime:type_name -> realtime.BossRuntimeV2
+	18, // 26: realtime.RoomState.rooms:type_name -> realtime.RoomInfo
+	21, // 27: realtime.UserDelta.user_stats:type_name -> realtime.UserStats
+	26, // 28: realtime.UserDelta.my_boss_stats:type_name -> realtime.BossUserStats
+	28, // 29: realtime.UserDelta.loadout:type_name -> realtime.Loadout
+	29, // 30: realtime.UserDelta.combat_stats:type_name -> realtime.CombatStats
+	30, // 31: realtime.UserDelta.recent_rewards:type_name -> realtime.Reward
+	31, // 32: realtime.UserDelta.talent_events:type_name -> realtime.TalentTriggerEvent
+	34, // 33: realtime.UserDelta.talent_combat_state:type_name -> realtime.TalentCombatState
+	23, // 34: realtime.Boss.parts:type_name -> realtime.BossPart
+	27, // 35: realtime.Loadout.weapon:type_name -> realtime.InventoryItem
+	27, // 36: realtime.Loadout.helmet:type_name -> realtime.InventoryItem
+	27, // 37: realtime.Loadout.chest:type_name -> realtime.InventoryItem
+	27, // 38: realtime.Loadout.gloves:type_name -> realtime.InventoryItem
+	27, // 39: realtime.Loadout.legs:type_name -> realtime.InventoryItem
+	27, // 40: realtime.Loadout.accessory:type_name -> realtime.InventoryItem
+	35, // 41: realtime.TalentCombatState.bleeds:type_name -> realtime.TalentCombatState.BleedsEntry
+	36, // 42: realtime.TalentCombatState.doom_mark_cum_damage:type_name -> realtime.TalentCombatState.DoomMarkCumDamageEntry
+	37, // 43: realtime.TalentCombatState.judgment_day_used:type_name -> realtime.TalentCombatState.JudgmentDayUsedEntry
+	38, // 44: realtime.TalentCombatState.part_heavy_click_count:type_name -> realtime.TalentCombatState.PartHeavyClickCountEntry
+	39, // 45: realtime.TalentCombatState.part_judgment_day_count:type_name -> realtime.TalentCombatState.PartJudgmentDayCountEntry
+	40, // 46: realtime.TalentCombatState.part_retained_clicks:type_name -> realtime.TalentCombatState.PartRetainedClicksEntry
+	41, // 47: realtime.TalentCombatState.part_storm_combo_count:type_name -> realtime.TalentCombatState.PartStormComboCountEntry
+	42, // 48: realtime.TalentCombatState.skinner_parts:type_name -> realtime.TalentCombatState.SkinnerPartsEntry
+	43, // 49: realtime.TalentCombatState.skinner_duration_by_part:type_name -> realtime.TalentCombatState.SkinnerDurationByPartEntry
+	44, // 50: realtime.TalentCombatState.part_magic_trigger_count:type_name -> realtime.TalentCombatState.PartMagicTriggerCountEntry
+	33, // 51: realtime.TalentCombatState.BleedsEntry.value:type_name -> realtime.TalentBleedState
+	0,  // 52: realtime.Battle.Play:input_type -> realtime.BattleInput
+	1,  // 53: realtime.Battle.Play:output_type -> realtime.BattleOutput
+	53, // [53:54] is the sub-list for method output_type
+	52, // [52:53] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_internal_realtimepb_realtime_proto_init() }

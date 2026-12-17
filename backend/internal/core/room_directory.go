@@ -346,6 +346,10 @@ func (s *Store) SetRoomDesiredState(ctx context.Context, roomID string, open boo
 		fields := current.Val()
 		if prior.Val() == 0 && stringValue(fields, 0) == "1" && stringValue(fields, 1) == generation && stringValue(fields, 2) == phaseFighting && stringValue(fields, 3) == b.boss.ID {
 			if err := s.freezeBattle(ctx, roomID); err != nil {
+				// 冻结请求可能已送达。关房失败时重建所有者，不能让正常房间一直拒绝输入。
+				if s.serialRoom(roomID).battle == b {
+					s.invalidateBattle(b)
+				}
 				return err
 			}
 			frozen = b

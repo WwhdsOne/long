@@ -20,6 +20,7 @@ message BattleProgress {
   int64 accepted_seq = 2;
   int64 committed_seq = 3;
   bool frozen = 4;
+  uint32 online = 5;
 }
 
 message RateRule {

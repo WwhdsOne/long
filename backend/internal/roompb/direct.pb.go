@@ -27,6 +27,7 @@ type BattleProgress struct {
 	AcceptedSeq   int64                  `protobuf:"varint,2,opt,name=accepted_seq,json=acceptedSeq,proto3" json:"accepted_seq,omitempty"`
 	CommittedSeq  int64                  `protobuf:"varint,3,opt,name=committed_seq,json=committedSeq,proto3" json:"committed_seq,omitempty"`
 	Frozen        bool                   `protobuf:"varint,4,opt,name=frozen,proto3" json:"frozen,omitempty"`
+	Online        uint32                 `protobuf:"varint,5,opt,name=online,proto3" json:"online,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -87,6 +88,13 @@ func (x *BattleProgress) GetFrozen() bool {
 		return x.Frozen
 	}
 	return false
+}
+
+func (x *BattleProgress) GetOnline() uint32 {
+	if x != nil {
+		return x.Online
+	}
+	return 0
 }
 
 type RateRule struct {
@@ -1017,12 +1025,13 @@ var File_room_v1_direct_proto protoreflect.FileDescriptor
 
 const file_room_v1_direct_proto_rawDesc = "" +
 	"\n" +
-	"\x14room/v1/direct.proto\x12\aroom.v1\x1a\x12room/v1/room.proto\x1a\x14room/v1/combat.proto\"\x89\x01\n" +
+	"\x14room/v1/direct.proto\x12\aroom.v1\x1a\x12room/v1/room.proto\x1a\x14room/v1/combat.proto\"\xa1\x01\n" +
 	"\x0eBattleProgress\x12\x17\n" +
 	"\aboss_id\x18\x01 \x01(\tR\x06bossId\x12!\n" +
 	"\faccepted_seq\x18\x02 \x01(\x03R\vacceptedSeq\x12#\n" +
 	"\rcommitted_seq\x18\x03 \x01(\x03R\fcommittedSeq\x12\x16\n" +
-	"\x06frozen\x18\x04 \x01(\bR\x06frozen\"=\n" +
+	"\x06frozen\x18\x04 \x01(\bR\x06frozen\x12\x16\n" +
+	"\x06online\x18\x05 \x01(\rR\x06online\"=\n" +
 	"\bRateRule\x12\x14\n" +
 	"\x05limit\x18\x01 \x01(\x03R\x05limit\x12\x1b\n" +
 	"\twindow_ms\x18\x02 \x01(\x03R\bwindowMs\"\x98\x01\n" +

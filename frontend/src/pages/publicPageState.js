@@ -252,12 +252,12 @@ function partTypeForKey(key) {
     return part?.type || ''
 }
 
-function advanceCombo(key, partType) {
+function advanceCombo(count, partType) {
     const now = Date.now()
     if (now - comboLastClickAt.value > COMBO_TIMEOUT_MS) {
         comboCount.value = 0
     }
-    comboCount.value++
+    comboCount.value = Number.isSafeInteger(count) && count > 0 ? count : comboCount.value + 1
     stormCombo.value++
     if (partType === 'heavy') armorCombo.value++
     comboLastClickAt.value = now
@@ -299,11 +299,22 @@ function startComboTick() {
     }, 200)
 }
 
-function scheduleComboClear() {
+function restoreRoomCombo(count, remaining) {
+    clearComboState()
+    if (!Number.isSafeInteger(count) || count <= 0 || !Number.isSafeInteger(remaining) ||
+        remaining <= 0 || remaining > COMBO_TIMEOUT_MS) return
+    comboCount.value = count
+    comboLastClickAt.value = Date.now() - (COMBO_TIMEOUT_MS - remaining)
+    comboTimeoutPercent.value = remaining / COMBO_TIMEOUT_MS * 100
+    scheduleComboClear(remaining)
+    startComboTick()
+}
+
+function scheduleComboClear(delay = COMBO_TIMEOUT_MS) {
     clearTimeout(comboTimer)
     comboTimer = setTimeout(() => {
         if (Date.now() - comboLastClickAt.value >= COMBO_TIMEOUT_MS) clearComboState()
-    }, COMBO_TIMEOUT_MS + 300)
+    }, delay + 300)
 }
 
 const stormProgress = computed(() => Math.min(100, Math.round((stormCombo.value / stormTrigger.value) * 100)))
@@ -2208,6 +2219,7 @@ function applyRealtimeSnapshot(publicState, userState, keepPending) {
     applyPublicState(publicState)
     if (userState) {
         applyUserState(userState)
+        if ('comboRemainingMs' in userState) restoreRoomCombo(userState.comboCount, userState.comboRemainingMs)
     } else {
         clearUserRealtimeState()
     }
@@ -2347,7 +2359,7 @@ function ensureRealtimeTransport() {
             const key = resolveClickAckKey(payload)
             if (key) {
                 triggerDamageBurst(key, payload)
-                advanceCombo(key, partTypeForKey(key))
+                advanceCombo(payload.comboCount, partTypeForKey(key))
             }
             clearPendingClicks(key)
             applyClickResult(payload)

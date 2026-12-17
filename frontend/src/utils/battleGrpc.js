@@ -1,6 +1,6 @@
 import grpcWeb from '@improbable-eng/grpc-web'
 import {realtime} from '../proto/realtime.js'
-import {bossDelta, clickAck, int64} from './realtimeProto.js'
+import {bossDelta, clickAck, int64, toPlain} from './realtimeProto.js'
 
 const {grpc} = grpcWeb
 const play = {
@@ -63,6 +63,9 @@ function readSnapshot(message) {
         },
         user: {
             roomId: bossStatic.roomId,
+            talentCombatState: message.talentCombatState ? toPlain(message.talentCombatState) : {},
+            comboCount: int64(message.comboCount),
+            comboRemainingMs: int64(message.comboRemainingMs),
             userStats: {nickname: userStats.nickname, clickCount: int64(userStats.clickCount)},
             myBossStats: {nickname: myBossStats.nickname, damage: int64(myBossStats.damage), rank: myBossStats.rank},
         },

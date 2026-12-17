@@ -735,6 +735,9 @@ export const realtime = $root.realtime = (() => {
          * @property {realtime.BossRuntime.$Properties|null} [bossRuntime] BattleSnapshot bossRuntime
          * @property {realtime.UserStats.$Properties|null} [userStats] BattleSnapshot userStats
          * @property {realtime.BossUserStats.$Properties|null} [myBossStats] BattleSnapshot myBossStats
+         * @property {realtime.TalentCombatState.$Properties|null} [talentCombatState] BattleSnapshot talentCombatState
+         * @property {number|Long|null} [comboCount] BattleSnapshot comboCount
+         * @property {number|Long|null} [comboRemainingMs] BattleSnapshot comboRemainingMs
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -847,6 +850,30 @@ export const realtime = $root.realtime = (() => {
         BattleSnapshot.prototype.myBossStats = null;
 
         /**
+         * BattleSnapshot talentCombatState.
+         * @member {realtime.TalentCombatState.$Properties|null|undefined} talentCombatState
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.talentCombatState = null;
+
+        /**
+         * BattleSnapshot comboCount.
+         * @member {number|Long} comboCount
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.comboCount = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+        /**
+         * BattleSnapshot comboRemainingMs.
+         * @member {number|Long} comboRemainingMs
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.comboRemainingMs = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+        /**
          * Creates a new BattleSnapshot instance using the specified properties.
          * @function create
          * @memberof realtime.BattleSnapshot
@@ -898,6 +925,12 @@ export const realtime = $root.realtime = (() => {
                 $root.realtime.UserStats.encode(message.userStats, writer.uint32(/* id 9, wireType 2 =*/74).fork(), _depth + 1).ldelim();
             if (message.myBossStats != null && $Object.hasOwnProperty.call(message, "myBossStats"))
                 $root.realtime.BossUserStats.encode(message.myBossStats, writer.uint32(/* id 10, wireType 2 =*/82).fork(), _depth + 1).ldelim();
+            if (message.talentCombatState != null && $Object.hasOwnProperty.call(message, "talentCombatState"))
+                $root.realtime.TalentCombatState.encode(message.talentCombatState, writer.uint32(/* id 11, wireType 2 =*/90).fork(), _depth + 1).ldelim();
+            if (message.comboCount != null && $Object.hasOwnProperty.call(message, "comboCount") && (typeof message.comboCount === "object" ? message.comboCount.low || message.comboCount.high : message.comboCount !== 0))
+                writer.uint32(/* id 12, wireType 0 =*/96).int64(message.comboCount);
+            if (message.comboRemainingMs != null && $Object.hasOwnProperty.call(message, "comboRemainingMs") && (typeof message.comboRemainingMs === "object" ? message.comboRemainingMs.low || message.comboRemainingMs.high : message.comboRemainingMs !== 0))
+                writer.uint32(/* id 13, wireType 0 =*/104).int64(message.comboRemainingMs);
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -1018,6 +1051,30 @@ export const realtime = $root.realtime = (() => {
                         if (wireType !== 2)
                             break;
                         message.myBossStats = $root.realtime.BossUserStats.decode(reader, reader.size(), $undefined, _depth + 1, message.myBossStats);
+                        continue;
+                    }
+                case 11: {
+                        if (wireType !== 2)
+                            break;
+                        message.talentCombatState = $root.realtime.TalentCombatState.decode(reader, reader.size(), $undefined, _depth + 1, message.talentCombatState);
+                        continue;
+                    }
+                case 12: {
+                        if (wireType !== 0)
+                            break;
+                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
+                            message.comboCount = value;
+                        else
+                            delete message.comboCount;
+                        continue;
+                    }
+                case 13: {
+                        if (wireType !== 0)
+                            break;
+                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
+                            message.comboRemainingMs = value;
+                        else
+                            delete message.comboRemainingMs;
                         continue;
                     }
                 }
@@ -1525,6 +1582,7 @@ export const realtime = $root.realtime = (() => {
          * @property {number|Long|null} [acceptedSeq] ClickAck acceptedSeq
          * @property {number|Long|null} [committedSeq] ClickAck committedSeq
          * @property {number|Long|null} [epoch] ClickAck epoch
+         * @property {number|Long|null} [comboCount] ClickAck comboCount
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -1686,6 +1744,14 @@ export const realtime = $root.realtime = (() => {
          */
         ClickAck.prototype.epoch = null;
 
+        /**
+         * ClickAck comboCount.
+         * @member {number|Long|null|undefined} comboCount
+         * @memberof realtime.ClickAck
+         * @instance
+         */
+        ClickAck.prototype.comboCount = null;
+
         // OneOf field names bound to virtual getters and setters
         let $oneOfFields;
 
@@ -1704,6 +1770,12 @@ export const realtime = $root.realtime = (() => {
         // Virtual OneOf for proto3 optional field
         $Object.defineProperty(ClickAck.prototype, "_epoch", {
             get: $util.oneOfGetter($oneOfFields = ["epoch"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        $Object.defineProperty(ClickAck.prototype, "_comboCount", {
+            get: $util.oneOfGetter($oneOfFields = ["comboCount"]),
             set: $util.oneOfSetter($oneOfFields)
         });
 
@@ -1773,6 +1845,8 @@ export const realtime = $root.realtime = (() => {
                 writer.uint32(/* id 15, wireType 0 =*/120).int64(message.committedSeq);
             if (message.epoch != null && $Object.hasOwnProperty.call(message, "epoch"))
                 writer.uint32(/* id 16, wireType 0 =*/128).int64(message.epoch);
+            if (message.comboCount != null && $Object.hasOwnProperty.call(message, "comboCount"))
+                writer.uint32(/* id 17, wireType 0 =*/136).int64(message.comboCount);
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -1942,6 +2016,13 @@ export const realtime = $root.realtime = (() => {
                             break;
                         message.epoch = reader.int64();
                         message._epoch = "epoch";
+                        continue;
+                    }
+                case 17: {
+                        if (wireType !== 0)
+                            break;
+                        message.comboCount = reader.int64();
+                        message._comboCount = "comboCount";
                         continue;
                     }
                 }

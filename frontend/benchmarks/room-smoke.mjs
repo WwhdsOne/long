@@ -185,6 +185,7 @@ async function run() {
         assert.equal((await session(idle)).session.phase, 'fighting')
         const checkpoint = await observer.delta(1, true)
         assert.equal(checkpoint.committedSeq, first.acceptedSeq)
+        assert.equal((await api(admin, 'online-count')).count, 2, '只统计两位已连接房间的玩家')
         log('普通攻击已由房间受理并完成定期同步，旁观玩家收到同一确认序号')
         close()
         const resumed = await connect(player, player.initial, 1)
