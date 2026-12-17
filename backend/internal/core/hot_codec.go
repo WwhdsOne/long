@@ -1,6 +1,8 @@
 package core
 
 import (
+	"bytes"
+
 	"github.com/bytedance/sonic"
 	"github.com/vmihailenco/msgpack/v5"
 )
@@ -9,7 +11,21 @@ func encodeBossParts(parts []BossPart) ([]byte, error) {
 	if parts == nil {
 		parts = []BossPart{}
 	}
-	return msgpack.Marshal(parts)
+	return compactSnapshot(parts)
+}
+
+// 保留旧版可读的 MessagePack 字段名，只写有效字段，整数按实际范围编码。
+func compactSnapshot(value any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := msgpack.GetEncoder()
+	defer msgpack.PutEncoder(enc)
+	enc.Reset(&buf)
+	enc.SetOmitEmpty(true)
+	enc.UseCompactInts(true)
+	if err := enc.Encode(value); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 func decodeBossParts(raw []byte) ([]BossPart, error) {
@@ -65,7 +81,7 @@ func normalizeTalentCombatState(state *TalentCombatState) *TalentCombatState {
 }
 
 func encodeTalentCombatState(state *TalentCombatState) ([]byte, error) {
-	return msgpack.Marshal(normalizeTalentCombatState(state))
+	return compactSnapshot(normalizeTalentCombatState(state))
 }
 
 func decodeTalentCombatState(raw []byte) (*TalentCombatState, error) {
