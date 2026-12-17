@@ -386,14 +386,67 @@ func TestRoomSessionJoinWriterRace(t *testing.T) {
 		if equipErr != nil && !errors.Is(equipErr, ErrBattleLocked) {
 			t.Fatal(equipErr)
 		}
-		if errors.Is(joinErr, ErrBattleLocked) {
-			join, joinErr = s.SwitchPlayerRoom(ctx, name, "1")
-		}
 		requireRoomOK(t, joinErr)
 		stats, _, err := s.FrozenStats(ctx, name, join.Session.SessionID)
 		requireRoomOK(t, err)
 		if (equipErr == nil) != (stats.AttackPower > 5) {
 			t.Fatalf("入房快照与换装结果不一致 %v %+v", equipErr, stats)
+		}
+	}
+}
+
+type renewingRunner struct {
+	*roomTestRunner
+	epoch uint64
+}
+
+func (r renewingRunner) RoomEpoch(context.Context, string) uint64 { return r.epoch }
+
+func TestRoomSessionRenewDoesNotConflictWithJoinOrClose(t *testing.T) {
+	s, r, _ := setupSessionStore(t)
+	ctx := t.Context()
+	s.SetRoomLifecycle(renewingRunner{roomTestRunner: r, epoch: 3})
+	control := s.roomControlKey("1")
+	requireRoomOK(t, s.client.HSet(ctx, control, "epoch", 3, "instance", "new", "lease_until", time.Now().Add(time.Minute).UnixMilli()).Err())
+	stop, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for stop.Err() == nil {
+			if err := s.client.HSet(stop, control, "lease_until", time.Now().Add(time.Minute).UnixMilli()).Err(); err != nil {
+				return
+			}
+		}
+	}()
+	defer func() { cancel(); <-done }()
+	for i := range 24 {
+		name := fmt.Sprintf("续租%d", i)
+		first := joinSession(t, s, name)
+		if again := joinSession(t, s, name); again.SessionID != first.SessionID {
+			t.Fatal("续租造成重复入房")
+		}
+	}
+	requireRoomOK(t, s.SetRoomDesiredState(ctx, "1", false, "1", "close-during-renew"))
+	if s.client.HLen(ctx, s.roomMembersKey("1")).Val() != 0 {
+		t.Fatal("续租时关房未清退")
+	}
+}
+
+func TestRoomSessionStaleOwnerAndExpiredLeaseRejectJoin(t *testing.T) {
+	s, r, _ := setupSessionStore(t)
+	ctx := t.Context()
+	control := s.roomControlKey("1")
+	s.SetRoomLifecycle(renewingRunner{roomTestRunner: r, epoch: 3})
+	for _, caseData := range []struct {
+		epoch int
+		until int64
+	}{{4, time.Now().Add(time.Minute).UnixMilli()}, {3, 1}} {
+		requireRoomOK(t, s.client.HSet(ctx, control, "epoch", caseData.epoch, "instance", "owner", "lease_until", caseData.until).Err())
+		if _, err := s.SwitchPlayerRoom(ctx, "拒绝", "1"); !errors.Is(err, ErrRoomNotJoinable) {
+			t.Fatalf("过期租约仍然入房 %v", err)
+		}
+		if s.client.Exists(ctx, s.roomSessionKey("拒绝")).Val() != 0 {
+			t.Fatal("准入失败仍持锁")
 		}
 	}
 }

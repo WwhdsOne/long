@@ -178,7 +178,7 @@ func (s *Store) CreateRoom(ctx context.Context, name, commandID string) (string,
 	defer s.lockRoom("directory")()
 	receipt := s.namespace + "room:create:" + roomDigest(commandID)
 	var id string
-	err := s.client.Watch(ctx, func(tx *redis.Tx) error {
+	create := func(tx *redis.Tx) error {
 		record, err := tx.HGetAll(ctx, receipt).Result()
 		if err != nil {
 			return err
@@ -205,7 +205,14 @@ func (s *Store) CreateRoom(ctx context.Context, name, commandID string) (string,
 			return nil
 		})
 		return err
-	}, s.roomCountKey(), receipt)
+	}
+	var err error
+	for range 4 {
+		err = s.client.Watch(ctx, create, s.roomCountKey(), receipt)
+		if !errors.Is(err, redis.TxFailedErr) {
+			break
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -218,6 +225,27 @@ func (s *Store) CreateRoom(ctx context.Context, name, commandID string) (string,
 	}
 	return id, nil
 }
+
+// 只对管理员期望代次和命令编号做条件更新，续租和战斗序号不参与冲突判定。
+var setDesiredScript = redis.NewScript(`
+local desired,generation,command,digest=unpack(ARGV,1,4)
+local previous=redis.call('GET',KEYS[2])
+local r=redis.call('HMGET',KEYS[1],'generation','desired','operation_id','state','phase','window_id','boss_id','settled_boss')
+if previous then
+ if previous~=digest then return 'conflict' end
+ if r[3]==command and r[4]=='failed' then return 'failed' end
+ return 'duplicate'
+end
+if r[1]~=generation then return 'stale' end
+if desired=='0' and (r[5]=='settling' or (r[6] and r[7]~=r[8])) then return 'locked' end
+if desired=='1' and r[2]~='1' and (r[4]=='draining' or r[4]=='failed') then return 'stale' end
+if desired~=r[2] then redis.call('HINCRBY',KEYS[1],'generation',1) end
+local state='draining'
+if desired=='1' then state='starting' end
+redis.call('HSET',KEYS[1],'desired',desired,'state',state,'operation_id',command)
+redis.call('HDEL',KEYS[1],'error')
+redis.call('SET',KEYS[2],digest)
+return 'accepted'`)
 
 func (s *Store) SetRoomDesiredState(ctx context.Context, roomID string, open bool, generation, commandID string) error {
 	if s.roomLifecycle == nil {
@@ -236,62 +264,25 @@ func (s *Store) SetRoomDesiredState(ctx context.Context, roomID string, open boo
 	key := s.roomControlKey(roomID)
 	receipt := s.namespace + "room:operation:" + roomDigest(commandID)
 	input := roomDigest(roomID, boolToRedis(open), generation)
-	var duplicate bool
-	err := s.client.Watch(ctx, func(tx *redis.Tx) error {
-		old, err := tx.Get(ctx, receipt).Result()
-		if err == nil {
-			if old != input {
-				return ErrRoomCommandConflict
-			}
-			state, err := tx.HMGet(ctx, key, "operation_id", "state").Result()
-			if err != nil {
-				return err
-			}
-			if stringValue(state, 0) == commandID && stringValue(state, 1) == "failed" {
-				if open {
-					return ErrRoomStartFailed
-				}
-				return errors.New("房间进程未关闭")
-			}
-			duplicate = true
-			return nil
-		}
-		if !errors.Is(err, redis.Nil) {
-			return err
-		}
-		r, err := tx.HGetAll(ctx, key).Result()
-		if err != nil {
-			return err
-		}
-		if r["generation"] != generation {
-			return ErrRoomGenerationConflict
-		}
-		if !open && (r["phase"] == phaseSettling || r["window_id"] != "" && r["boss_id"] != r["settled_boss"]) {
-			return ErrBattleLocked
-		}
-		if open && r["desired"] != "1" && (r["state"] == "draining" || r["state"] == "failed") {
-			return ErrRoomGenerationConflict
-		}
-		state := "draining"
-		if open {
-			state = "starting"
-		}
-		_, err = tx.TxPipelined(ctx, func(p redis.Pipeliner) error {
-			if r["desired"] != boolToRedis(open) {
-				p.HIncrBy(ctx, key, "generation", 1)
-			}
-			p.HSet(ctx, key, "desired", boolToRedis(open), "state", state, "operation_id", commandID)
-			p.HDel(ctx, key, "error")
-			p.Set(ctx, receipt, input, 0)
-			return nil
-		})
+	state, err := setDesiredScript.Run(ctx, s.client, []string{key, receipt}, boolToRedis(open), generation, commandID, input).Text()
+	if err != nil {
 		return err
-	}, key, receipt)
-	if errors.Is(err, redis.TxFailedErr) {
-		return ErrRoomGenerationConflict
 	}
-	if err != nil || duplicate {
-		return err
+	switch state {
+	case "duplicate":
+		return nil
+	case "locked":
+		return ErrBattleLocked
+	case "conflict":
+		return ErrRoomCommandConflict
+	case "failed":
+		if open {
+			return ErrRoomStartFailed
+		}
+		return errors.New("房间进程未关闭")
+	case "accepted":
+	default:
+		return ErrRoomGenerationConflict
 	}
 	if !open {
 		return s.drainRoom(ctx, roomID)

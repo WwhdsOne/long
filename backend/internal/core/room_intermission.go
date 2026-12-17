@@ -204,10 +204,7 @@ func (s *Store) TickRoomSessions(ctx context.Context, notify ...func(StateChange
 			if publish == nil {
 				continue
 			}
-			for _, nickname := range released {
-				publish(StateChange{Type: StateChangeBossChanged, Nickname: nickname, RoomID: hallRoomID})
-			}
-			if changed {
+			if changed || len(released) > 0 {
 				publish(StateChange{Type: StateChangeBossChanged, RoomID: room, BroadcastUserAll: true})
 			}
 		}

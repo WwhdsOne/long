@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/redis/go-redis/v9"
@@ -71,6 +72,12 @@ func (s *Store) execBattleWrite(ctx context.Context, nickname string, pipe redis
 			}
 			for _, id := range equipped {
 				if slices.Contains(salvage, id) {
+					return ErrBattleLocked
+				}
+			}
+			// 分解方案生成后可能已换装并进房。旧方案里的卸装命令不能删除新装备。
+			for _, command := range pipe.Cmds() {
+				if command.Name() == "hdel" {
 					return ErrBattleLocked
 				}
 			}
@@ -162,6 +169,38 @@ func (s *Store) enterBattleRoom(ctx context.Context, nickname, roomID string) (R
 		CooldownUntil: until, CooldownRemainingSeconds: list.SwitchCooldownRemainingSeconds, Rooms: list.Rooms}, nil
 }
 
+// 检查实际身份、代次、租约和场次，续租只修改到期时间，不能让正在排队的合法玩家误判为已入房。
+var admitMemberScript = redis.NewScript(`
+local room,nick,sid,version,generation,phase,boss,status,revision,epoch,instance=unpack(ARGV,1,11)
+local control=redis.call('HMGET',KEYS[1],'desired','generation','phase','boss_id','epoch','instance','lease_until','deadline_at','window_id')
+if control[1]~='1' or control[2]~=generation or control[3]~=phase or (phase~='idle' and control[4]~=boss) or
+   (control[5] or '')~=epoch or (control[6] or '')~=instance then return 'stale' end
+if epoch~='' then
+ local clock=redis.call('TIME')
+ if tonumber(control[7] or 0)<=clock[1]*1000+math.floor(clock[2]/1000) then return 'stale' end
+end
+local current=redis.call('HMGET',KEYS[2],'id','status')
+if current[1]~=boss or current[2]~=status then return 'stale' end
+if phase=='intermission' then
+ if status~='defeated' or control[9]~=ARGV[17] or redis.call('HGET',KEYS[8],'enabled')~='1' then return 'stale' end
+ if tonumber(control[8] or 0)<=tonumber(ARGV[12]) then return 'expired' end
+elseif status~='active' then return 'stale' end
+local active=redis.call('HMGET',KEYS[3],'id','room_id','generation')
+local member=redis.call('HGET',KEYS[4],nick)
+if active[1] and active[2]==room and active[3]==generation and member==active[1] then
+ if active[1]==sid then return 'joined' end
+ return 'duplicate'
+end
+if member or redis.call('EXISTS',KEYS[3])~=0 then return 'locked' end
+if (redis.call('GET',KEYS[5]) or '')~=revision then return 'revision' end
+if tonumber(redis.call('GET',KEYS[6]) or 0)>tonumber(ARGV[13]) then return 'cooldown' end
+redis.call('HSET',KEYS[3],'id',sid,'version',version,'room_id',room,'generation',generation,'stats',ARGV[16])
+redis.call('HSET',KEYS[4],nick,sid)
+if phase=='idle' then redis.call('HSET',KEYS[1],'phase','fighting','boss_id',boss) end
+redis.call('SET',KEYS[7],room)
+if tonumber(ARGV[14])>0 then redis.call('SET',KEYS[6],ARGV[15],'PX',ARGV[14]) end
+return 'joined'`)
+
 func (s *Store) admitRoomMember(ctx context.Context, nickname, room string) error {
 	defer s.lockRoom(room)()
 	key := s.roomControlKey(room)
@@ -176,6 +215,17 @@ func (s *Store) admitRoomMember(ctx context.Context, nickname, room string) erro
 	if phase != phaseFighting && phase != phaseIdle && phase != phaseIntermission {
 		return ErrRoomNotJoinable
 	}
+	session := s.roomSessionKey(nickname)
+	active, err := s.client.HGet(ctx, session, "room_id").Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return err
+	}
+	if active == room {
+		return nil
+	}
+	if active != "" {
+		return ErrBattleLocked
+	}
 	if remaining, err := s.roomSwitchCooldownRemaining(ctx, nickname); err != nil {
 		return err
 	} else if remaining > 0 {
@@ -187,6 +237,13 @@ func (s *Store) admitRoomMember(ctx context.Context, nickname, room string) erro
 	}
 	if phase == phaseIntermission {
 		if boss == nil || control["boss_id"] != boss.ID || int64FromString(control["deadline_at"]) <= s.now().UnixMilli() {
+			return ErrRoomNotJoinable
+		}
+		enabled, err := s.bossCycleEnabledForRoom(ctx, room)
+		if err != nil {
+			return err
+		}
+		if !enabled {
 			return ErrRoomNotJoinable
 		}
 	} else if boss == nil || boss.Status != bossStatusActive {
@@ -217,30 +274,13 @@ func (s *Store) admitRoomMember(ctx context.Context, nickname, room string) erro
 	if err != nil {
 		return err
 	}
-	session := s.roomSessionKey(nickname)
-	cooldown := s.playerRoomCooldownKey(nickname)
-	var frozen cachedRoomStats
-	err = s.client.Watch(ctx, func(tx *redis.Tx) error {
-		exists, err := tx.Exists(ctx, session).Result()
-		if err != nil {
+	revision := s.roomRevisionKey(nickname)
+	keys := []string{key, s.bossCurrentKeyForRoom(room), session, s.roomMembersKey(room), revision,
+		s.playerRoomCooldownKey(nickname), s.playerRoomKey(nickname), s.bossCycleKeyForRoom(room)}
+	for range 4 {
+		before, err := s.client.Get(ctx, revision).Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
 			return err
-		}
-		if exists != 0 {
-			return ErrBattleLocked
-		}
-		fresh, err := tx.HGetAll(ctx, key).Result()
-		if err != nil {
-			return err
-		}
-		if fresh["desired"] != "1" || fresh["generation"] != control["generation"] || fresh["phase"] != phase {
-			return ErrRoomNotJoinable
-		}
-		bossID, err := tx.HGet(ctx, s.bossCurrentKeyForRoom(room), "id").Result()
-		if err != nil {
-			return err
-		}
-		if bossID != boss.ID {
-			return ErrRoomNotJoinable
 		}
 		loadout, _, err := s.loadoutForNickname(ctx, nickname)
 		if err != nil {
@@ -256,35 +296,42 @@ func (s *Store) admitRoomMember(ctx context.Context, nickname, room string) erro
 		if err != nil {
 			return err
 		}
-		frozen = cachedRoomStats{nickname: nickname, stats: stats, talents: talents}
-		now := s.now()
-		if phase == phaseIntermission && int64FromString(fresh["deadline_at"]) <= now.UnixMilli() {
-			return ErrRoomWindowClosed
-		}
 		if !s.roomLifecycle.Ready(ctx, room) {
 			return ErrRoomNotJoinable
 		}
-		_, err = tx.TxPipelined(ctx, func(p redis.Pipeliner) error {
-			p.HSet(ctx, session, "id", sid, "version", version, "room_id", room, "generation", control["generation"], "stats", raw)
-			p.HSet(ctx, s.roomMembersKey(room), nickname, sid)
-			if phase == phaseIdle {
-				p.HSet(ctx, key, "phase", phaseFighting, "boss_id", boss.ID)
-			}
-			p.Set(ctx, s.playerRoomKey(nickname), room, 0)
-			if delay := s.roomConfig.SwitchCooldown; delay > 0 {
-				p.Set(ctx, cooldown, now.Add(delay).Unix(), delay)
-			}
+		if owner, ok := s.roomLifecycle.(interface {
+			RoomEpoch(context.Context, string) uint64
+		}); ok &&
+			strconv.FormatUint(owner.RoomEpoch(ctx, room), 10) != control["epoch"] {
+			return ErrRoomNotJoinable
+		}
+		now, delay := s.now(), s.roomConfig.SwitchCooldown
+		result, err := admitMemberScript.Run(ctx, s.client, keys, room, nickname, sid, version,
+			control["generation"], phase, boss.ID, boss.Status, before, control["epoch"], control["instance"],
+			now.UnixMilli(), now.Unix(), delay.Milliseconds(), now.Add(delay).Unix(), raw, control["window_id"]).Text()
+		if err != nil {
+			return err
+		}
+		switch result {
+		case "joined":
+			s.frozenStats.Store(sid, cachedRoomStats{nickname: nickname, stats: stats, talents: talents})
 			return nil
-		})
-		return err
-	}, session, key, s.roomRevisionKey(nickname), s.bossCurrentKeyForRoom(room), cooldown)
-	if errors.Is(err, redis.TxFailedErr) {
-		return ErrBattleLocked
+		case "duplicate":
+			return nil
+		case "revision":
+			// 换装先提交，旧快照必须作废，重新读取新版本后才能入房。
+			continue
+		case "locked":
+			return ErrBattleLocked
+		case "expired":
+			return ErrRoomWindowClosed
+		case "cooldown":
+			return ErrRoomSwitchCooldown
+		default:
+			return ErrRoomNotJoinable
+		}
 	}
-	if err == nil {
-		s.frozenStats.Store(sid, frozen)
-	}
-	return err
+	return ErrBattleLocked
 }
 
 // ValidateRoomAttack 在房间串行区内执行，提交时需再次校验会话和场次。
