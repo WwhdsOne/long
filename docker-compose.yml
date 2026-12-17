@@ -47,7 +47,8 @@ services:
     security_opt: [no-new-privileges:true]
     mem_limit: 32m
     memswap_limit: 32m
-    pids_limit: 8
+    # 除 Nginx 主从进程外，预留部署检查所需的容器运行时线程。
+    pids_limit: 16
     ulimits:
       nofile:
         soft: 8192
