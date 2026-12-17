@@ -59,17 +59,14 @@ func (d *Dispatcher) HandleChange(ctx context.Context, change core.StateChange) 
 	}
 
 	includeProfile := shouldBroadcastUserProfile(change.Type)
-	userStates, err := d.cache.RefreshUsers(ctx, targetNicknames, includeProfile)
-	if err != nil {
-		return err
-	}
+	userStates, firstErr := d.cache.RefreshUsers(ctx, targetNicknames, includeProfile)
 	for nickname, userState := range userStates {
-		if err := d.hub.BroadcastUser(nickname, userState, includeProfile); err != nil {
-			return err
+		if err := d.hub.BroadcastUser(nickname, userState, includeProfile); err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
 
-	return nil
+	return firstErr
 }
 
 func (d *Dispatcher) schedulePublicFlush(change core.StateChange) {

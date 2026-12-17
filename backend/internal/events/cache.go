@@ -141,12 +141,16 @@ func (c *Cache) refreshUser(ctx context.Context, nickname string, includeProfile
 	return c.reader.GetUserState(ctx, normalizedNickname)
 }
 
-// RefreshUsers 批量刷新多个昵称的个人态。
+// RefreshUsers 返回成功读取的个人态和首个错误，单人故障不能取消其他人的奖励通知。
 func (c *Cache) RefreshUsers(ctx context.Context, nicknames []string, includeProfile bool) (map[string]core.UserState, error) {
 	refreshed := make(map[string]core.UserState, len(nicknames))
 	seen := make(map[string]struct{}, len(nicknames))
+	var firstErr error
 
 	for _, nickname := range nicknames {
+		if ctx.Err() != nil {
+			return refreshed, ctx.Err()
+		}
 		normalizedNickname := strings.TrimSpace(nickname)
 		if normalizedNickname == "" {
 			continue
@@ -158,12 +162,15 @@ func (c *Cache) RefreshUsers(ctx context.Context, nicknames []string, includePro
 
 		userState, err := c.refreshUser(ctx, normalizedNickname, includeProfile)
 		if err != nil {
-			return nil, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		refreshed[normalizedNickname] = userState
 	}
 
-	return refreshed, nil
+	return refreshed, firstErr
 }
 
 // GetState 返回公共快照与个人态组合后的完整状态。
