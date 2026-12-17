@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"strings"
 	"time"
@@ -20,16 +19,21 @@ type RoomChoice struct {
 	Choice            string `json:"choice"`
 }
 
-// 与发奖在同一个 MULTI 内固定窗口。重复通知、旧场次和已关闭房间都不重新起算。
+// 兼容短暂处于 settling 的旧受理路径。正式攻击脚本已原子保存窗口与截止时间。
 const roomSettlementLua = `
 if redis.call('HGET',KEYS[1],'desired')~='1' or
    redis.call('HGET',KEYS[1],'boss_id')~=ARGV[1] or
-   redis.call('HGET',KEYS[2],'id')~=ARGV[1] then return 0 end
+   redis.call('HGET',KEYS[2],'id')~=ARGV[1] or
+   redis.call('HGET',KEYS[2],'status')~='defeated' then return 0 end
 local phase=redis.call('HGET',KEYS[1],'phase')
 if phase=='fighting' or phase=='settling' then
- redis.call('HSET',KEYS[1],'phase','intermission','window_id',ARGV[2],
-            'started_at',ARGV[3],'deadline_at',ARGV[4],'settled_boss',ARGV[1])
+ redis.call('HSET',KEYS[1],'phase','intermission','window_id',ARGV[1])
+ redis.call('HSETNX',KEYS[1],'started_at',ARGV[2])
+ redis.call('HSETNX',KEYS[1],'deadline_at',ARGV[3])
+elseif phase~='intermission' and phase~='awaiting_settlement' then
+ return 0
 end
+if ARGV[4]=='1' then redis.call('HSET',KEYS[1],'settled_boss',ARGV[1]) end
 return 1`
 
 func (s *Store) MarkRoomSettled(ctx context.Context, pipe redis.Pipeliner, boss *Boss) {
@@ -38,7 +42,7 @@ func (s *Store) MarkRoomSettled(ctx context.Context, pipe redis.Pipeliner, boss 
 	}
 	now := s.now()
 	pipe.Eval(ctx, roomSettlementLua, []string{s.roomControlKey(boss.RoomID), s.bossCurrentKeyForRoom(boss.RoomID)},
-		boss.ID, rand.Text(), now.UnixMilli(), now.Add(roomChoicePeriod).UnixMilli())
+		boss.ID, now.UnixMilli(), now.Add(roomChoicePeriod).UnixMilli(), "1")
 }
 
 // 已由发奖事务写入的窗口不会被重开。调用方已持有房间锁。
@@ -46,10 +50,12 @@ func (s *Store) BeginRoomIntermission(ctx context.Context, boss *Boss) error {
 	if s.roomLifecycle == nil || boss == nil {
 		return nil
 	}
-	pipe := s.client.TxPipeline()
-	s.MarkRoomSettled(ctx, pipe, boss)
-	_, err := pipe.Exec(ctx)
-	return err
+	start := s.now()
+	if boss.DefeatedAt > 0 {
+		start = time.Unix(boss.DefeatedAt, 0)
+	}
+	return s.client.Eval(ctx, roomSettlementLua, []string{s.roomControlKey(boss.RoomID), s.bossCurrentKeyForRoom(boss.RoomID)},
+		boss.ID, start.UnixMilli(), start.Add(roomChoicePeriod).UnixMilli(), "0").Err()
 }
 
 const roomChoiceLua = `
@@ -68,6 +74,7 @@ elseif state[2]~='awaiting_settlement' or ARGV[5]~='exit' or session[4]~=ARGV[4]
  return 0
 end
 if ARGV[5]=='continue' then
+ if redis.call('HGET',KEYS[6],'enabled')~='1' then return 0 end
  redis.call('HSET',KEYS[1],'choice_window',ARGV[4])
 else
  redis.call('DEL',KEYS[1])
@@ -83,7 +90,7 @@ func (s *Store) ChooseRoom(ctx context.Context, nickname string, choice RoomChoi
 	if err != nil {
 		return empty, err
 	}
-	if s.roomLifecycle == nil || !roomCommandValid(choice.CommandID) || !roomCommandValid(choice.WindowID) ||
+	if s.roomLifecycle == nil || !roomCommandValid(choice.CommandID) || !validBossInstanceID(choice.WindowID) ||
 		!roomCommandValid(choice.SessionID) || !roomCommandValid(choice.MembershipVersion) ||
 		(choice.Choice != "continue" && choice.Choice != "exit") {
 		return empty, ErrRoomCommandConflict
@@ -109,7 +116,7 @@ func (s *Store) ChooseRoom(ctx context.Context, nickname string, choice RoomChoi
 	}
 	defer s.lockRoom(room)()
 	result, err := s.client.Eval(ctx, roomChoiceLua, []string{s.roomSessionKey(nickname), s.roomControlKey(room),
-		s.roomMembersKey(room), s.playerRoomKey(nickname), receipt}, nickname, choice.SessionID, choice.MembershipVersion,
+		s.roomMembersKey(room), s.playerRoomKey(nickname), receipt, s.bossCycleKeyForRoom(room)}, nickname, choice.SessionID, choice.MembershipVersion,
 		choice.WindowID, choice.Choice, s.now().UnixMilli(), input).Int()
 	if err != nil {
 		return empty, err
@@ -173,17 +180,20 @@ func (s *Store) TickRoomSessions(ctx context.Context, notify ...func(StateChange
 	}
 	ids := s.configuredRoomIDs()
 	pipe := s.client.Pipeline()
-	times := make([]*redis.StringCmd, len(ids))
+	times := make([]*redis.SliceCmd, len(ids))
 	for i, room := range ids {
-		times[i] = pipe.HGet(ctx, s.roomControlKey(room), "deadline_at")
+		times[i] = pipe.HMGet(ctx, s.roomControlKey(room), "deadline_at", "phase", "settled_boss", "boss_id")
 	}
 	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		return err
 	}
 	var problems []error
 	for i, room := range ids {
-		deadline := int64FromString(times[i].Val())
-		if deadline == 0 || deadline > s.now().UnixMilli() {
+		fields := times[i].Val()
+		deadline := int64Value(fields, 0)
+		phase := stringValue(fields, 1)
+		pending := phase == phaseSettling || (phase == phaseIntermission || phase == phaseAwaiting) && stringValue(fields, 2) != stringValue(fields, 3)
+		if !pending && (deadline == 0 || deadline > s.now().UnixMilli()) {
 			continue
 		}
 		released, changed, err := s.advanceIntermission(ctx, room)
@@ -212,9 +222,32 @@ func (s *Store) advanceIntermission(ctx context.Context, room string) ([]string,
 	if err != nil {
 		return nil, false, err
 	}
-	if r["desired"] != "1" || (r["phase"] != phaseIntermission && r["phase"] != phaseAwaiting) ||
-		r["window_id"] == "" || int64FromString(r["deadline_at"]) > s.now().UnixMilli() {
+	if r["desired"] != "1" || (r["phase"] != phaseIntermission && r["phase"] != phaseAwaiting && r["phase"] != phaseSettling) {
 		return nil, false, nil
+	}
+	if r["phase"] == phaseSettling {
+		boss, err := s.currentBossForRoom(ctx, room)
+		if err != nil || boss == nil || boss.ID != r["boss_id"] || boss.Status != bossStatusDefeated {
+			return nil, false, errors.Join(ErrRoomNotJoinable, err)
+		}
+		if err := s.BeginRoomIntermission(ctx, boss); err != nil {
+			return nil, false, err
+		}
+		r, err = s.client.HGetAll(ctx, key).Result()
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if r["window_id"] == "" || int64FromString(r["deadline_at"]) == 0 {
+		return nil, false, ErrRoomWindowClosed
+	}
+	// 先按持久化名单处理到期清退。奖励库暂不可用时不能阻塞未继续玩家离房。
+	if int64FromString(r["deadline_at"]) > s.now().UnixMilli() {
+		if r["settled_boss"] == r["boss_id"] {
+			return nil, false, nil
+		}
+		err := s.recoverRoomSettlement(ctx, room, r["boss_id"])
+		return nil, err == nil, err
 	}
 	cycle, err := s.bossCycleEnabledForRoom(ctx, room)
 	if err != nil {
@@ -239,7 +272,10 @@ func (s *Store) advanceIntermission(ctx context.Context, room string) ([]string,
 		}
 	}
 	if r["settled_boss"] != r["boss_id"] {
-		return released, changed, nil
+		if err = s.recoverRoomSettlement(ctx, room, r["boss_id"]); err != nil {
+			return released, changed, err
+		}
+		changed = true
 	}
 	phase, id := phaseIdle, r["boss_id"]
 	if count > 0 {

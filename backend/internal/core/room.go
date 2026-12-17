@@ -232,6 +232,11 @@ func (s *Store) ResolvePlayerRoom(ctx context.Context, nickname string) (string,
 }
 
 func (s *Store) ListRooms(ctx context.Context, nickname string) (RoomList, error) {
+	if s.roomLifecycle != nil {
+		if err := s.initRoomRegistry(ctx); err != nil {
+			return RoomList{}, err
+		}
+	}
 	view, err := s.GetRoomSession(ctx, nickname)
 	if err != nil {
 		return RoomList{}, err

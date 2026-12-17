@@ -29,6 +29,7 @@ type RoomSession struct {
 	StartedAt         int64  `json:"startedAt,omitempty"`
 	DeadlineAt        int64  `json:"deadlineAt,omitempty"`
 	Choice            string `json:"choice"`
+	SettlementPending bool   `json:"settlementPending"`
 }
 
 type RoomSessionView struct {
@@ -112,13 +113,18 @@ func (s *Store) GetRoomSession(ctx context.Context, nickname string) (RoomSessio
 	if err != nil {
 		return view, err
 	}
-	if control["generation"] != stringValue(values, 3) || control["desired"] != "1" {
-		return view, nil
-	}
 	view.CurrentRoomID = room
 	view.Session = &RoomSession{SessionID: stringValue(values, 0), RoomID: room, MembershipVersion: stringValue(values, 2),
 		BossID: control["boss_id"], Phase: control["phase"], WindowID: control["window_id"],
 		StartedAt: int64FromString(control["started_at"]), DeadlineAt: int64FromString(control["deadline_at"])}
+	if control["generation"] != stringValue(values, 3) || control["desired"] != "1" {
+		// 仍有写入屏障时不能对玩家虚报已安全离房。
+		view.Session.Phase = phaseSettling
+		view.Session.WindowID = ""
+		view.Session.DeadlineAt = 0
+		return view, nil
+	}
+	view.Session.SettlementPending = control["phase"] == phaseSettling || view.Session.WindowID != "" && control["settled_boss"] != view.Session.BossID
 	if view.Session.WindowID != "" && stringValue(values, 4) == view.Session.WindowID {
 		view.Session.Choice = "continue"
 	}

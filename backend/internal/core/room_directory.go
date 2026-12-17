@@ -82,6 +82,9 @@ func (s *Store) initRoomRegistry(ctx context.Context) error {
 			pipe.HSetNX(ctx, key, "phase", phaseIdle)
 			if boss != nil {
 				pipe.HSetNX(ctx, key, "boss_id", boss.ID)
+				pipe.HSetNX(ctx, s.bossInstanceDirectory(), boss.ID, room)
+				pipe.HSetNX(ctx, s.bossCurrentKeyForRoom(room), "settlement_seed", newSettlementSeed())
+				pipe.HSetNX(ctx, s.bossCurrentKeyForRoom(room), "settlement_version", roomRewardVersion)
 			}
 		}
 		pipe.SetNX(ctx, s.roomCountKey(), count, 0)
@@ -115,7 +118,7 @@ func (s *Store) OpenRoomIDs(ctx context.Context) ([]string, error) {
 		case "1":
 			open = append(open, room)
 		case "0":
-			if record["state"] == "draining" || record["state"] == "failed" {
+			if s.roomLifecycle != nil && (record["state"] == "draining" || record["state"] == "failed") {
 				if err := s.resumeRoomClose(ctx, room); err != nil {
 					return nil, err
 				}
@@ -240,6 +243,16 @@ func (s *Store) SetRoomDesiredState(ctx context.Context, roomID string, open boo
 			if old != input {
 				return ErrRoomCommandConflict
 			}
+			state, err := tx.HMGet(ctx, key, "operation_id", "state").Result()
+			if err != nil {
+				return err
+			}
+			if stringValue(state, 0) == commandID && stringValue(state, 1) == "failed" {
+				if open {
+					return ErrRoomStartFailed
+				}
+				return errors.New("房间进程未关闭")
+			}
 			duplicate = true
 			return nil
 		}
@@ -252,6 +265,9 @@ func (s *Store) SetRoomDesiredState(ctx context.Context, roomID string, open boo
 		}
 		if r["generation"] != generation {
 			return ErrRoomGenerationConflict
+		}
+		if !open && (r["phase"] == phaseSettling || r["window_id"] != "" && r["boss_id"] != r["settled_boss"]) {
+			return ErrBattleLocked
 		}
 		if open && r["desired"] != "1" && (r["state"] == "draining" || r["state"] == "failed") {
 			return ErrRoomGenerationConflict
@@ -310,7 +326,7 @@ func (s *Store) drainRoom(ctx context.Context, room string) error {
 	}
 	pipe := s.client.TxPipeline()
 	pipe.HSet(ctx, key, "phase", phaseIdle, "state", "closed", "closed_at", s.now().UnixMilli())
-	pipe.HDel(ctx, key, "error", "window_id", "started_at", "deadline_at")
+	pipe.HDel(ctx, key, "error", "window_id", "started_at", "deadline_at", "settled_boss")
 	_, err := pipe.Exec(ctx)
 	return err
 }
@@ -319,11 +335,13 @@ func (s *Store) EnsureRoomIdle(ctx context.Context, roomID string) error {
 	if s.roomLifecycle == nil {
 		return nil
 	}
-	count, err := s.client.HLen(ctx, s.roomMembersKey(roomID)).Result()
-	if err != nil {
+	pipe := s.client.Pipeline()
+	count := pipe.HLen(ctx, s.roomMembersKey(roomID))
+	phase := pipe.HGet(ctx, s.roomControlKey(roomID), "phase")
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		return err
 	}
-	if count > 0 {
+	if count.Val() > 0 || phase.Val() != "" && phase.Val() != phaseIdle {
 		return ErrBattleLocked
 	}
 	return nil

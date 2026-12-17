@@ -1905,9 +1905,82 @@ func (s *Store) applyBossPartDamage(ctx context.Context, boss *Boss, nickname st
 	if !part.Alive || part.CurrentHP <= 0 {
 		return result, ErrBossPartAlreadyDead
 	}
+	nowTime := s.now()
+	compiledTalents, _ := s.compiledTalentSetForNickname(ctx, nickname)
+	if compiledTalents == nil {
+		compiledTalents = compileTalentSet(nil)
+	}
+
+	combatState, _ := s.GetTalentCombatState(ctx, nickname, boss.ID)
+	if combatState == nil {
+		combatState = NewTalentCombatState()
+	}
+
+	result, allDead := s.calculateBossPartDamage(ctx, boss, nickname, critical, result, targetIdx, comboCount, combatStats, compiledTalents, combatState, nowTime)
+	totalDamage := result.BossDamage
+	if allDead {
+		boss.Status = bossStatusDefeated
+		boss.DefeatedAt = s.now().Unix()
+	}
+
+	partsRaw, marshalErr := encodeBossParts(boss.Parts)
+	if marshalErr != nil {
+		return result, nil
+	}
+
+	bossValues := map[string]any{
+		"parts":      partsRaw,
+		"current_hp": strconv.FormatInt(boss.CurrentHP, 10),
+		"status":     boss.Status,
+	}
+	if boss.DefeatedAt != 0 {
+		bossValues["defeated_at"] = strconv.FormatInt(boss.DefeatedAt, 10)
+	}
+	combatStateRaw, marshalCombatStateErr := encodeTalentCombatState(combatState)
+	if marshalCombatStateErr != nil {
+		return result, nil
+	}
+
+	pipe := s.client.TxPipeline()
+	pipe.HSet(ctx, s.bossCurrentKeyForRoom(boss.RoomID), bossValues)
+	if totalDamage > 0 {
+		pipe.ZIncrBy(ctx, s.bossDamageKey(boss.ID), float64(totalDamage), nickname)
+	}
+	pipe.HSet(ctx, s.talentCombatStateKey(nickname, boss.ID), "state", combatStateRaw)
+	pipe.SAdd(ctx, s.talentCombatStateIndexKey(boss.ID), nickname)
+	if _, execErr := pipe.Exec(ctx); execErr != nil {
+		return result, nil
+	}
+
+	if totalDamage > 0 {
+		if myBossDamage, summaryErr := s.client.ZScore(ctx, s.bossDamageKey(boss.ID), nickname).Result(); summaryErr == nil {
+			result.MyBossDamage = int64(math.Round(myBossDamage))
+		}
+		if bossLeaderboardCount, summaryErr := s.client.ZCard(ctx, s.bossDamageKey(boss.ID)).Result(); summaryErr == nil {
+			result.BossLeaderboardCount = int(bossLeaderboardCount)
+		}
+	}
+
+	result.Boss = boss
+
+	if allDead {
+		result.BroadcastUserAll = true
+		nextBoss, finalizeErr := s.finalizeBossKill(ctx, boss)
+		if finalizeErr != nil {
+			return result, nil
+		}
+		result.Boss = nextBoss
+	}
+
+	return result, nil
+}
+
+// calculateBossPartDamage 仅做内存计算，便于用相同时间和随机序列与房间进程逐项对照。
+// 调用方负责校验目标、提供独立的可写快照，并在计算结束后处理持久化和击杀结算。
+func (s *Store) calculateBossPartDamage(ctx context.Context, boss *Boss, nickname string, critical bool, result ClickResult, targetIdx int, comboCount int64, combatStats CombatStats, compiledTalents *CompiledTalentSet, combatState *TalentCombatState, nowTime time.Time) (ClickResult, bool) {
+	part := &boss.Parts[targetIdx]
 	magicOnly := part.DamageAffinity == PartDamageAffinityMagicOnly
 
-	nowTime := s.now()
 	now := nowTime.Unix()
 	nowMs := nowTime.UnixMilli()
 
@@ -1918,15 +1991,6 @@ func (s *Store) applyBossPartDamage(ctx context.Context, boss *Boss, nickname st
 		}
 	}
 
-	compiledTalents, _ := s.compiledTalentSetForNickname(ctx, nickname)
-	if compiledTalents == nil {
-		compiledTalents = compileTalentSet(nil)
-	}
-
-	combatState, _ := s.GetTalentCombatState(ctx, nickname, boss.ID)
-	if combatState == nil {
-		combatState = NewTalentCombatState()
-	}
 	if combatState.SilverStormActive {
 		if combatState.SilverStormEndsAt > 0 && now >= combatState.SilverStormEndsAt {
 			combatState.SilverStormActive = false
@@ -2143,61 +2207,7 @@ func (s *Store) applyBossPartDamage(ctx context.Context, boss *Boss, nickname st
 		}
 	}
 
-	if allDead {
-		boss.Status = bossStatusDefeated
-		boss.DefeatedAt = s.now().Unix()
-	}
-
-	partsRaw, marshalErr := encodeBossParts(boss.Parts)
-	if marshalErr != nil {
-		return result, nil
-	}
-
-	bossValues := map[string]any{
-		"parts":      partsRaw,
-		"current_hp": strconv.FormatInt(boss.CurrentHP, 10),
-		"status":     boss.Status,
-	}
-	if boss.DefeatedAt != 0 {
-		bossValues["defeated_at"] = strconv.FormatInt(boss.DefeatedAt, 10)
-	}
-	combatStateRaw, marshalCombatStateErr := encodeTalentCombatState(combatState)
-	if marshalCombatStateErr != nil {
-		return result, nil
-	}
-
-	pipe := s.client.TxPipeline()
-	pipe.HSet(ctx, s.bossCurrentKeyForRoom(boss.RoomID), bossValues)
-	if totalDamage > 0 {
-		pipe.ZIncrBy(ctx, s.bossDamageKey(boss.ID), float64(totalDamage), nickname)
-	}
-	pipe.HSet(ctx, s.talentCombatStateKey(nickname, boss.ID), "state", combatStateRaw)
-	pipe.SAdd(ctx, s.talentCombatStateIndexKey(boss.ID), nickname)
-	if _, execErr := pipe.Exec(ctx); execErr != nil {
-		return result, nil
-	}
-
-	if totalDamage > 0 {
-		if myBossDamage, summaryErr := s.client.ZScore(ctx, s.bossDamageKey(boss.ID), nickname).Result(); summaryErr == nil {
-			result.MyBossDamage = int64(math.Round(myBossDamage))
-		}
-		if bossLeaderboardCount, summaryErr := s.client.ZCard(ctx, s.bossDamageKey(boss.ID)).Result(); summaryErr == nil {
-			result.BossLeaderboardCount = int(bossLeaderboardCount)
-		}
-	}
-
-	result.Boss = boss
-
-	if allDead {
-		result.BroadcastUserAll = true
-		nextBoss, finalizeErr := s.finalizeBossKill(ctx, boss)
-		if finalizeErr != nil {
-			return result, nil
-		}
-		result.Boss = nextBoss
-	}
-
-	return result, nil
+	return result, allDead
 }
 
 func applyTalentBleedTicks(boss *Boss, combatState *TalentCombatState, nowMs int64) (int64, []TalentTriggerEvent, []BossPartStateDelta, bool) {
@@ -2577,131 +2587,6 @@ func resolveBossDamageType(input resolveBossDamageTypeInput) string {
 	return "normal"
 }
 
-func (s *Store) finalizeBossKill(ctx context.Context, boss *Boss) (*Boss, error) {
-	if boss == nil || strings.TrimSpace(boss.ID) == "" {
-		return nil, nil
-	}
-	bossID := strings.TrimSpace(boss.ID)
-	bossName := strings.TrimSpace(boss.Name)
-
-	acquired, err := s.client.SetNX(ctx, s.bossRewardLockKey(bossID), "1", 0).Result()
-	if err != nil {
-		return nil, err
-	}
-	if !acquired {
-		current, currentErr := s.currentBossForRoom(ctx, boss.RoomID)
-		return current, currentErr
-	}
-
-	lootEntries, err := s.loadBossLoot(ctx, bossID)
-	if err != nil {
-		return nil, err
-	}
-	participants, err := s.client.ZRevRangeWithScores(ctx, s.bossDamageKey(bossID), 0, -1).Result()
-	if err != nil {
-		return nil, err
-	}
-
-	pipe := s.client.Pipeline()
-	pipe.Incr(ctx, s.totalBossKillsKey())
-	now := s.now().Unix()
-	minDamage := (maxInt64(1, boss.MaxHP) + 99) / 100
-	goldBase := boss.GoldOnKill
-	stoneBase := boss.StoneOnKill
-	inscriptionStoneRate := clampFloat(boss.InscriptionStoneDropRatePercent, 0, 100)
-	inscriptionStoneMin := maxInt64(0, boss.InscriptionStoneDropCountMin)
-	inscriptionStoneMax := maxInt64(inscriptionStoneMin, boss.InscriptionStoneDropCountMax)
-	talentPointBase := maxInt64(0, boss.TalentPointsOnKill)
-	qualifiedNicknames := make([]string, 0, len(participants))
-	for _, participant := range participants {
-		nickname, ok := participant.Member.(string)
-		if !ok || nickname == "" || participant.Score < float64(minDamage) {
-			continue
-		}
-		qualifiedNicknames = append(qualifiedNicknames, nickname)
-
-		goldDelta := rollResourceReward(s.roll, goldBase, 0.75, 1.25)
-		stoneDelta := rollResourceReward(s.roll, stoneBase, 0.67, 1.33)
-		if goldDelta > 0 {
-			pipe.HIncrBy(ctx, s.resourceKey(nickname), "gold", goldDelta)
-		}
-		if stoneDelta > 0 {
-			pipe.HIncrBy(ctx, s.resourceKey(nickname), "stones", stoneDelta)
-		}
-		inscriptionStoneDelta := rollInscriptionStoneReward(s.roll, inscriptionStoneRate, inscriptionStoneMin, inscriptionStoneMax)
-		if inscriptionStoneDelta > 0 {
-			pipe.HIncrBy(ctx, s.resourceKey(nickname), "inscription_stones", inscriptionStoneDelta)
-		}
-		if talentPointBase > 0 {
-			pipe.HIncrBy(ctx, s.resourceKey(nickname), "talent_points", talentPointBase)
-		}
-		pipe.HIncrBy(ctx, s.resourceKey(nickname), "boss_kills", 1)
-
-		if len(lootEntries) == 0 {
-			continue
-		}
-		rewards := make([]Reward, 0, len(lootEntries))
-		for _, reward := range s.rollLootDrops(lootEntries) {
-			instanceID, createErr := s.newEquipmentInstanceID(ctx)
-			if createErr != nil {
-				return nil, createErr
-			}
-			pipe.HSet(ctx, s.equipmentInstanceKey(instanceID), map[string]any{
-				"item_id":       reward.ItemID,
-				"enhance_level": "0",
-				"spent_stones":  "0",
-				"bound":         "0",
-				"locked":        "0",
-				"created_at":    strconv.FormatInt(now, 10),
-				"affixes":       "[]",
-			})
-			pipe.SAdd(ctx, s.playerInstancesKey(nickname), instanceID)
-			rewards = append(rewards, Reward{
-				BossID:    bossID,
-				BossName:  bossName,
-				ItemID:    reward.ItemID,
-				ItemName:  reward.ItemName,
-				GrantedAt: now,
-				ImagePath: reward.ImagePath,
-				ImageAlt:  reward.ImageAlt,
-			})
-		}
-		if len(rewards) > 0 {
-			pipe.HSet(ctx, s.lastRewardKey(nickname), rewardRecordValues(rewards))
-		}
-	}
-
-	if _, err = pipe.Exec(ctx); err != nil {
-		return nil, err
-	}
-	for _, nickname := range qualifiedNicknames {
-		if recordErr := s.recordTaskEvent(ctx, nickname, TaskEventBossKill, 1); recordErr != nil {
-			return nil, recordErr
-		}
-	}
-
-	if err := s.SaveBossToHistory(ctx, boss); err != nil {
-		return nil, err
-	}
-
-	enabled, err := s.bossCycleEnabledForRoom(ctx, boss.RoomID)
-	if err != nil {
-		return nil, err
-	}
-	if enabled {
-		nextBoss, err := s.activateNextBossFromCycleForRoom(ctx, boss.RoomID, boss.TemplateID)
-		if err != nil && !errors.Is(err, ErrBossPoolEmpty) && !errors.Is(err, ErrBossCycleQueueEmpty) {
-			return nil, err
-		}
-		if nextBoss != nil {
-			return nextBoss, nil
-		}
-	}
-
-	current, currentErr := s.currentBossForRoom(ctx, boss.RoomID)
-	return current, currentErr
-}
-
 func rollResourceReward(roller func(int) int, base int64, minMultiplier float64, maxMultiplier float64) int64 {
 	if base <= 0 {
 		return 0
@@ -2753,6 +2638,10 @@ func rollInscriptionStoneReward(roller func(int) int, ratePercent float64, minCo
 }
 
 func (s *Store) rollLootDrops(entries []BossLootEntry) []BossLootEntry {
+	return rollLootDropsWith(entries, s.roll)
+}
+
+func rollLootDropsWith(entries []BossLootEntry, roll func(int) int) []BossLootEntry {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -2763,7 +2652,7 @@ func (s *Store) rollLootDrops(entries []BossLootEntry) []BossLootEntry {
 		if threshold <= 0 {
 			continue
 		}
-		if threshold >= dropRateRollLimit || s.roll(dropRateRollLimit) < threshold {
+		if threshold >= dropRateRollLimit || roll(dropRateRollLimit) < threshold {
 			drops = append(drops, entry)
 		}
 	}

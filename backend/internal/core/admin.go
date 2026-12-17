@@ -209,11 +209,11 @@ func (s *Store) ActivateBoss(ctx context.Context, boss BossUpsert) (*Boss, error
 // ActivateBossInRoom 覆盖指定房间当前活动 Boss。
 func (s *Store) ActivateBossInRoom(ctx context.Context, roomID string, boss BossUpsert) (*Boss, error) {
 	if s.roomLifecycle != nil {
-		roomID = firstNonEmpty(boss.RoomID, roomID)
+		roomID = strings.TrimSpace(firstNonEmpty(boss.RoomID, roomID, s.defaultRoomID()))
 		if !s.isKnownRoom(roomID) {
 			return nil, ErrRoomNotFound
 		}
-		defer s.lockRoom(strings.TrimSpace(roomID))()
+		defer s.lockRoom(roomID)()
 		if err := s.EnsureRoomIdle(ctx, roomID); err != nil {
 			return nil, err
 		}
@@ -267,7 +267,7 @@ func (s *Store) DeactivateBoss(ctx context.Context) error {
 // DeactivateBossInRoom 清空指定房间当前 Boss。
 func (s *Store) DeactivateBossInRoom(ctx context.Context, roomID string) error {
 	if s.roomLifecycle != nil {
-		roomID = strings.TrimSpace(roomID)
+		roomID = firstNonEmpty(strings.TrimSpace(roomID), s.defaultRoomID())
 		if !s.isKnownRoom(roomID) {
 			return ErrRoomNotFound
 		}
@@ -306,6 +306,26 @@ func (s *Store) SetBossLoot(ctx context.Context, bossID string, loot []BossLootE
 	bossID = strings.TrimSpace(bossID)
 	if bossID == "" {
 		return nil
+	}
+	if s.roomLifecycle != nil {
+		room, err := s.client.HGet(ctx, s.bossInstanceDirectory(), bossID).Result()
+		if errors.Is(err, redis.Nil) {
+			return ErrRoomNotFound
+		}
+		if err != nil {
+			return err
+		}
+		defer s.lockRoom(room)()
+		if err := s.EnsureRoomIdle(ctx, room); err != nil {
+			return err
+		}
+		current, err := s.currentBossForRoom(ctx, room)
+		if err != nil {
+			return err
+		}
+		if current == nil || current.ID != bossID || current.Status != bossStatusActive {
+			return ErrBattleLocked
+		}
 	}
 
 	return s.setLootEntries(ctx, s.bossLootKey(bossID), loot)

@@ -159,7 +159,7 @@ func (s *Store) SetBossCycleEnabled(ctx context.Context, enabled bool) (*Boss, e
 // SetBossCycleEnabledForRoom 设置指定房间 Boss 循环开关。
 func (s *Store) SetBossCycleEnabledForRoom(ctx context.Context, roomID string, enabled bool) (*Boss, error) {
 	if s.roomLifecycle != nil {
-		roomID = strings.TrimSpace(roomID)
+		roomID = firstNonEmpty(strings.TrimSpace(roomID), s.defaultRoomID())
 		if !s.isKnownRoom(roomID) {
 			return nil, ErrRoomNotFound
 		}
@@ -243,7 +243,7 @@ func (s *Store) SetBossCycleQueue(ctx context.Context, templateIDs []string) ([]
 // SetBossCycleQueueForRoom 保存指定房间的 Boss 循环队列。
 func (s *Store) SetBossCycleQueueForRoom(ctx context.Context, roomID string, templateIDs []string) ([]string, error) {
 	if s.roomLifecycle != nil {
-		roomID = strings.TrimSpace(roomID)
+		roomID = firstNonEmpty(strings.TrimSpace(roomID), s.defaultRoomID())
 		if !s.isKnownRoom(roomID) {
 			return nil, ErrRoomNotFound
 		}
@@ -471,6 +471,13 @@ func (s *Store) setCurrentBoss(ctx context.Context, boss *Boss, loot []BossLootE
 	}
 	roomID := s.normalizeRoomID(boss.RoomID)
 	queueID := firstNonEmpty(strings.TrimSpace(boss.QueueID), s.queueIDForRoom(roomID))
+	if s.roomLifecycle != nil {
+		instance, err := s.reserveBossInstance(ctx, roomID, boss.ID)
+		if err != nil {
+			return err
+		}
+		boss.ID = instance
+	}
 	boss.RoomID = roomID
 	boss.QueueID = queueID
 
@@ -501,6 +508,10 @@ func (s *Store) setCurrentBoss(ctx context.Context, boss *Boss, loot []BossLootE
 
 	pipe := s.client.TxPipeline()
 	pipe.Del(ctx, s.bossCurrentKeyForRoom(roomID))
+	if s.roomLifecycle != nil {
+		values["settlement_seed"] = newSettlementSeed()
+		values["settlement_version"] = roomRewardVersion
+	}
 	pipe.HSet(ctx, s.bossCurrentKeyForRoom(roomID), values)
 	pipe.Del(ctx, s.bossLootKey(boss.ID))
 
