@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -13,8 +14,6 @@ import (
 
 	"github.com/bytedance/sonic"
 	"gopkg.in/yaml.v3"
-
-	"long/internal/xlog"
 )
 
 // RedisConfig holds the connection settings for the Redis instance.
@@ -201,7 +200,7 @@ type fileConfig struct {
 		TimeoutMS int    `yaml:"timeout_ms"`
 	} `yaml:"llm"`
 	Realtime struct {
-		DebounceMs int `yaml:"debounce_ms"`
+		DebounceMs *int `yaml:"debounce_ms"`
 	} `yaml:"realtime"`
 	Turnstile struct {
 		Enabled         bool   `yaml:"enabled"`
@@ -235,46 +234,61 @@ type consulKV struct {
 	Value string `json:"Value"`
 }
 
-var exitProcess = os.Exit
-
-// Load 从 Consul 加载运行时配置
+// Load 只读取一次。显式指定文件时，读取或校验失败不得回退至另一套配置。
 func Load() (Config, error) {
-	cfg, source, err := loadFromConsul()
+	if file := FilePath(); file != "" {
+		payload, err := readFilePayload(file)
+		if err != nil {
+			return Config{}, err
+		}
+		return decodeConfig(payload, true)
+	}
+	source, err := consulSourceFromEnv()
 	if err != nil {
 		return Config{}, err
 	}
-
-	go watchConsulConfig(source.addr, source.key, source.index)
-
-	return cfg, nil
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	payload, _, err := fetchConfigPayload(ctx, source.addr, source.key, "")
+	if err != nil {
+		return Config{}, err
+	}
+	return decodeConfig(payload, false)
 }
 
-// LoadTest reads configuration from Consul without starting the watcher.
-func LoadTest() (Config, error) {
-	cfg, _, err := loadFromConsul()
-	return cfg, err
-}
+// LoadTest 与命令行工具只做一次加载，不启动后台监听。
+func LoadTest() (Config, error) { return Load() }
 
 type consulSource struct {
-	addr  string
-	key   string
-	index string
+	addr string
+	key  string
 }
 
-func loadFromConsul() (Config, consulSource, error) {
-	source, err := consulSourceFromEnv()
-	if err != nil {
-		return Config{}, consulSource{}, err
-	}
-
-	payload, index, err := fetchConfigPayload(context.Background(), source.addr, source.key, "")
-	if err != nil {
-		return Config{}, consulSource{}, err
-	}
-
+func decodeConfig(payload []byte, strict bool) (Config, error) {
 	var parsed fileConfig
-	if err := yaml.Unmarshal(payload, &parsed); err != nil {
-		return Config{}, consulSource{}, fmt.Errorf("parse consul config: %w", err)
+	decoder := yaml.NewDecoder(bytes.NewReader(payload))
+	decoder.KnownFields(strict)
+	// yaml 原始错误可能包含密码或 URI，禁止透传。
+	if decoder.Decode(&parsed) != nil {
+		return Config{}, errors.New("YAML 配置无效，请检查语法、字段名和字段类型")
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return Config{}, errors.New("YAML 必须只包含一份配置")
+	}
+	if strict {
+		applySecretEnv(&parsed)
+	}
+	debounce := 50
+	if parsed.Realtime.DebounceMs != nil {
+		debounce = *parsed.Realtime.DebounceMs
+		if debounce <= 0 || int64(debounce) > int64((1<<63-1)/time.Millisecond) {
+			return Config{}, errors.New("realtime.debounce_ms 必须为有效的正毫秒数")
+		}
+	}
+	for _, rule := range parsed.AntiScript.ClickRateLimit.Rules {
+		if int64(rule.WindowMS) > int64((1<<63-1)/time.Millisecond) {
+			return Config{}, errors.New("anti_script.click_rate_limit.rules.window_ms 超出范围")
+		}
 	}
 
 	config := Config{
@@ -329,7 +343,7 @@ func loadFromConsul() (Config, consulSource, error) {
 			Timeout: time.Duration(parsed.LLM.TimeoutMS) * time.Millisecond,
 		},
 		Realtime: RealtimeConfig{
-			DebounceMs: parsed.Realtime.DebounceMs,
+			DebounceMs: debounce,
 		},
 		Turnstile: TurnstileConfig{
 			Enabled:         parsed.Turnstile.Enabled,
@@ -359,8 +373,13 @@ func loadFromConsul() (Config, consulSource, error) {
 		Archive:     ArchiveConfig{},
 		RedisPrefix: parsed.RedisPrefix,
 	}
-	if config.Realtime.DebounceMs <= 0 {
-		config.Realtime.DebounceMs = 50
+	switch config.Log.Level {
+	case "debug", "info", "warn", "error":
+	default:
+		return Config{}, errors.New("log.level 必须是 debug、info、warn 或 error")
+	}
+	if config.Log.Format != "json" && config.Log.Format != "console" {
+		return Config{}, errors.New("log.format 必须是 json 或 console")
 	}
 	if config.Turnstile.VerifyTimeoutMS <= 0 {
 		config.Turnstile.VerifyTimeoutMS = 3000
@@ -368,14 +387,10 @@ func loadFromConsul() (Config, consulSource, error) {
 	config.Room = normalizeRoomConfig(config.Room)
 
 	if err := validate(config); err != nil {
-		return Config{}, consulSource{}, fmt.Errorf("validate consul config: %w", err)
+		return Config{}, fmt.Errorf("配置校验失败 %w", err)
 	}
 
-	return config, consulSource{
-		addr:  source.addr,
-		key:   source.key,
-		index: index,
-	}, nil
+	return config, nil
 }
 
 func validate(config Config) error {
@@ -391,6 +406,10 @@ func validate(config Config) error {
 		}
 	}
 	switch {
+	case config.Port > 65535 || config.Redis.Port > 65535:
+		return errors.New("服务端口或 redis.port 超出范围")
+	case config.Redis.DB < 0 || config.Redis.PoolSize < 0 || config.Redis.MinIdleConns < 0:
+		return errors.New("请使用非负的 Redis 库号和连接池参数")
 	case config.Port <= 0:
 		return errors.New("port must be greater than 0")
 	case config.Redis.Host == "":
@@ -559,12 +578,12 @@ func fetchConfigPayload(ctx context.Context, consulAddr, configKey, index string
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
-		return nil, "", fmt.Errorf("build consul request: %w", err)
+		return nil, "", errors.New("无法解析 Consul 请求地址")
 	}
 
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return nil, "", fmt.Errorf("fetch consul config: %w", err)
+		return nil, "", errors.New("无法读取 Consul 配置")
 	}
 	defer response.Body.Close()
 
@@ -572,14 +591,17 @@ func fetchConfigPayload(ctx context.Context, consulAddr, configKey, index string
 		return nil, "", fmt.Errorf("consul returned status %d", response.StatusCode)
 	}
 
-	body, err := io.ReadAll(response.Body)
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxConfigBytes*2+1))
 	if err != nil {
-		return nil, "", fmt.Errorf("read consul response: %w", err)
+		return nil, "", errors.New("读取 Consul 响应失败")
+	}
+	if len(body) > maxConfigBytes*2 {
+		return nil, "", errors.New("无法读取过大的 Consul 配置")
 	}
 
 	var kvs []consulKV
 	if err := sonic.Unmarshal(body, &kvs); err != nil {
-		return nil, "", fmt.Errorf("decode consul response: %w", err)
+		return nil, "", errors.New("无法解析 Consul 响应")
 	}
 	if len(kvs) == 0 {
 		return nil, "", errors.New("consul response is empty")
@@ -587,28 +609,10 @@ func fetchConfigPayload(ctx context.Context, consulAddr, configKey, index string
 
 	decoded, err := base64.StdEncoding.DecodeString(kvs[0].Value)
 	if err != nil {
-		return nil, "", fmt.Errorf("decode consul config value: %w", err)
+		return nil, "", errors.New("无法解码 Consul 配置")
 	}
 
 	return decoded, response.Header.Get("X-Consul-Index"), nil
-}
-
-func watchConsulConfig(consulAddr, configKey, lastIndex string) {
-	for {
-		_, nextIndex, err := fetchConfigPayload(context.Background(), consulAddr, configKey, lastIndex)
-		if err != nil {
-			xlog.L().Error("watch consul config failed", xlog.Err(err))
-			time.Sleep(10 * time.Second)
-			continue
-		}
-
-		if nextIndex == "" || nextIndex == lastIndex {
-			continue
-		}
-
-		xlog.L().Info("consul config changed, exiting for restart")
-		exitProcess(0)
-	}
 }
 
 func normalizeRateLimitRules(rules []struct {

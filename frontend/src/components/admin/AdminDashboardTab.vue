@@ -2,6 +2,7 @@
 import {reactive, ref} from 'vue'
 
 import {EQUIPMENT_SLOTS} from '../../utils/equipmentSlots'
+import RuntimeConfigPanel from './RuntimeConfigPanel.vue'
 
 const props = defineProps({
   adminState: {type: Object, required: true},
@@ -54,6 +55,7 @@ async function submitGrant(player) {
 
 <template>
   <div class="admin-section">
+    <RuntimeConfigPanel/>
     <div class="admin-grid">
       <section class="social-card">
         <div class="social-card__head">

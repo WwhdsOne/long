@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"long/internal/admin"
+	"long/internal/config"
 	"long/internal/core"
 )
 
@@ -162,5 +164,33 @@ func TestRoomSessionAdminLifecycleHTTP(t *testing.T) {
 	requestRoom(t, handler, "PUT", path, adminCookie, closeRoom, 200, &room)
 	if room.Generation != "3" || room.Open || room.State != "closed" {
 		t.Fatal(room)
+	}
+}
+
+func TestRoomSessionAdminRuntimeConfigOnlyShowsSafeFields(t *testing.T) {
+	handler, _, _ := roomRouteHandler(t)
+	t.Setenv("LONG_CONFIG_FILE", "")
+	t.Setenv("CONSUL_ADDR", "localhost")
+	t.Setenv("CONSUL_CONFIG_KEY", "test")
+	cfg := config.Config{
+		Redis:    config.RedisConfig{Password: "masked-redis"},
+		Log:      config.LogConfig{Level: "warn"},
+		Realtime: config.RealtimeConfig{DebounceMs: 71},
+		AntiScript: config.AntiScriptConfig{ClickRateLimit: config.AntiScriptClickRateLimitConfig{
+			NicknameWhitelist: []string{"masked-nickname"},
+			Rules:             []config.RateLimitWindowConfig{{Window: 2 * time.Second, Limit: 16}},
+		}},
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	config.WatchRuntime(ctx, cfg, nil, nil)
+	path := "/api/admin/config/runtime"
+	requestRoom(t, handler, "GET", path, nil, nil, 401, nil)
+	requestRoom(t, handler, "GET", path, &http.Cookie{Name: playerSessionCookieName, Value: "player-token"}, nil, 401, nil)
+	var output json.RawMessage
+	requestRoom(t, handler, "GET", path, mustAdminLoginCookie(t, handler), nil, 200, &output)
+	body := string(output)
+	if strings.Contains(body, "masked") || !strings.Contains(body, `"windowMs":2000`) || !strings.Contains(body, `"debounceMs":71`) || !strings.Contains(body, `"logLevel":"warn"`) {
+		t.Fatal("未正确隔离敏感配置或热更新字段错误")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/cloudwego/hertz/pkg/route"
 
+	"long/internal/config"
 	"long/internal/core"
 )
 
@@ -33,6 +34,18 @@ func registerAdminRoomRoutes(router route.IRouter, options Options) {
 		}
 		return true
 	}
+	router.GET("/api/admin/config/runtime", func(_ context.Context, c *app.RequestContext) {
+		if !authorized(c) {
+			return
+		}
+		report := config.RuntimeStatus()
+		if report.State == "" {
+			writeJSON(c, consts.StatusServiceUnavailable, map[string]string{"error": "CONFIG_NOT_READY"})
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		writeJSON(c, consts.StatusOK, report)
+	})
 	respond := func(ctx context.Context, c *app.RequestContext, roomID string) {
 		if roomID != "" {
 			publishChange(ctx, options.ChangePublisher, core.StateChange{

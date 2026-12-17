@@ -16,6 +16,16 @@ type Options struct {
 }
 
 func Load(opts Options) (config.Config, error) {
+	if config.FilePath() != "" {
+		cfg, err := config.Load()
+		if err != nil {
+			return config.Config{}, err
+		}
+		if opts.NeedMongo && !cfg.Mongo.Enabled {
+			return config.Config{}, fmt.Errorf("当前工具需要在 LONG_CONFIG_FILE 中启用 MongoDB")
+		}
+		return cfg, nil
+	}
 	redisPort, err := requiredInt("REDIS_PORT")
 	if err != nil {
 		return config.Config{}, err

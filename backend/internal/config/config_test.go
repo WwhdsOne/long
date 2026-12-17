@@ -11,6 +11,7 @@ import (
 )
 
 func TestLoadTestReadsConfigFromConsul(t *testing.T) {
+	t.Setenv("LONG_CONFIG_FILE", "")
 	t.Setenv("CONSUL_CONFIG_KEY", "vote-wall/test")
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -21,10 +22,10 @@ func TestLoadTestReadsConfigFromConsul(t *testing.T) {
 		payload := base64.StdEncoding.EncodeToString([]byte(`
             port: 2333
             redis:
-              host: 47.93.83.136
+              host: 127.0.0.1
               port: 6379
               username: ""
-              password: "Wwh852456"
+              password: "test-only"
               db: 3
               pool_size: 20
               min_idle_conns: 5
@@ -222,6 +223,7 @@ func TestLoadTestReadsConfigFromConsul(t *testing.T) {
 }
 
 func TestLoadDefaultsInvalidRoomCount(t *testing.T) {
+	t.Setenv("LONG_CONFIG_FILE", "")
 	t.Setenv("CONSUL_CONFIG_KEY", "vote-wall/test")
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -358,6 +360,7 @@ func TestValidateRequiresLLMFieldsWhenEnabled(t *testing.T) {
 }
 
 func TestLoadTestRequiresConsulEnv(t *testing.T) {
+	t.Setenv("LONG_CONFIG_FILE", "")
 	if err := os.Unsetenv("CONSUL_ADDR"); err != nil {
 		t.Fatalf("unset CONSUL_ADDR: %v", err)
 	}
