@@ -17,16 +17,25 @@ sha256sum --check --strict SHA256SUMS
 LONG_CONFIG_FILE=/etc/long/config/config.yaml ./printcfg
 docker network inspect docker-compose_app-net >/dev/null
 old_image=
+unset LONG_GATEWAY_IPV4
+[[ ! -L $app && ! -L $base/legacy ]]
 if docker container inspect long >/dev/null 2>&1; then
   [[ $(docker inspect long --format '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}') == long/long ]]
   old_image=$(docker inspect long --format '{{.Image}}')
-  LONG_GATEWAY_IPV4=$(docker inspect long --format '{{(index .NetworkSettings.Networks "docker-compose_app-net").IPAddress}}')
+  LONG_GATEWAY_IPV4=$(docker inspect long --format '{{with index .NetworkSettings.Networks "docker-compose_app-net"}}{{.IPAddress}}{{end}}')
+fi
+if [[ -z ${LONG_GATEWAY_IPV4:-} && -f $base/current/gateway.ip ]]; then
+  LONG_GATEWAY_IPV4=$(<"$base/current/gateway.ip")
+fi
+if [[ -n $old_image || -n ${LONG_GATEWAY_IPV4:-} ]]; then
+  [[ ${LONG_GATEWAY_IPV4:-} =~ ^[0-9]+(\.[0-9]+){3}$ ]]
   export LONG_GATEWAY_IPV4
-  [[ $LONG_GATEWAY_IPV4 =~ ^[0-9]+(\.[0-9]+){3}$ ]]
 fi
 # 只使用校验过的 Compose 文件，不自动载入部署目录下的 .env 或覆盖文件。
 compose() {
-  docker compose --env-file /dev/null -p long -f "$1/docker-compose.yml" "${@:2}"
+  local extra=()
+  if [[ $1 == "$base/legacy" ]]; then extra=(-f "$1/address.yml"); fi
+  docker compose --env-file /dev/null -p long -f "$1/docker-compose.yml" "${extra[@]}" "${@:2}"
 }
 compose "$release" config --quiet
 install -d -m 0755 /usr/local/lib/long
@@ -42,8 +51,12 @@ elif [[ -n $old_image ]]; then
   previous=$base/legacy
   install -d -m 0700 "$previous"
   [[ ! -e $unit && ! -e $runner ]]
-  (cd "$app" && echo '2eb060f5927acc2e7cda504b577ad98eea918ce665a0110e78a2375110766b25  docker-compose.yml' | sha256sum --check)
-  cp "$app"/{docker-compose.yml,.dockerignore,Dockerfile,long} "$previous/"
+  for file in docker-compose.yml .dockerignore Dockerfile long; do
+    [[ -f $app/$file && ! -L $app/$file ]]
+    cp "$app/$file" "$previous/"
+  done
+  (cd "$previous" && echo '2eb060f5927acc2e7cda504b577ad98eea918ce665a0110e78a2375110766b25  docker-compose.yml' | sha256sum --check)
+  printf 'services:\n  long:\n    networks:\n      docker-compose_app-net:\n        ipv4_address: %s\n' "$LONG_GATEWAY_IPV4" > "$previous/address.yml"
   docker inspect long --format '{{json .Config.Env}}' | python3 -c '
 import json, shlex, sys
 env = dict(s.split("=", 1) for s in json.load(sys.stdin))
@@ -119,18 +132,22 @@ activate() {
     [[ -S /run/long-rooms/runner.sock ]]
     systemctl is-active --quiet long-roomrunner
   fi
-  for file in Dockerfile .dockerignore docker-compose.yml long; do
-    install -m 0644 "$target/$file" "$app/$file"
+  for file in Dockerfile .dockerignore docker-compose.yml; do
+    install -T -m 0644 "$target/$file" "$app/$file"
   done
-  chmod 0755 "$app/long"
+  install -T -m 0755 "$target/long" "$app/long"
   if [[ $target != "$base/legacy" ]]; then
-    install -m 0644 "$target"/{Shanghai,ca-certificates.crt} "$app/"
-    install -m 0755 "$target/long-room" "$app/"
+    for file in Shanghai ca-certificates.crt; do install -T -m 0644 "$target/$file" "$app/$file"; done
+    install -T -m 0755 "$target/long-room" "$app/long-room"
   fi
   docker tag "$(<"$target/gateway.id")" long:latest
   compose "$target" up -d --no-build --no-deps --force-recreate long
   [[ $(docker inspect long --format '{{.Image}}') == "$(<"$target/gateway.id")" ]]
   healthy "$target"
+  local ip
+  ip=$(docker inspect long --format '{{(index .NetworkSettings.Networks "docker-compose_app-net").IPAddress}}')
+  [[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ && $ip == "${LONG_GATEWAY_IPV4:-$ip}" ]]
+  printf '%s\n' "$ip" > "$target/gateway.ip"
 }
 
 rollback() {

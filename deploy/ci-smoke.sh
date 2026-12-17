@@ -29,7 +29,7 @@ cfg["mongo"]["uri"] = "mongodb://long-mongo:27017"
 cfg.pop("oss", None)
 print(yaml.safe_dump(cfg, allow_unicode=True))
 PY
-# 模拟全新安装。使用原始二进制，映射端口与线上区分，限制冒烟脚本只能访问本机。
+# 使用原始二进制，映射端口与线上区分，限制冒烟脚本只能访问本机。
 work=$(mktemp -d)
 cp -r release "$work/good"
 sed -i 's/"16002:16002"/"127.0.0.1:26189:16002"/' "$work/good/docker-compose.yml"
@@ -40,15 +40,47 @@ package() {
   tar -C "$1" -czf "$work/archive.tar.gz" .
 }
 publish() {
-  sudo bash deploy/install.sh "$1" "$(sha256sum "$work/archive.tar.gz" | cut -d' ' -f1)" < "$work/archive.tar.gz"
+  { printf '%s\n' '隔离认证行'; cat "$work/archive.tar.gz"; } |
+    bash deploy/receive.sh "$(base64 -w0 deploy/install.sh)" "$1" "$(sha256sum "$work/archive.tar.gz" | cut -d' ' -f1)"
 }
-package "$work/good"
-publish "$GITHUB_SHA"
-LONG_SMOKE_CAPACITY=1 node frontend/benchmarks/room-smoke.mjs
 cp -r "$work/good" "$work/bad"
-# 不能启动的入口必须触发真实回退。仅缩短故障探测时间。
 printf '无效二进制\n' > "$work/bad/long"
 sed -i 's/{1..90}/{1..12}/' "$work/bad/deploy.sh"
+if [[ $GITHUB_REF == refs/heads/dev ]]; then
+  # 旧版只模拟入口和环境变量。沿用线上旧 Compose，端口仅绑定回环地址。
+  legacy=/home/docker-images/long
+  sudo install -d -m 0755 "$legacy"
+  sudo install -m 0644 deploy/testdata/legacy.yml "$legacy/docker-compose.yml"
+  sudo install -m 0644 release/{.dockerignore,Dockerfile,long} "$legacy/"
+  echo '2eb060f5927acc2e7cda504b577ad98eea918ce665a0110e78a2375110766b25  deploy/testdata/legacy.yml' | sha256sum --check
+  sudo sed -i 's/"16002:16002"/"127.0.0.1:26189:16002"/' "$legacy/docker-compose.yml"
+  fixture=$(sha256sum "$legacy/docker-compose.yml" | cut -d' ' -f1)
+  sed -i "s/2eb060f5927acc2e7cda504b577ad98eea918ce665a0110e78a2375110766b25/$fixture/" "$work"/{good,bad}/deploy.sh
+  docker build --quiet --network=none -t long:latest - <<'EOF'
+FROM python:3-alpine
+WORKDIR /probe
+RUN mkdir api && echo ok >api/health && echo legacy >index.html
+CMD ["sh","-ec","test \"$CONSUL_ADDR\" = legacy && test \"$CONSUL_CONFIG_KEY\" = test && exec python -m http.server 16002"]
+EOF
+  CONSUL_ADDR=legacy CONSUL_CONFIG_KEY=test docker compose -p long -f "$legacy/docker-compose.yml" up -d --no-build
+  legacy_id=$(docker inspect long -f '{{.Image}}')
+  address=$(docker inspect long -f '{{(index .NetworkSettings.Networks "docker-compose_app-net").IPAddress}}')
+  package "$work/bad"
+  if publish 0000000000000000000000000000000000000002; then exit 1; fi
+  test "$(curl -fsS "$LONG_SMOKE_URL/")" = legacy
+  test "$(docker inspect long -f '{{.Image}}')" = "$legacy_id"
+  test "$(docker inspect long -f '{{(index .NetworkSettings.Networks "docker-compose_app-net").IPAddress}}')" = "$address"
+  echo '首迁失败后已恢复旧 Compose、启动参数和地址'
+fi
+package "$work/good"
+publish "$GITHUB_SHA"
+gateway=$(docker inspect long -f '{{.Id}}')
+address=$(docker inspect long -f '{{(index .NetworkSettings.Networks "docker-compose_app-net").IPAddress}}')
+publish "$GITHUB_SHA"
+test "$(docker inspect long -f '{{.Id}}')" = "$gateway"
+LONG_SMOKE_CAPACITY=1 node frontend/benchmarks/room-smoke.mjs
+# 关停状态下原地址应从已确认版本恢复。
+docker stop -t 20 long
 package "$work/bad"
 if publish 0000000000000000000000000000000000000001; then
   echo '损坏的网关不应通过发布' >&2
@@ -57,5 +89,6 @@ fi
 sudo test -s /var/lib/long/releases/0000000000000000000000000000000000000001/gateway.id
 test "$(sudo readlink -e /var/lib/long/current)" = "/var/lib/long/releases/$GITHUB_SHA"
 test "$(docker inspect long --format '{{.Image}}')" = "$(sudo cat /var/lib/long/current/gateway.id)"
+test "$(docker inspect long -f '{{(index .NetworkSettings.Networks "docker-compose_app-net").IPAddress}}')" = "$address"
 curl -fsS "$LONG_SMOKE_URL/api/ready"
 echo '真实部署、三人战斗和失败回退检查通过'

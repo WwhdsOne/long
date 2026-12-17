@@ -112,6 +112,9 @@ jobs:
           ssh-keygen -F long-production -f "$known" >/dev/null
           digest=$(sha256sum release.tar.gz | cut -d' ' -f1)
           installer=$(base64 -w0 deploy/install.sh)
-          sshpass -e ssh -T -p "$SERVER_PORT" -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
-            -o HostKeyAlias=long-production -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" \
-            "$SSH_USER@$SERVER_IP" "if [ \$(id -u) = 0 ]; then exec bash -c \"\$(echo '$installer' | base64 -d)\" install $GITHUB_SHA $digest; else exec sudo -n bash -c \"\$(echo '$installer' | base64 -d)\" install $GITHUB_SHA $digest; fi" < release.tar.gz
+          receiver=$(base64 -w0 deploy/receive.sh)
+          [[ $SSHPASS != *$'\n'* && $SSHPASS != *$'\r'* ]]
+          { printf '%s\n' "$SSHPASS"; cat release.tar.gz; } |
+            sshpass -e ssh -T -p "$SERVER_PORT" -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+              -o HostKeyAlias=long-production -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" \
+              "$SSH_USER@$SERVER_IP" "exec bash -c \"\$(echo '$receiver' | base64 -d)\" receive '$installer' $GITHUB_SHA $digest"
