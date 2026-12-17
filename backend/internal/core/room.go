@@ -476,7 +476,7 @@ func (s *Store) RoomEpoch(ctx context.Context, id string) uint64 {
 
 // RoomsReady 用于发布验收。单个房间故障不会让存活探针或其他房间不可用。
 func (s *Store) RoomsReady(ctx context.Context) bool {
-	if s.roomLifecycle == nil {
+	if s.roomLifecycle == nil || s.direct != nil && s.direct.stopping.Load() {
 		return false
 	}
 	ids, err := s.openRoomIDs(ctx, true)

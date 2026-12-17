@@ -157,8 +157,12 @@ func (s *Store) openRoomIDs(ctx context.Context, readiness bool) ([]string, erro
 	// 探活循环只读目录。关房 RPC 由 Tick 单独重试，不能阻塞其他房间续租。
 	pipe := s.client.Pipeline()
 	records := make([]*redis.SliceCmd, len(ids))
+	fields := []string{"desired", "duplicate_boss", "phase", "state", "new_open"}
+	if readiness && s.direct != nil {
+		fields = append(fields, "boss_id")
+	}
 	for i, room := range ids {
-		records[i] = pipe.HMGet(ctx, s.roomControlKey(room), "desired", "duplicate_boss", "phase", "state", "new_open")
+		records[i] = pipe.HMGet(ctx, s.roomControlKey(room), fields...)
 	}
 	_, batchErr := pipe.Exec(ctx)
 	var problems []error
@@ -175,6 +179,16 @@ func (s *Store) openRoomIDs(ctx context.Context, readiness bool) ([]string, erro
 				if stringValue(record, 3) == "waiting" && stringValue(record, 4) == "1" {
 					waiting = append(waiting, room)
 					continue
+				}
+				// 仅发布验收等待本代战斗安装。续租循环必须继续拉起恢复中的房间。
+				if readiness && s.direct != nil && stringValue(record, 2) == phaseFighting {
+					unlock := s.lockRoom(room)
+					b := s.serialRoom(room).battle
+					ready := b != nil && b.boss.ID == stringValue(record, 5) && b.owner.Epoch == s.RoomEpoch(ctx, room)
+					unlock()
+					if !ready {
+						return nil, ErrRoomStartFailed
+					}
 				}
 				open = append(open, room)
 			}

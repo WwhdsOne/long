@@ -54,6 +54,9 @@ func TestDirectBattleRecovery(t *testing.T) {
 		t.Fatalf("未入房获得票据 %v", err)
 	}
 	session := joinSession(t, s, nick)
+	if s.RoomsReady(ctx) {
+		t.Fatal("尚未安装战斗快照就通过了发布验收")
+	}
 	connect := func() (*directLoadSocket, *realtimepb.BattleSnapshot, BattleTicket) {
 		ticket, err := s.IssueBattleTicket(ctx, nick, "本机")
 		requireRoomOK(t, err)
@@ -66,6 +69,9 @@ func TestDirectBattleRecovery(t *testing.T) {
 		return socket, snapshot, ticket
 	}
 	socket, before, ticket := connect()
+	if !s.RoomsReady(ctx) {
+		t.Fatal("战斗快照安装后仍未就绪")
+	}
 	if extra, _, err := dialDirectLoad(ctx, root, ticket); err == nil {
 		_ = extra.Close()
 		t.Fatal("同一票据可以重用")
@@ -98,7 +104,13 @@ func TestDirectBattleRecovery(t *testing.T) {
 	// 丢失尚未入库的第二击，再用同一成员身份连接新进程。
 	manager.Invalidate("1", ticket.Epoch)
 	requireRoomOK(t, manager.OpenRoom(ctx, "1"))
+	if s.RoomsReady(ctx) {
+		t.Fatal("新进程沿用旧代次的就绪状态")
+	}
 	restored, after, newTicket := connect()
+	if !s.RoomsReady(ctx) {
+		t.Fatal("恢复本代次快照后仍未就绪")
+	}
 	if after.TalentCombatState == nil || after.ComboCount != 0 || after.ComboRemainingMs != 0 {
 		t.Fatal("技能未同步或过期连击在重启时复活")
 	}
