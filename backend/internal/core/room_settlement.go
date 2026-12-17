@@ -209,6 +209,37 @@ func (s *Store) planBossSettlement(ctx context.Context, boss *Boss) (*bossSettle
 	return &plan, nil
 }
 
+// 旧存档可能只有历史和资产。先保留旧计数，再写本场计划和历史，重试直接复用计划。
+func (s *Store) restoreMissingKills(ctx context.Context, players []bossGrant) error {
+	pipe := s.client.Pipeline()
+	total := pipe.Exists(ctx, s.totalBossKillsKey())
+	records := make([]*redis.SliceCmd, len(players))
+	for i, player := range players {
+		records[i] = pipe.HMGet(ctx, s.resourceKey(player.Nickname), "boss_kills", "gold", "stones", "inscription_stones", "talent_points")
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return err
+	}
+	if total.Val() == 0 {
+		count, err := s.totalBossKills(ctx)
+		if err != nil {
+			return err
+		}
+		if err := s.client.SetNX(ctx, s.totalBossKillsKey(), count, 0).Err(); err != nil {
+			return err
+		}
+	}
+	for i, record := range records {
+		values := record.Val()
+		if values[0] == nil && (values[1] != nil || values[2] != nil || values[3] != nil || values[4] != nil) {
+			if _, err := s.restorePlayerKills(ctx, players[i].Nickname); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Store) buildBossSettlement(ctx context.Context, boss *Boss) (*bossSettlement, error) {
 	roll, err := s.settlementRoller(ctx, boss)
 	if err != nil {
@@ -261,6 +292,9 @@ func (s *Store) buildBossSettlement(ctx context.Context, boss *Boss) (*bossSettl
 			}
 			plan.Tasks = append(plan.Tasks, task)
 		}
+	}
+	if err := s.restoreMissingKills(ctx, plan.Players); err != nil {
+		return nil, err
 	}
 	return plan, nil
 }

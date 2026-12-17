@@ -197,6 +197,43 @@ func (s *BossHistoryStore) ListAdminBossHistoryPage(ctx context.Context, page in
 	}, nil
 }
 
+// VisitKillHistory 补计旧玩家的击杀。前二十名之外仍可能有 Redis 贡献，不能按昵称过滤整场。
+func (s *BossHistoryStore) VisitKillHistory(ctx context.Context, nickname string, visit func([]core.BossHistoryEntry) error) error {
+	const size = 512
+	projection := bson.M{"_id": 0, "boss_id": 1, "room_id": 1, "max_hp": 1,
+		"damage": bson.M{"$elemMatch": bson.M{"nickname": nickname}}}
+	readCtx, cancel := withTimeout(ctx, s.readTimeout)
+	cursor, err := s.collection.Find(readCtx, bson.D{}, options.Find().SetProjection(projection).SetBatchSize(size))
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer cursor.Close(ctx)
+	batch := make([]core.BossHistoryEntry, 0, size)
+	for {
+		// 单批超时不包含处理前一批贡献榜的耗时。
+		readCtx, cancel := withTimeout(ctx, s.readTimeout)
+		batch = batch[:0]
+		for len(batch) < size && cursor.Next(readCtx) {
+			var doc bossHistoryDocument
+			if err := cursor.Decode(&doc); err != nil {
+				cancel()
+				return err
+			}
+			batch = append(batch, core.BossHistoryEntry{
+				Boss: core.Boss{ID: doc.BossID, RoomID: doc.RoomID, MaxHP: doc.MaxHP}, Damage: doc.Damage,
+			})
+		}
+		cancel()
+		if cursor.Err() != nil || len(batch) == 0 {
+			return cursor.Err()
+		}
+		if err := visit(batch); err != nil || len(batch) < size {
+			return err
+		}
+	}
+}
+
 // ListBossHistory 返回全部 Boss 历史倒序列表。
 func (s *BossHistoryStore) ListBossHistory(ctx context.Context) ([]core.BossHistoryEntry, error) {
 	return collectAllBossHistoryPages(func(page int64, pageSize int64) (core.AdminBossHistoryPage, error) {

@@ -508,18 +508,21 @@ type StateChange struct {
 	Timestamp        int64           `json:"timestamp"`
 }
 
-// StoreOptions 暴击机制配置
+type bossHistoryRepository interface {
+	SaveBossHistory(context.Context, BossHistoryEntry) error
+	ListAdminBossHistoryPage(context.Context, int64, int64) (AdminBossHistoryPage, error)
+	ListBossHistory(context.Context) ([]BossHistoryEntry, error)
+	VisitKillHistory(context.Context, string, func([]BossHistoryEntry) error) error
+}
+
+// StoreOptions 配置战斗参数与存储依赖。
 type StoreOptions struct {
 	CriticalChancePercent int
 	Room                  RoomConfig
 	AccountRisk           AccountRiskConfig
 	BossHistoryArchiver   interface{ Enqueue(BossHistoryEntry) bool }
-	BossHistoryStore      interface {
-		SaveBossHistory(context.Context, BossHistoryEntry) error
-		ListAdminBossHistoryPage(context.Context, int64, int64) (AdminBossHistoryPage, error)
-		ListBossHistory(context.Context) ([]BossHistoryEntry, error)
-	}
-	MessageStore interface {
+	BossHistoryStore      bossHistoryRepository
+	MessageStore          interface {
 		CreateMessage(context.Context, string, string) (*Message, error)
 		ListMessages(context.Context, string, int64) (MessagePage, error)
 		DeleteMessage(context.Context, string) error
@@ -614,12 +617,8 @@ type Store struct {
 	now                           func() time.Time
 	validator                     interface{ Validate(string) error }
 	bossHistoryArchiver           interface{ Enqueue(BossHistoryEntry) bool }
-	bossHistoryStore              interface {
-		SaveBossHistory(context.Context, BossHistoryEntry) error
-		ListAdminBossHistoryPage(context.Context, int64, int64) (AdminBossHistoryPage, error)
-		ListBossHistory(context.Context) ([]BossHistoryEntry, error)
-	}
-	messageStore interface {
+	bossHistoryStore              bossHistoryRepository
+	messageStore                  interface {
 		CreateMessage(context.Context, string, string) (*Message, error)
 		ListMessages(context.Context, string, int64) (MessagePage, error)
 		DeleteMessage(context.Context, string) error
@@ -1004,21 +1003,9 @@ func (s *Store) getUserState(ctx context.Context, nickname string, includeProfil
 	userState.TalentPoints = resources.TalentPoints
 	userState.MyBossKills = resources.BossKills
 	if resources.HasRecord && !resources.HasBossKills {
-		fallbackKills, fallbackErr := s.historyBossKillsForNickname(ctx, normalizedNickname)
+		fallbackKills, fallbackErr := s.restorePlayerKills(ctx, normalizedNickname)
 		if fallbackErr != nil {
 			return UserState{}, fallbackErr
-		}
-		// 历史查询期间可能已经完成击杀结算，不能用旧快照覆盖新值。
-		key := s.resourceKey(normalizedNickname)
-		inserted, err := s.client.HSetNX(ctx, key, "boss_kills", fallbackKills).Result()
-		if err != nil {
-			return UserState{}, err
-		}
-		if !inserted {
-			fallbackKills, err = s.client.HGet(ctx, key, "boss_kills").Int64()
-			if err != nil {
-				return UserState{}, err
-			}
 		}
 		userState.MyBossKills = fallbackKills
 	}
@@ -3844,11 +3831,8 @@ func (s *Store) totalBossKills(ctx context.Context) (int64, error) {
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			if s.bossHistoryStore != nil {
-				items, listErr := s.bossHistoryStore.ListBossHistory(ctx)
-				if listErr != nil {
-					return 0, listErr
-				}
-				return int64(len(items)), nil
+				page, listErr := s.bossHistoryStore.ListAdminBossHistoryPage(ctx, 1, 1)
+				return page.Total, listErr
 			}
 			count, countErr := s.client.ZCard(ctx, s.bossHistoryKey).Result()
 			if countErr != nil {
@@ -3861,13 +3845,43 @@ func (s *Store) totalBossKills(ctx context.Context) (int64, error) {
 	return int64FromString(value), nil
 }
 
+func (s *Store) restorePlayerKills(ctx context.Context, nickname string) (int64, error) {
+	total, err := s.historyBossKillsForNickname(ctx, nickname)
+	if err != nil {
+		return 0, err
+	}
+	// 查询历史时可能已完成其他结算，不能用旧快照覆盖新值。
+	key := s.resourceKey(nickname)
+	inserted, err := s.client.HSetNX(ctx, key, "boss_kills", total).Result()
+	if err != nil || inserted {
+		return total, err
+	}
+	return s.client.HGet(ctx, key, "boss_kills").Int64()
+}
+
 func (s *Store) historyBossKillsForNickname(ctx context.Context, nickname string) (int64, error) {
+	normalizedNickname := strings.TrimSpace(nickname)
+	if normalizedNickname == "" {
+		return 0, nil
+	}
+	if s.bossHistoryStore != nil {
+		var total int64
+		err := s.bossHistoryStore.VisitKillHistory(ctx, normalizedNickname, func(entries []BossHistoryEntry) error {
+			count, err := s.countPlayerKills(ctx, normalizedNickname, entries)
+			total += count
+			return err
+		})
+		return total, err
+	}
 	entries, err := s.ListBossHistory(ctx)
 	if err != nil {
 		return 0, err
 	}
-	normalizedNickname := strings.TrimSpace(nickname)
-	if normalizedNickname == "" {
+	return s.countPlayerKills(ctx, normalizedNickname, entries)
+}
+
+func (s *Store) countPlayerKills(ctx context.Context, normalizedNickname string, entries []BossHistoryEntry) (int64, error) {
+	if len(entries) == 0 {
 		return 0, nil
 	}
 	pipe := s.client.Pipeline()

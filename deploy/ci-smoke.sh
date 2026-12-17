@@ -75,6 +75,9 @@ fi
 package "$work/good"
 publish "$GITHUB_SHA"
 gateway=$(docker inspect long -f '{{.Id}}')
+CGO_ENABLED=0 go -C backend test -c -o "$work/history.test" ./internal/mongostore
+docker run --rm --network container:long-mongo --read-only --cap-drop ALL \
+  -v "$work/history.test:/history.test:ro" -e LONG_TEST_MONGO=1 --entrypoint /history.test long:latest -test.run '^TestVisitKillHistory$' -test.v
 address=$(docker inspect long -f '{{(index .NetworkSettings.Networks "docker-compose_app-net").IPAddress}}')
 publish "$GITHUB_SHA"
 test "$(docker inspect long -f '{{.Id}}')" = "$gateway"

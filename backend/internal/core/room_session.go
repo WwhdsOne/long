@@ -307,6 +307,7 @@ end
 if member or redis.call('EXISTS',KEYS[3])~=0 then return 'locked' end
 if (redis.call('GET',KEYS[5]) or '')~=revision then return 'revision' end
 if tonumber(redis.call('GET',KEYS[6]) or 0)>tonumber(ARGV[13]) then return 'cooldown' end
+if tonumber(ARGV[18])>0 then redis.call('ZADD',KEYS[9],'NX',ARGV[18],nick) end
 redis.call('HSET',KEYS[3],'id',sid,'version',version,'room_id',room,'generation',generation,'stats',ARGV[16])
 redis.call('HSET',KEYS[4],nick,sid)
 if phase=='idle' then redis.call('HSET',KEYS[1],'phase','fighting','boss_id',boss) end
@@ -383,13 +384,27 @@ func (s *Store) admitRoomMember(ctx context.Context, nickname, room string) erro
 		}
 	}
 	sid := rand.Text()
-	version, err := s.client.Incr(ctx, s.namespace+"room:membership:seq").Result()
-	if err != nil {
+	pipe := s.client.Pipeline()
+	version := pipe.Incr(ctx, s.namespace+"room:membership:seq")
+	var combat *redis.SliceCmd
+	if phase != phaseIntermission {
+		combat = pipe.HMGet(ctx, s.talentCombatStateKey(nickname, boss.ID), "state", "last_session")
+	}
+	if _, err = pipe.Exec(ctx); err != nil {
 		return err
+	}
+	// 旧版没有房间队列。只接续同一首领尚未绑定会话的流血，保留原始到期时间。
+	var due int64
+	if combat != nil && stringValue(combat.Val(), 1) == "" && stringValue(combat.Val(), 0) != "" {
+		state, err := decodeTalentCombatState([]byte(stringValue(combat.Val(), 0)))
+		if err != nil {
+			return err
+		}
+		due = nextRoomBleed(state)
 	}
 	revision := s.roomRevisionKey(nickname)
 	keys := []string{key, s.bossCurrentKeyForRoom(room), session, s.roomMembersKey(room), revision,
-		s.playerRoomCooldownKey(nickname), s.playerRoomKey(nickname), s.bossCycleKeyForRoom(room)}
+		s.playerRoomCooldownKey(nickname), s.playerRoomKey(nickname), s.bossCycleKeyForRoom(room), s.namespace + "room:bleeds:" + room}
 	for range 4 {
 		before, err := s.client.Get(ctx, revision).Result()
 		if err != nil && !errors.Is(err, redis.Nil) {
@@ -419,9 +434,9 @@ func (s *Store) admitRoomMember(ctx context.Context, nickname, room string) erro
 			return ErrRoomNotJoinable
 		}
 		now, delay := s.now(), s.roomConfig.SwitchCooldown
-		result, err := admitMemberScript.Run(ctx, s.client, keys, room, nickname, sid, version,
+		result, err := admitMemberScript.Run(ctx, s.client, keys, room, nickname, sid, version.Val(),
 			control["generation"], phase, boss.ID, boss.Status, before, control["epoch"], control["instance"],
-			now.UnixMilli(), now.Unix(), delay.Milliseconds(), now.Add(delay).Unix(), raw, control["window_id"]).Text()
+			now.UnixMilli(), now.Unix(), delay.Milliseconds(), now.Add(delay).Unix(), raw, control["window_id"], due).Text()
 		if err != nil {
 			return err
 		}

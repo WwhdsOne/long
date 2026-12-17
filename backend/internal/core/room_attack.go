@@ -329,6 +329,16 @@ func (a *battleCommit) replay(raw string) (ClickResult, error) {
 	return result, nil
 }
 
+func nextRoomBleed(state *TalentCombatState) int64 {
+	var due int64
+	for _, bleed := range state.Bleeds {
+		if due == 0 || bleed.NextTickAtMs < due {
+			due = bleed.NextTickAtMs
+		}
+	}
+	return due
+}
+
 func (s *Store) commitBattle(ctx context.Context, a *battleCommit) error {
 	b, nick, cmd, o := a.result.Boss, a.nickname, a.cmd, a.reply.Owner
 	parts, err := encodeBossParts(b.Parts)
@@ -357,12 +367,7 @@ func (s *Store) commitBattle(ctx context.Context, a *battleCommit) error {
 			return err
 		}
 	}
-	var due int64
-	for _, bleed := range a.result.TalentCombatState.Bleeds {
-		if due == 0 || bleed.NextTickAtMs < due {
-			due = bleed.NextTickAtMs
-		}
-	}
+	due := nextRoomBleed(a.result.TalentCombatState)
 	keys := []string{s.roomControlKey(a.room), s.roomSessionKey(nick), s.roomMembersKey(a.room), s.bossCurrentKeyForRoom(a.room),
 		s.talentCombatStateKey(nick, b.ID), s.talentCombatStateIndexKey(b.ID), s.bossDamageKey(b.ID),
 		s.userPrefix + nick, s.leaderboardKey, s.playerIndexKey, s.totalVotesKey, a.receipt,

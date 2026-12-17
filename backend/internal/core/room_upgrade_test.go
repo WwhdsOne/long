@@ -115,6 +115,9 @@ func (h *failingRoomHistory) SaveBossHistory(_ context.Context, e BossHistoryEnt
 func (*failingRoomHistory) ListBossHistory(context.Context) ([]BossHistoryEntry, error) {
 	return nil, nil
 }
+func (*failingRoomHistory) VisitKillHistory(context.Context, string, func([]BossHistoryEntry) error) error {
+	return nil
+}
 func (*failingRoomHistory) ListAdminBossHistoryPage(context.Context, int64, int64) (AdminBossHistoryPage, error) {
 	return AdminBossHistoryPage{}, nil
 }
