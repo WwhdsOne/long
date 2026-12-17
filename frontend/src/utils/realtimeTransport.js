@@ -1,4 +1,5 @@
 import {decodeRealtimeBinaryMessage, encodeRealtimeClickRequest} from './realtimeProto'
+import {createCommandId} from './commandId'
 
 function trimNickname(value) {
     return String(value ?? '').trim()
@@ -52,10 +53,15 @@ export function createRealtimeTransport(options = {}) {
 
     let ws = null
     let wsOpen = false
+    let combatV2 = false
+    let syncPending = false
+    let syncTimeout = 0
+    const pendingCommands = new Map()
     let sse = null
     let currentNickname = ''
     let closed = false
     let reconnectTimer = 0
+    let retry = 0
     let state = {
         connected: false,
         degraded: false,
@@ -68,6 +74,9 @@ export function createRealtimeTransport(options = {}) {
     }
 
     function closeWebSocket() {
+        combatV2 = false
+        resetSync()
+        pendingCommands.clear()
         if (!ws) {
             wsOpen = false
             return
@@ -98,13 +107,36 @@ export function createRealtimeTransport(options = {}) {
         reconnectTimer = 0
     }
 
+    function resetSync() {
+        globalThis.clearTimeout(syncTimeout)
+        syncTimeout = 0
+        syncPending = false
+    }
+
+    function requestSync() {
+        if (!ws || !wsOpen) return false
+        if (syncPending) return true
+        try {
+            ws.send(JSON.stringify({type: 'sync_request'}))
+            syncPending = true
+            syncTimeout = globalThis.setTimeout(() => {
+                startEventSourceFallback('战斗同步超时，正在恢复连接。')
+            }, 5000)
+            return true
+        } catch {
+            startEventSourceFallback('实时主链路暂时不可用，已切回兼容模式。')
+            return false
+        }
+    }
+
     function handleSocketMessage(raw) {
         if (typeof raw !== 'string') {
             try {
                 const message = decodeRealtimeBinaryMessage(raw)
                 applyRealtimeMessage(message)
             } catch {
-                onTransportError('实时二进制消息解析失败，请刷新页面后重试。')
+                requestSync()
+                onTransportError('实时消息有误，正在重新同步。')
             }
             return
         }
@@ -124,6 +156,11 @@ export function createRealtimeTransport(options = {}) {
         switch (message?.type) {
             case 'snapshot':
                 clearReconnectTimer()
+                closeEventSource()
+                resetSync()
+                pendingCommands.clear()
+                retry = 0
+                combatV2 = message.combatV2 === true
                 onSnapshot(message.public ?? {}, message.user ?? null)
                 if (message.roomState) {
                     onRoomState(message.roomState)
@@ -144,6 +181,11 @@ export function createRealtimeTransport(options = {}) {
                 })
                 return
             case 'boss_delta':
+                if (syncPending) return
+                if (message.payload?.baseVersion != null && !combatV2) {
+                    requestSync()
+                    return
+                }
                 clearReconnectTimer()
                 onBossDelta(message.payload ?? {})
                 updateState({
@@ -189,6 +231,9 @@ export function createRealtimeTransport(options = {}) {
                 })
                 return
             case 'click_ack':
+                if (message.payload?.commandId) {
+                    if (!pendingCommands.delete(message.payload.commandId)) return
+                }
                 clearReconnectTimer()
                 onClickAck(message.payload ?? {})
                 updateState({
@@ -198,6 +243,7 @@ export function createRealtimeTransport(options = {}) {
                 })
                 return
             case 'error':
+                pendingCommands.clear()
                 onTransportError(message.message || '实时消息处理失败，请稍后重试。')
                 return
             case 'pong':
@@ -213,6 +259,10 @@ export function createRealtimeTransport(options = {}) {
         }
 
         closeWebSocket()
+        if (!reconnectTimer) {
+            const delay = Math.min(30000, 1000 * 2 ** Math.min(retry++, 5))
+            reconnectTimer = globalThis.setTimeout(connectWebSocket, delay + Math.random() * 500)
+        }
         if (sse) {
             return
         }
@@ -256,6 +306,7 @@ export function createRealtimeTransport(options = {}) {
         }
 
         const handleNamedEvent = (applier) => (event) => {
+            if (sse !== source) return
             try {
                 const payload = JSON.parse(event.data)
                 applier(payload)
@@ -278,16 +329,13 @@ export function createRealtimeTransport(options = {}) {
 
     function connectWebSocket() {
         clearReconnectTimer()
-        closeEventSource()
-        updateState({
-            connected: false,
-            degraded: false,
-            mode: 'ws',
-        })
+        if (closed) return
+        if (!sse) updateState({connected: false, degraded: false, mode: 'ws'})
 
         let socket
         try {
-            socket = createWebSocket(buildWebSocketUrl())
+            const url = buildWebSocketUrl()
+            socket = createWebSocket(url + (url.includes('?') ? '&' : '?') + 'combat=v2')
         } catch {
             startEventSourceFallback('实时主链路暂时不可用，已切回兼容模式。')
             return
@@ -303,6 +351,7 @@ export function createRealtimeTransport(options = {}) {
             socket.send(JSON.stringify({
                 type: 'hello',
                 nickname: currentNickname,
+                combatV2: true,
             }))
         }
         socket.onmessage = (event) => {
@@ -337,37 +386,32 @@ export function createRealtimeTransport(options = {}) {
             closeWebSocket()
             connectWebSocket()
         },
-        sendClick(slug, comboCount = 0) {
-            if (!ws || !wsOpen) {
+        sendClick(slug, comboCount = 0, {roomId, bossId} = {}) {
+            if (!ws || !wsOpen || syncPending || sse) {
                 return false
             }
 
             try {
-                ws.send(encodeRealtimeClickRequest({
-                    slug,
-                    comboCount,
-                }))
+                if (combatV2) {
+                    const match = /^boss-part:([0-4])-([0-4])$/.exec(slug)
+                    if (!match || !bossId || !roomId || roomId === 'hall') return false
+                    const slotPlusOne = 1 + Number(match[1]) + Number(match[2]) * 5
+                    for (const [id, slot] of pendingCommands) {
+                        if (slot === slotPlusOne) pendingCommands.delete(id)
+                    }
+                    const commandId = createCommandId()
+                    pendingCommands.set(commandId, slotPlusOne)
+                    ws.send(encodeRealtimeClickRequest({slotPlusOne, comboCount, commandId, roomId, bossId}))
+                } else {
+                    ws.send(encodeRealtimeClickRequest({slug, comboCount}))
+                }
                 return true
             } catch {
                 startEventSourceFallback('实时主链路暂时不可用，已切回兼容模式。')
                 return false
             }
         },
-        requestSync() {
-            if (!ws || !wsOpen) {
-                return false
-            }
-
-            try {
-                ws.send(JSON.stringify({
-                    type: 'sync_request',
-                }))
-                return true
-            } catch {
-                startEventSourceFallback('实时主链路暂时不可用，已切回兼容模式。')
-                return false
-            }
-        },
+        requestSync,
         close() {
             closed = true
             clearReconnectTimer()

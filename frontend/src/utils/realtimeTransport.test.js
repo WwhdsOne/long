@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vitest'
+import {describe, expect, it, vi} from 'vitest'
 
 import {decodeRealtimeBinaryMessage, encodeRealtimeClickRequest, realtimeBinaryType} from './realtimeProto'
 import {createRealtimeTransport} from './realtimeTransport'
@@ -136,7 +136,7 @@ describe('realtimeTransport', () => {
         })
 
         expect(sockets[0].sent).toEqual([
-            JSON.stringify({type: 'hello', nickname: '阿明'}),
+            JSON.stringify({type: 'hello', nickname: '阿明', combatV2: true}),
         ])
         expect(snapshots).toEqual([
             {
@@ -651,5 +651,80 @@ describe('realtimeTransport', () => {
             mode: 'sse',
         })
         expect(errors.at(-1)).toContain('兼容模式')
+    })
+})
+
+describe('战斗增量 V2', () => {
+    function frame(slots, life) {
+        const bytes = realtime.BossDeltaV2.encode({
+            roomId: '2', bossId: 'b', bossVersion: 12, baseVersion: 9, epoch: 4,
+            runtime: {status: 'active', currentHp: '9007199254740993', slots, life},
+        }).finish()
+        return Uint8Array.from([8, ...bytes])
+    }
+
+    it('按位解析 0 坐标、存活、死亡和超大血量', () => {
+        expect(decodeRealtimeBinaryMessage(frame([0, 43], [0, '9007199254740993']))).toMatchObject({
+            type: 'boss_delta',
+            payload: {
+                roomId: '2', bossId: 'b', bossVersion: 12, baseVersion: 9, epoch: 4, full: false,
+                bossRuntime: {currentHp: '9007199254740993', parts: [
+                    {x: 0, y: 0, currentHp: 0, alive: false},
+                    {x: 1, y: 2, currentHp: '9007199254740993', alive: true},
+                ]},
+            },
+        })
+    })
+
+    it.each([
+        [[0, 0], [0, 0]], [[40], []], [[25], [0]], [[64], [0]], [[32], [0]],
+        [[32], [-1]], [[0], [50]], [Array(26).fill(0), Array(26).fill(0)],
+    ])('整帧拒绝非法格子或血量 %j', (slots, life) => {
+        expect(() => decodeRealtimeBinaryMessage(frame(slots, life))).toThrow()
+    })
+
+    it('仅收到服务端能力确认后发送格子和命令 ID，旧 ACK 与重复 ACK 不生效', () => {
+        const socket = new FakeWebSocket()
+        const onClickAck = vi.fn()
+        const transport = createRealtimeTransport({
+            buildWebSocketUrl: () => 'wss://example.test/api/ws?lang=zh',
+            createWebSocket(url) { socket.url = url; return socket },
+            onClickAck,
+        })
+        transport.connect()
+        socket.emitOpen()
+        expect(socket.url).toBe('wss://example.test/api/ws?lang=zh&combat=v2')
+        expect(transport.sendClick('boss-part:1-2', 3)).toBe(true)
+        expect(decodeRealtimeBinaryMessage(socket.sent.at(-1)).payload).toEqual({slug: 'boss-part:1-2', comboCount: 3})
+        socket.emitMessage({type: 'snapshot', combatV2: true, public: {roomId: '2', bossId: 'b'}})
+        expect(transport.sendClick('boss-part:5-0', 3, {roomId: '2', bossId: 'b'})).toBe(false)
+        expect(transport.sendClick('boss-part:1-2', 3, {roomId: '2', bossId: 'b'})).toBe(true)
+        const request = decodeRealtimeBinaryMessage(socket.sent.at(-1)).payload
+        expect(request).toEqual({
+            slotPlusOne: 12, comboCount: 3, roomId: '2', bossId: 'b', commandId: expect.stringMatching(/^[a-f0-9-]{32,36}$/),
+        })
+        const ack = (commandId) => socket.emitBinary(Uint8Array.from([2, ...realtime.ClickAck.encode({commandId}).finish()]))
+        ack('expired')
+        ack(request.commandId)
+        ack(request.commandId)
+        expect(onClickAck).toHaveBeenCalledTimes(1)
+        transport.close()
+    })
+
+    it('坏帧合并补包请求，等待期间不补打，恢复后可以接收有效帧', () => {
+        const socket = new FakeWebSocket()
+        const onBossDelta = vi.fn()
+        const transport = createRealtimeTransport({createWebSocket: () => socket, onBossDelta})
+        transport.connect()
+        socket.emitOpen()
+        socket.emitMessage({type: 'snapshot', combatV2: true})
+        socket.emitBinary(frame([0, 0], [0, 0]))
+        socket.emitBinary(frame([64], [0]))
+        expect(transport.sendClick('boss-part:1-2', 3, {roomId: '2', bossId: 'b'})).toBe(false)
+        expect(socket.sent.slice(1)).toEqual([JSON.stringify({type: 'sync_request'})])
+        socket.emitMessage({type: 'snapshot', combatV2: true})
+        socket.emitBinary(frame([32], [1]))
+        expect(onBossDelta).toHaveBeenCalledTimes(1)
+        transport.close()
     })
 })

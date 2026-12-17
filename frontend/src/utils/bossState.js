@@ -195,29 +195,43 @@ function incomingHp(current, value, allowIncrease) {
     return current
 }
 
+function compareCounter(a, b) {
+    if (typeof a === 'number' && typeof b === 'number') return a - b
+    if (a === b) return 0
+    return BigInt(a) < BigInt(b) ? -1 : 1
+}
+
 export function applyBossDeltaMessage(currentState, payload) {
     const {bossStaticById = {}, boss: rawBoss} = currentState ?? {}
     const boss = typeof rawBoss?.currentHp === 'string' ? rawBoss : normalizeBossState(rawBoss)
     const bossVersion = exactCounter(currentState?.bossVersion)
-    const unchanged = (shouldSync) => ({bossStaticById, bossVersion, boss: boss ?? null, shouldSync})
+    const epoch = exactCounter(currentState?.epoch)
+    const unchanged = (shouldSync) => ({bossStaticById, bossVersion, epoch, boss: boss ?? null, shouldSync})
     const bossId = payload?.bossId
     const nextVersion = exactCounter(payload?.bossVersion)
-    if (!bossId || !nextVersion) return unchanged(false)
+    const compact = payload?.baseVersion != null
+    const full = compact && payload.full === true
+    const nextEpoch = compact ? exactCounter(payload.epoch) : epoch
+    const generation = compareCounter(nextEpoch, epoch)
+    if (generation < 0) return unchanged(false)
+    if (generation > 0 && !full) return unchanged(true)
+    if (!bossId || (!nextVersion && !full)) return unchanged(false)
     const layout = bossStaticById[bossId]
     if (!boss || boss.id !== bossId || !layout || typeof layout !== 'object') return unchanged(true)
     if (boss.roomId && payload.roomId && boss.roomId !== payload.roomId) return unchanged(true)
-    const outdated = typeof nextVersion === 'number' && typeof bossVersion === 'number'
-        ? nextVersion <= bossVersion : BigInt(nextVersion) <= BigInt(bossVersion)
-    if (outdated) return unchanged(false)
-    if (bossVersion && incrementCounter(bossVersion, 1) !== nextVersion) return unchanged(true)
+    if (!generation && compareCounter(nextVersion, bossVersion) <= 0) return unchanged(false)
+    if (compact) {
+        if (!full && exactCounter(payload.baseVersion) !== bossVersion) return unchanged(true)
+    } else if (bossVersion && incrementCounter(bossVersion, 1) !== nextVersion) return unchanged(true)
 
     const runtime = payload.bossRuntime
     if (!runtime || !Array.isArray(runtime.parts) || !Array.isArray(boss.parts)) return unchanged(true)
+    if (full && runtime.parts.length !== boss.parts.length) return unchanged(true)
     const positions = partPositions(layout, boss.parts)
     if (!positions) return unchanged(true)
 
     // 活动中私有回执可能先于广播到达，同场只降血。新基准由权威快照替换。
-    const allowIncrease = boss.status !== 'active' || runtime.status !== 'active'
+    const allowIncrease = full || boss.status !== 'active' || runtime.status !== 'active'
     const currentHp = incomingHp(boss.currentHp, runtime.currentHp, allowIncrease)
     if (currentHp == null) return unchanged(true)
     let seen = 0
@@ -239,6 +253,7 @@ export function applyBossDeltaMessage(currentState, payload) {
     return {
         bossStaticById,
         bossVersion: nextVersion,
+        epoch: nextEpoch,
         boss: {
             ...boss,
             status: runtime.status || boss.status,

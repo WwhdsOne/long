@@ -310,6 +310,36 @@ describe('Boss Delta 状态机', () => {
         expect(next.boss.parts.every((part) => !part.alive && part.currentHp === '0')).toBe(true)
     })
 
+    it('V2 补丁核对基准后允许合并跳号，错误代次、错误位置和不完整全量不能覆盖现有状态', () => {
+        const current = {...initialState(), bossVersion: 2, epoch: 3}
+        const frame = {
+            roomId: '1', bossId: 'a', bossVersion: 8, baseVersion: 2, full: false, epoch: 3,
+            bossRuntime: {status: 'active', currentHp: '9007199254740993', parts: [
+                {x: 4, y: 4, currentHp: 0, alive: false},
+            ]},
+        }
+        const next = applyBossDeltaMessage(current, frame)
+        expect(next.bossVersion).toBe(8)
+        expect(next.boss.parts[0].alive).toBe(false)
+        expect(applyBossDeltaMessage(current, {...frame, epoch: 2}).boss).toBe(current.boss)
+        for (const override of [
+            {baseVersion: 3}, {epoch: 4}, {full: true},
+            {bossRuntime: {...frame.bossRuntime, parts: [{x: 3, y: 4, currentHp: 0, alive: false}]}},
+        ]) {
+            expect(applyBossDeltaMessage(current, {...frame, ...override})).toMatchObject({
+                shouldSync: true, bossVersion: 2, boss: current.boss,
+            })
+        }
+        const replaced = applyBossDeltaMessage(next, {
+            ...frame, bossVersion: 1, full: true, epoch: 4,
+            bossRuntime: {status: 'active', currentHp: current.boss.currentHp, parts: current.boss.parts},
+        })
+        expect(replaced.shouldSync).toBe(false)
+        expect(replaced.epoch).toBe(4)
+        expect(replaced.boss.parts[0].alive).toBe(true)
+        expect(replaced.bossVersion).toBe(1)
+    })
+
     it('snapshot 会把静态态与运行态合并成完整 Boss 基线', () => {
         expect(buildBossStateFromSnapshot({
             bossId: 'boss-1',

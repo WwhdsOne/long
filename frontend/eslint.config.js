@@ -24,7 +24,8 @@ const testGlobals = {
 
 export default [
     {
-        ignores: ['backend/public/**'],
+        // pbjs 自动生成的代码包含生成器专用的 ESLint 指令，协议通过编解码测试验证。
+        ignores: ['backend/public/**', 'src/proto/realtime.js'],
     },
     js.configs.recommended,
     ...vue.configs['flat/essential'],

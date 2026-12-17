@@ -150,6 +150,7 @@ const hallLeaderboardLoadedRoomId = ref('')
 const boss = shallowRef(null)
 const bossStaticById = shallowRef({})
 const bossVersion = ref(0)
+let bossEpoch = 0
 const currentRoomId = ref('1')
 const rooms = ref([])
 const roomSwitching = ref(false)
@@ -1607,6 +1608,7 @@ function applyPublicState(payload) {
     }
     if ('bossVersion' in payload && !usedBossSnapshot) {
         bossVersion.value = exactCounter(payload.bossVersion)
+        bossEpoch = exactCounter(payload.epoch)
     }
     if (!usedBossSnapshot && boss.value?.id && !bossStaticById.value[boss.value.id]) {
         bossStaticById.value = {
@@ -2317,6 +2319,7 @@ function applyBossSnapshotState(payload) {
     }
     boss.value = nextBoss
     bossVersion.value = exactCounter(payload.bossVersion)
+    bossEpoch = exactCounter(payload.epoch)
     return true
 }
 
@@ -2337,6 +2340,7 @@ function applyBossDeltaState(payload) {
     const result = applyBossDeltaMessage({
         bossStaticById: bossStaticById.value,
         bossVersion: bossVersion.value,
+        epoch: bossEpoch,
         boss: boss.value,
     }, payload)
     if (result.shouldSync) {
@@ -2348,6 +2352,7 @@ function applyBossDeltaState(payload) {
         buttonTotalVotes.value = exactCounter(payload.totalVotes ?? buttonTotalVotes.value)
     }
     bossVersion.value = result.bossVersion
+    bossEpoch = result.epoch
     boss.value = result.boss
     updateBossResourceState(previousBoss)
     syncing.value = false
@@ -2944,6 +2949,7 @@ async function clickButton(key, options = {}) {
         const sent = ensureRealtimeTransport().sendClick(
             bossPartKey,
             comboCount.value,
+            {bossId: boss.value?.id, roomId: currentRoomId.value},
         )
         if (!sent) {
             throw new Error('实时连接尚未建立，正在重连，请稍后再试。')

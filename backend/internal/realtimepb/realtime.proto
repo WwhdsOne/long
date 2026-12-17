@@ -7,6 +7,10 @@ option go_package = "long/internal/realtimepb";
 message ClickRequest {
   string slug = 1;
   int64 combo_count = 2;
+  uint32 slot_plus_one = 3;
+  string command_id = 4;
+  string boss_id = 5;
+  string room_id = 6;
 }
 
 message ClickAck {
@@ -21,6 +25,7 @@ message ClickAck {
   TalentCombatState talent_combat_state = 9;
   UserDeltaPatch user_delta = 10;
   ButtonRef button = 11;
+  string command_id = 12;
 }
 
 message UserDeltaPatch {
@@ -97,6 +102,26 @@ message BossDelta {
   string boss_id = 3;
   int64 boss_version = 4;
   BossRuntime runtime = 5;
+}
+
+// slots 每格低五位是 y*5+x，第五位是存活标记。life 按同一下标提供绝对血量。
+message BossRuntimeV2 {
+  string status = 1;
+  int64 current_hp = 2;
+  bytes slots = 3;
+  int64 defeated_at = 4;
+  repeated int64 life = 5 [packed = true];
+}
+
+message BossDeltaV2 {
+  int64 total_votes = 1;
+  string room_id = 2;
+  string boss_id = 3;
+  int64 boss_version = 4;
+  BossRuntimeV2 runtime = 5;
+  int64 base_version = 6;
+  bool full = 7;
+  int64 epoch = 8;
 }
 
 message RoomInfo {

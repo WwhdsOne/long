@@ -8,6 +8,7 @@ export const realtimeBinaryType = {
     roomState: 5,
     publicMeta: 6,
     bossDelta: 7,
+    bossDeltaV2: 8,
 }
 
 const decodeOptions = {
@@ -77,6 +78,7 @@ function normalizeBossPartsFromMessage(payload, message) {
 }
 
 function normalizePartStateDeltasFromMessage(payload, message) {
+    payload.critical ??= false
     if (!payload || !message?.partStateDeltas) {
         return payload
     }
@@ -86,8 +88,31 @@ function normalizePartStateDeltasFromMessage(payload, message) {
     return payload
 }
 
-function bossDelta(message) {
+function compactParts(runtime) {
+    const {slots, life} = runtime
+    if (slots.length > 25 || slots.length !== life.length) throw new Error('部位列长度无效')
+    let seen = 0
+    const parts = new Array(slots.length)
+    for (let i = 0; i < slots.length; i++) {
+        const raw = slots[i]
+        const slot = raw & 31
+        const alive = Boolean(raw & 32)
+        const currentHp = int64(life[i])
+        if (raw >= 64 || slot >= 25 || seen & (1 << slot) || currentHp < 0 || alive !== (currentHp > 0)) {
+            throw new Error('部位坐标或血量无效')
+        }
+        seen |= 1 << slot
+        parts[i] = {x: slot % 5, y: Math.floor(slot / 5), currentHp, alive}
+    }
+    return parts
+}
+
+function bossDelta(message, compact = false) {
     const runtime = message.runtime
+    if (compact && (!message.roomId || !message.bossId || !runtime?.status || runtime.currentHp < 0 ||
+        message.bossVersion < 0 || message.baseVersion < 0 || message.epoch < 0)) {
+        throw new Error('战斗增量缺少有效基准')
+    }
     return {
         type: 'boss_delta',
         payload: {
@@ -95,11 +120,16 @@ function bossDelta(message) {
             roomId: message.roomId,
             bossId: message.bossId,
             bossVersion: int64(message.bossVersion),
+            ...(compact && {
+                baseVersion: int64(message.baseVersion),
+                full: message.full,
+                epoch: int64(message.epoch),
+            }),
             bossRuntime: runtime ? {
                 status: runtime.status,
                 currentHp: int64(runtime.currentHp),
                 defeatedAt: int64(runtime.defeatedAt),
-                parts: runtime.parts.map((part) => ({
+                parts: compact ? compactParts(runtime) : runtime.parts.map((part) => ({
                     x: part.x,
                     y: part.y,
                     currentHp: int64(part.currentHp),
@@ -111,6 +141,7 @@ function bossDelta(message) {
 }
 
 function normalizeRoomStateRoomsFromMessage(payload, message) {
+    payload.switchCooldownRemainingSeconds ??= 0
     if (!payload?.rooms || !message?.rooms) {
         return payload
     }
@@ -120,11 +151,9 @@ function normalizeRoomStateRoomsFromMessage(payload, message) {
     return payload
 }
 
-export function encodeRealtimeClickRequest({slug, comboCount = 0}) {
-    const encoded = realtime.ClickRequest.encode(realtime.ClickRequest.create({
-        slug,
-        comboCount,
-    })).finish()
+export function encodeRealtimeClickRequest({slug, comboCount = 0, slotPlusOne, commandId, bossId, roomId}) {
+    const request = slotPlusOne ? {slotPlusOne, commandId, roomId, bossId, comboCount} : {slug, comboCount}
+    const encoded = realtime.ClickRequest.encode(request).finish()
     return packFrame(realtimeBinaryType.clickRequest, encoded)
 }
 
@@ -135,7 +164,7 @@ export function decodeRealtimeBinaryMessage(frame) {
         case realtimeBinaryType.clickRequest:
             return {
                 type: 'click_request',
-                payload: toPlain(realtime.ClickRequest, realtime.ClickRequest.decode(body)),
+                payload: {comboCount: 0, ...toPlain(realtime.ClickRequest, realtime.ClickRequest.decode(body))},
             }
         case realtimeBinaryType.clickAck: {
             const message = realtime.ClickAck.decode(body)
@@ -157,11 +186,18 @@ export function decodeRealtimeBinaryMessage(frame) {
                 ),
             }
         }
-        case realtimeBinaryType.userDelta:
+        case realtimeBinaryType.userDelta: {
+            const payload = toPlain(realtime.UserDelta, realtime.UserDelta.decode(body))
+            for (const event of payload.talentEvents) {
+                event.partX ??= 0
+                event.partY ??= 0
+                event.extraDamage ??= 0
+            }
             return {
                 type: 'user_delta',
-                payload: toPlain(realtime.UserDelta, realtime.UserDelta.decode(body)),
+                payload: {gold: 0, stones: 0, talentPoints: 0, ...payload},
             }
+        }
         case realtimeBinaryType.roomState: {
             const message = realtime.RoomState.decode(body)
             return {
@@ -172,13 +208,16 @@ export function decodeRealtimeBinaryMessage(frame) {
                 ),
             }
         }
-        case realtimeBinaryType.publicMeta:
-            return {
-                type: 'public_meta',
-                payload: toPlain(realtime.PublicMeta, realtime.PublicMeta.decode(body), sparseDecodeOptions),
-            }
+        case realtimeBinaryType.publicMeta: {
+            const payload = toPlain(realtime.PublicMeta, realtime.PublicMeta.decode(body), sparseDecodeOptions)
+            for (const item of payload.leaderboard ?? []) item.clickCount ??= 0
+            for (const item of payload.bossLeaderboard ?? []) item.damage ??= 0
+            return {type: 'public_meta', payload}
+        }
         case realtimeBinaryType.bossDelta:
             return bossDelta(realtime.BossDelta.decode(body))
+        case realtimeBinaryType.bossDeltaV2:
+            return bossDelta(realtime.BossDeltaV2.decode(body), true)
         default:
             throw new Error('unsupported realtime binary message')
     }
