@@ -93,7 +93,6 @@ func run() error {
 	var taskCycleArchiveStore *mongostore.TaskCycleArchiveStore
 	var shopItemStore *mongostore.ShopItemStore
 	var shopPurchaseLogStore *mongostore.ShopPurchaseLogStore
-	var staminaPurchaseLogStore *mongostore.StaminaPurchaseLogStore
 	var accountRiskEventWriter accountRiskEventQueueWriter
 	var equipmentDraftFailureWriter httpapi.EquipmentDraftFailureWriter
 	var adminAuditWriter httpapi.AdminAuditWriter
@@ -150,10 +149,6 @@ func run() error {
 		shopPurchaseLogStore = mongostore.NewShopPurchaseLogStore(mongoDB, cfg.Mongo.WriteTimeout)
 		if err := shopPurchaseLogStore.EnsureIndexes(startupCtx); err != nil {
 			return fmt.Errorf("ensure mongo shop purchase log indexes: %w", err)
-		}
-		staminaPurchaseLogStore = mongostore.NewStaminaPurchaseLogStore(mongoDB, cfg.Mongo.WriteTimeout)
-		if err := staminaPurchaseLogStore.EnsureIndexes(startupCtx); err != nil {
-			return fmt.Errorf("ensure mongo stamina purchase log indexes: %w", err)
 		}
 		accountRiskEventStore := mongostore.NewAccountRiskEventStore(mongoDB, cfg.Mongo.WriteTimeout)
 		if err := accountRiskEventStore.EnsureIndexes(startupCtx); err != nil {
@@ -246,16 +241,13 @@ func run() error {
 	store := core.NewStore(redisClient, cfg.RedisPrefix, core.StoreOptions{
 		CriticalChancePercent: 5,
 		AccountRisk: core.AccountRiskConfig{
-			ScoreWindow:           cfg.AntiScript.ScoreWindow,
-			PurchaseClickCooldown: cfg.AntiScript.PurchaseClickCooldown,
-			BanThreshold8h:        cfg.AntiScript.BanThreshold8h,
-			BanThreshold24h:       cfg.AntiScript.BanThreshold24h,
-			BanThreshold72h:       cfg.AntiScript.BanThreshold72h,
+			ScoreWindow:     cfg.AntiScript.ScoreWindow,
+			BanThreshold8h:  cfg.AntiScript.BanThreshold8h,
+			BanThreshold24h: cfg.AntiScript.BanThreshold24h,
+			BanThreshold72h: cfg.AntiScript.BanThreshold72h,
 			Points: core.AccountRiskPoints{
-				ClickRateLimitHit:        cfg.AntiScript.Points.ClickRateLimitHit,
-				LoginTurnstileInvalid:    cfg.AntiScript.Points.LoginTurnstileInvalid,
-				StaminaTurnstileInvalid:  cfg.AntiScript.Points.StaminaTurnstileInvalid,
-				PostStaminaPurchaseClick: cfg.AntiScript.Points.PostStaminaPurchaseClick,
+				ClickRateLimitHit:     cfg.AntiScript.Points.ClickRateLimitHit,
+				LoginTurnstileInvalid: cfg.AntiScript.Points.LoginTurnstileInvalid,
 			},
 		},
 		Room: core.RoomConfig{
@@ -272,7 +264,6 @@ func run() error {
 		TaskCycleArchiveStore:    taskCycleArchiveStore,
 		ShopCatalogStore:         shopItemStore,
 		ShopPurchaseLogStore:     shopPurchaseLogStore,
-		StaminaPurchaseLogStore:  staminaPurchaseLogStore,
 		AccountRiskEventLogStore: accountRiskEventWriter,
 	}, nicknameValidator)
 	hub := events.NewHub()
@@ -299,8 +290,6 @@ func run() error {
 			return rules
 		}(),
 	})
-	afkService := httpapi.NewAfkService(store, changeBus, redisClient, cfg.RedisPrefix)
-	defer afkService.Close()
 	var ossSigner *ossupload.Signer
 	if cfg.OSS.Enabled() {
 		ossSigner = ossupload.NewSigner(ossupload.Config{
@@ -322,13 +311,6 @@ func run() error {
 			Timeout: cfg.LLM.Timeout,
 		})
 	}
-	staminaPurchaseTurnstile := httpapi.NewStaminaPurchaseTurnstile(httpapi.StaminaPurchaseTurnstileConfig{
-		Enabled:                   cfg.Turnstile.Enabled,
-		SiteKey:                   cfg.Turnstile.SiteKey,
-		SecretKey:                 cfg.Turnstile.SecretKey,
-		PurchaseStaminaSampleRate: cfg.Turnstile.PurchaseStaminaSampleRate,
-		VerifyTimeoutMS:           cfg.Turnstile.VerifyTimeoutMS,
-	})
 	playerLoginTurnstile := httpapi.NewPlayerLoginTurnstile(httpapi.PlayerLoginTurnstileConfig{
 		Enabled:         cfg.Turnstile.Enabled,
 		SiteKey:         cfg.Turnstile.SiteKey,
@@ -339,12 +321,10 @@ func run() error {
 		Store:                       store,
 		StateView:                   stateCache,
 		ChangePublisher:             changeBus,
-		StaminaPurchaseTurnstile:    staminaPurchaseTurnstile,
 		PlayerLoginTurnstile:        playerLoginTurnstile,
 		ClickRiskDetector:           clickLimiter,
 		AccountRisk:                 store,
 		RateLimitNicknameWhitelist:  cfg.AntiScript.ClickRateLimit.NicknameWhitelist,
-		Afk:                         afkService,
 		PlayerAuthenticator:         playerAuthenticator,
 		Events:                      eventHandler,
 		RealtimeHub:                 hub,

@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"errors"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
@@ -16,28 +15,56 @@ type adminRoomStore interface {
 	SetRoomDisplayName(context.Context, string, string) error
 }
 
+type roomDirectoryStore interface {
+	CreateRoom(context.Context, string, string) (string, error)
+	SetRoomDesiredState(context.Context, string, bool, string, string) error
+}
+
 func registerAdminRoomRoutes(router route.IRouter, options Options) {
 	store, ok := options.Store.(adminRoomStore)
 	if !ok {
 		return
 	}
 
-	router.GET("/api/admin/rooms", func(ctx context.Context, c *app.RequestContext) {
+	authorized := func(c *app.RequestContext) bool {
 		if !isAdminAuthenticated(c, options.AdminAuthenticator) {
 			writeJSON(c, consts.StatusUnauthorized, map[string]string{"error": "UNAUTHORIZED"})
-			return
+			return false
+		}
+		return true
+	}
+	respond := func(ctx context.Context, c *app.RequestContext, roomID string) {
+		if roomID != "" {
+			publishChange(ctx, options.ChangePublisher, core.StateChange{
+				Type: core.StateChangeBossChanged, RoomID: roomID, BroadcastUserAll: true,
+			})
 		}
 		rooms, err := store.ListRooms(ctx, "")
 		if err != nil {
 			writeJSON(c, consts.StatusInternalServerError, map[string]string{"error": "ROOM_LIST_FAILED"})
 			return
 		}
-		writeJSON(c, consts.StatusOK, adminRoomViews(rooms.Rooms))
+		views := adminRoomViews(rooms.Rooms)
+		if roomID == "" {
+			writeJSON(c, consts.StatusOK, views)
+			return
+		}
+		for _, room := range views {
+			if room.ID == roomID {
+				writeJSON(c, consts.StatusOK, room)
+				return
+			}
+		}
+		writeRoomError(c, core.ErrRoomNotFound, "ROOM_NOT_FOUND")
+	}
+	router.GET("/api/admin/rooms", func(ctx context.Context, c *app.RequestContext) {
+		if authorized(c) {
+			respond(ctx, c, "")
+		}
 	})
 
 	router.PUT("/api/admin/rooms/:roomId", func(ctx context.Context, c *app.RequestContext) {
-		if !isAdminAuthenticated(c, options.AdminAuthenticator) {
-			writeJSON(c, consts.StatusUnauthorized, map[string]string{"error": "UNAUTHORIZED"})
+		if !authorized(c) {
 			return
 		}
 
@@ -50,41 +77,60 @@ func registerAdminRoomRoutes(router route.IRouter, options Options) {
 
 		roomID := c.Param("roomId")
 		if err := store.SetRoomDisplayName(ctx, roomID, body.DisplayName); err != nil {
-			switch {
-			case errors.Is(err, core.ErrRoomNotFound):
-				writeJSON(c, consts.StatusBadRequest, map[string]string{"error": "ROOM_NOT_FOUND"})
-			default:
-				writeJSON(c, consts.StatusInternalServerError, map[string]string{"error": "ROOM_SAVE_FAILED"})
-			}
+			writeRoomError(c, err, "ROOM_SAVE_FAILED")
 			return
 		}
-
-		publishChange(ctx, options.ChangePublisher, core.StateChange{
-			Type:             core.StateChangeBossChanged,
-			RoomID:           roomID,
-			BroadcastUserAll: true,
-		})
-
-		rooms, err := store.ListRooms(ctx, "")
+		respond(ctx, c, roomID)
+	})
+	directory, ok := store.(roomDirectoryStore)
+	if !ok {
+		return
+	}
+	router.POST("/api/admin/rooms", func(ctx context.Context, c *app.RequestContext) {
+		if !authorized(c) {
+			return
+		}
+		var body struct {
+			DisplayName string `json:"displayName"`
+			CommandID   string `json:"commandId"`
+		}
+		if !bindJSON(c, &body, map[string]string{"error": "INVALID_REQUEST"}) {
+			return
+		}
+		id, err := directory.CreateRoom(ctx, body.DisplayName, body.CommandID)
 		if err != nil {
-			writeJSON(c, consts.StatusInternalServerError, map[string]string{"error": "ROOM_LIST_FAILED"})
+			writeRoomError(c, err, "ROOM_CREATE_FAILED")
 			return
 		}
-		for _, room := range rooms.Rooms {
-			if room.ID == roomID {
-				writeJSON(c, consts.StatusOK, adminRoomView{
-					ID:          room.ID,
-					DisplayName: room.DisplayName,
-				})
-				return
-			}
+		respond(ctx, c, id)
+	})
+	router.PUT("/api/admin/rooms/:roomId/desired-state", func(ctx context.Context, c *app.RequestContext) {
+		if !authorized(c) {
+			return
 		}
-
-		writeJSON(c, consts.StatusBadRequest, map[string]string{"error": "ROOM_NOT_FOUND"})
+		var body struct {
+			Open               *bool  `json:"open"`
+			ExpectedGeneration string `json:"expectedGeneration"`
+			CommandID          string `json:"commandId"`
+		}
+		if !bindJSON(c, &body, map[string]string{"error": "INVALID_REQUEST"}) {
+			return
+		}
+		if body.Open == nil {
+			writeJSON(c, consts.StatusBadRequest, map[string]string{"error": "INVALID_REQUEST"})
+			return
+		}
+		id := c.Param("roomId")
+		if err := directory.SetRoomDesiredState(ctx, id, *body.Open, body.ExpectedGeneration, body.CommandID); err != nil {
+			writeRoomError(c, err, "ROOM_STATE_FAILED")
+			return
+		}
+		respond(ctx, c, id)
 	})
 }
 
 type adminRoomView struct {
+	core.RoomStatus
 	ID              string `json:"id"`
 	DisplayName     string `json:"displayName"`
 	CurrentBossName string `json:"currentBossName,omitempty"`
@@ -95,6 +141,7 @@ func adminRoomViews(rooms []core.RoomInfo) []adminRoomView {
 	items := make([]adminRoomView, 0, len(rooms))
 	for _, room := range rooms {
 		items = append(items, adminRoomView{
+			RoomStatus:      room.RoomStatus,
 			ID:              room.ID,
 			DisplayName:     room.DisplayName,
 			CurrentBossName: room.CurrentBossName,

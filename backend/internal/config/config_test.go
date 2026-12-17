@@ -32,15 +32,12 @@ func TestLoadTestReadsConfigFromConsul(t *testing.T) {
             redis_prefix: "hai-world:"
             anti_script:
               score_window_seconds: 86400
-              purchase_click_cooldown_seconds: 3
               ban_threshold_8h: 6
               ban_threshold_24h: 10
               ban_threshold_72h: 14
               points:
                 click_rate_limit_hit: 2
                 login_turnstile_invalid: 3
-                stamina_turnstile_invalid: 3
-                post_stamina_purchase_click: 4
               click_rate_limit:
                 nickname_whitelist: ["压测账号"]
                 rules:
@@ -74,7 +71,6 @@ func TestLoadTestReadsConfigFromConsul(t *testing.T) {
               enabled: true
               site_key: "site-key"
               secret_key: "secret-key"
-              purchase_stamina_sample_rate: 0.5
               verify_timeout_ms: 2500
             log:
               level: "debug"
@@ -120,9 +116,6 @@ func TestLoadTestReadsConfigFromConsul(t *testing.T) {
 	}
 	if cfg.AntiScript.ScoreWindow != 24*time.Hour {
 		t.Fatalf("expected anti script score window 24h, got %s", cfg.AntiScript.ScoreWindow)
-	}
-	if cfg.AntiScript.PurchaseClickCooldown != 3*time.Second {
-		t.Fatalf("expected purchase click cooldown 3s, got %s", cfg.AntiScript.PurchaseClickCooldown)
 	}
 	if len(cfg.AntiScript.ClickRateLimit.Rules) != 3 {
 		t.Fatalf("expected 3 click rate limit rules, got %+v", cfg.AntiScript.ClickRateLimit.Rules)
@@ -184,9 +177,6 @@ func TestLoadTestReadsConfigFromConsul(t *testing.T) {
 	if cfg.Turnstile.SecretKey != "secret-key" {
 		t.Fatalf("expected turnstile secret key secret-key, got %q", cfg.Turnstile.SecretKey)
 	}
-	if cfg.Turnstile.PurchaseStaminaSampleRate != 0.5 {
-		t.Fatalf("expected turnstile sample rate 0.5, got %v", cfg.Turnstile.PurchaseStaminaSampleRate)
-	}
 	if cfg.Turnstile.VerifyTimeoutMS != 2500 {
 		t.Fatalf("expected turnstile verify timeout 2500, got %d", cfg.Turnstile.VerifyTimeoutMS)
 	}
@@ -247,15 +237,12 @@ func TestLoadDefaultsInvalidRoomCount(t *testing.T) {
             redis_prefix: "hai-world:"
             anti_script:
               score_window_seconds: 86400
-              purchase_click_cooldown_seconds: 3
               ban_threshold_8h: 6
               ban_threshold_24h: 10
               ban_threshold_72h: 14
               points:
                 click_rate_limit_hit: 2
                 login_turnstile_invalid: 3
-                stamina_turnstile_invalid: 3
-                post_stamina_purchase_click: 4
               click_rate_limit:
                 rules:
                   - limit: 30
@@ -273,7 +260,6 @@ func TestLoadDefaultsInvalidRoomCount(t *testing.T) {
               jwt_ttl_seconds: 604800
             turnstile:
               enabled: false
-              purchase_stamina_sample_rate: 0.5
               verify_timeout_ms: 3000
             room:
               enabled: true
@@ -457,16 +443,13 @@ func validConfigForTest() Config {
 		},
 		RedisPrefix: "hai-world:",
 		AntiScript: AntiScriptConfig{
-			ScoreWindow:           24 * time.Hour,
-			PurchaseClickCooldown: 3 * time.Second,
-			BanThreshold8h:        6,
-			BanThreshold24h:       10,
-			BanThreshold72h:       14,
+			ScoreWindow:     24 * time.Hour,
+			BanThreshold8h:  6,
+			BanThreshold24h: 10,
+			BanThreshold72h: 14,
 			Points: AntiScriptPointsConfig{
-				ClickRateLimitHit:        2,
-				LoginTurnstileInvalid:    3,
-				StaminaTurnstileInvalid:  3,
-				PostStaminaPurchaseClick: 4,
+				ClickRateLimitHit:     2,
+				LoginTurnstileInvalid: 3,
 			},
 			ClickRateLimit: AntiScriptClickRateLimitConfig{
 				Rules: []RateLimitWindowConfig{
@@ -486,9 +469,8 @@ func validConfigForTest() Config {
 			JWTTTL:    7 * 24 * time.Hour,
 		},
 		Turnstile: TurnstileConfig{
-			Enabled:                   false,
-			PurchaseStaminaSampleRate: 0.5,
-			VerifyTimeoutMS:           3000,
+			Enabled:         false,
+			VerifyTimeoutMS: 3000,
 		},
 	}
 }

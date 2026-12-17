@@ -11,10 +11,8 @@ import {playBattlePartSound, playBattleTriggerSound, playUiActionSound} from '..
 
 const ANNOUNCEMENT_READ_KEY = 'vote-wall-announcement-read'
 const ANNOUNCEMENT_CACHE_KEY = 'vote-wall-announcement-cache'
-const AUTO_CLICK_RATE_LABEL = '每秒固定 3 次'
 const EQUIPMENT_ENHANCE_COST = 10
 const GROWTH_FORMULA_TEXT = '点击 / 暴击单次成长 = ceil((当前点击 + 当前暴击 + 当前暴击率) / 4)，至少 +1'
-const AFK_HEARTBEAT_INTERVAL_MS = 15000
 const TASK_POLL_INTERVAL_MS = 10000
 const DAMAGE_PRIORITY = ['doomsday', 'judgement', 'weakCritical', 'critical', 'trueDamage', 'magic', 'pursuit', 'heavy', 'physicalInvalid', 'normal']
 const PERSISTENT_TALENT_EFFECT_TYPES = new Set(['magic_starfall', 'judgment_day', 'final_cut', 'silver_storm'])
@@ -207,38 +205,6 @@ function defaultTalentVisualState() {
         collapseDuration: 8,
         doomMarks: [],
         doomMarkCumDamage: {},
-    }
-}
-
-function defaultStaminaState() {
-    return {
-        current: 50,
-        maxLevel: 0,
-        max: 50,
-        clickProgress: 0,
-        nextRecoverAt: 0,
-        dailyFullBuyCount: 0,
-        nextFullBuyPrice: 200000,
-        nextCapUpgradeCost: 1000,
-        riskBanUntil: 0,
-    }
-}
-
-function normalizeStaminaState(payload) {
-    const base = defaultStaminaState()
-    if (!payload || typeof payload !== 'object') {
-        return base
-    }
-    return {
-        current: Math.max(0, Number(payload.current ?? base.current)),
-        maxLevel: Math.max(0, Number(payload.maxLevel ?? base.maxLevel)),
-        max: Math.max(1, Number(payload.max ?? base.max)),
-        clickProgress: Math.max(0, Number(payload.clickProgress ?? base.clickProgress)),
-        nextRecoverAt: Math.max(0, Number(payload.nextRecoverAt ?? base.nextRecoverAt)),
-        dailyFullBuyCount: Math.max(0, Number(payload.dailyFullBuyCount ?? base.dailyFullBuyCount)),
-        nextFullBuyPrice: Math.max(0, Number(payload.nextFullBuyPrice ?? base.nextFullBuyPrice)),
-        nextCapUpgradeCost: Math.max(0, Number(payload.nextCapUpgradeCost ?? base.nextCapUpgradeCost)),
-        riskBanUntil: Math.max(0, Number(payload.riskBanUntil ?? base.riskBanUntil)),
     }
 }
 
@@ -821,17 +787,13 @@ const loadingMessages = ref(false)
 const postingMessage = ref(false)
 const messageDraft = ref('')
 const messageError = ref('')
-const autoClickEnabled = ref(false)
-const autoClickTargetKey = ref('')
 const shopItems = ref([])
 const loadingShopItems = ref(false)
 const gold = ref(0)
 const stones = ref(0)
 const talentPoints = ref(0)
-const stamina = ref(defaultStaminaState())
 const equippedBattleClickSkinId = ref('')
 const equippedBattleClickCursorImagePath = ref('')
-const afkSettlement = ref(null)
 const rewardModal = ref(null)
 const currentPublicPage = ref(resolvePublicPage(window.location.pathname))
 
@@ -840,12 +802,10 @@ let lastBossResourceVersion = ''
 const burstTimers = new Map()
 const stageFxTimers = new Map()
 const burstFrameOffsets = new Map()
-const pendingClickSources = new Map()
 let rewardSignatureReady = false
 let lastRecentRewardSignature = ''
 let lastKnownGold = 0
 let lastKnownStones = 0
-let presenceHeartbeatTimer = 0
 let talentTickTimer = 0
 
 const totalVotes = computed(() => buttonTotalVotes.value)
@@ -898,14 +858,6 @@ function applyRoomState(payload) {
     roomError.value = ''
 }
 
-const canStartAutoClick = computed(() => isLoggedIn.value && Boolean(autoClickTargetKey.value))
-const autoClickStatus = computed(() => {
-    void autoClickEnabled.value
-    void autoClickTargetKey.value
-    void canStartAutoClick.value
-    void AUTO_CLICK_RATE_LABEL
-    return '旧版挂机开关已下线，现改为离页自动挂机。'
-})
 const bossStatusLabel = computed(() => {
     if (!boss.value) {
         return '休战中'
@@ -1138,15 +1090,6 @@ async function loadPlayerProfile() {
     applyPlayerProfileState(payload)
 }
 
-async function refreshProfileAndLoadAfkSettlement() {
-    if (!nickname.value) {
-        return
-    }
-
-    await loadPlayerProfile()
-    await loadAfkSettlement()
-}
-
 async function loadTasks() {
     if (!nickname.value) {
         tasks.value = []
@@ -1306,18 +1249,6 @@ function openOnlineRewardModal(rewards, goldGain, stoneGain) {
         goldTotal: Math.max(0, Number(goldGain || 0)),
         stoneTotal: Math.max(0, Number(stoneGain || 0)),
         rewards: rewardEntries,
-    }
-}
-
-function openAfkRewardModal(settlement) {
-    rewardModal.value = {
-        mode: 'afk',
-        title: '挂机战利品结算',
-        bossName: '挂机期间',
-        kills: Number(settlement?.kills || 0),
-        goldTotal: Math.max(0, Number(settlement?.goldTotal || 0)),
-        stoneTotal: Math.max(0, Number(settlement?.stoneTotal || 0)),
-        rewards: buildRewardEntries(settlement?.rewards || []),
     }
 }
 
@@ -1790,9 +1721,6 @@ function applyPlayerProfileState(payload) {
     if ('talentPoints' in payload) {
         talentPoints.value = Number(payload.talentPoints ?? 0)
     }
-    if ('stamina' in payload) {
-        stamina.value = normalizeStaminaState(payload.stamina)
-    }
     if ('tasks' in payload) {
         tasks.value = Array.isArray(payload.tasks) ? payload.tasks : []
     }
@@ -1909,67 +1837,6 @@ async function unequipShopItem() {
     }
 }
 
-async function purchaseStaminaFull(turnstileToken = '') {
-    if (!nickname.value) {
-        errorMessage.value = '先登录账号再购买。'
-        return {ok: false, message: errorMessage.value}
-    }
-
-    try {
-        const response = await fetch('/api/shop/stamina/full/purchase', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(turnstileToken ? {turnstileToken} : {}),
-        })
-        if (!response.ok) {
-            const payload = await readErrorPayload(response, '购买体力失败，请稍后重试。')
-            errorMessage.value = payload.message
-            return {
-                ok: false,
-                message: payload.message,
-                errorCode: payload.error,
-                siteKey: payload.siteKey,
-            }
-        }
-        const payload = await response.json()
-        applyUserState(payload.userState)
-        errorMessage.value = ''
-        return {ok: true}
-    } catch (error) {
-        const message = error.message || '购买体力失败，请稍后重试。'
-        errorMessage.value = message
-        return {ok: false, message}
-    }
-}
-
-async function upgradeStaminaCap() {
-    if (!nickname.value) {
-        errorMessage.value = '先登录账号再升级。'
-        return {ok: false, message: errorMessage.value}
-    }
-
-    try {
-        const response = await fetch('/api/shop/stamina/cap/upgrade', {
-            method: 'POST',
-        })
-        if (!response.ok) {
-            const message = await readErrorMessage(response, '升级体力上限失败，请稍后重试。')
-            errorMessage.value = message
-            return {ok: false, message}
-        }
-        const payload = await response.json()
-        applyUserState(payload.userState)
-        errorMessage.value = ''
-        return {ok: true}
-    } catch (error) {
-        const message = error.message || '升级体力上限失败，请稍后重试。'
-        errorMessage.value = message
-        return {ok: false, message}
-    }
-}
-
 function applyClickResult(payload) {
     if (!payload || typeof payload !== 'object') {
         return
@@ -1985,13 +1852,6 @@ function applyClickResult(payload) {
         }
         if (payload.userDelta.talentPoints !== undefined) {
             talentPoints.value = Number(payload.userDelta.talentPoints)
-        }
-        stamina.value = {
-            ...stamina.value,
-            current: payload.userDelta.staminaCurrent !== undefined ? Number(payload.userDelta.staminaCurrent) : stamina.value.current,
-            max: payload.userDelta.staminaMax !== undefined ? Number(payload.userDelta.staminaMax) : stamina.value.max,
-            nextRecoverAt: payload.userDelta.staminaNextRecoverAt !== undefined ? Number(payload.userDelta.staminaNextRecoverAt) : stamina.value.nextRecoverAt,
-            riskBanUntil: payload.userDelta.staminaRiskBanUntil !== undefined ? Number(payload.userDelta.staminaRiskBanUntil) : stamina.value.riskBanUntil,
         }
     }
     const nextClickState = mergeClickFallbackState(
@@ -2227,7 +2087,6 @@ function clearUserRealtimeState() {
     stones.value = 0
     inscriptionStones.value = 0
     talentPoints.value = 0
-    stamina.value = defaultStaminaState()
     equippedBattleClickSkinId.value = ''
     equippedBattleClickCursorImagePath.value = ''
     myBossStats.value = null
@@ -2246,18 +2105,14 @@ function clearUserRealtimeState() {
 
 function clearPendingClicks(key = '') {
     if (!key) {
-        pendingClickSources.clear()
         pendingKeys.value = new Set()
-        return 'normal'
+        return
     }
 
     const normalizedKey = String(key).trim()
     const nextPending = new Set(pendingKeys.value)
     nextPending.delete(normalizedKey)
     pendingKeys.value = nextPending
-    const source = pendingClickSources.get(normalizedKey) || 'normal'
-    pendingClickSources.delete(normalizedKey)
-    return source
 }
 
 function resolveClickAckKey(payload) {
@@ -2267,9 +2122,6 @@ function resolveClickAckKey(payload) {
     }
     if (pendingKeys.value.size === 1) {
         return pendingKeys.value.values().next().value || ''
-    }
-    if (autoClickTargetKey.value && pendingKeys.value.has(autoClickTargetKey.value)) {
-        return autoClickTargetKey.value
     }
     const firstPending = pendingKeys.value.values().next()
     return firstPending.done ? '' : String(firstPending.value || '').trim()
@@ -2406,14 +2258,6 @@ function ensureRealtimeTransport() {
                 advanceCombo(key, partTypeForKey(key))
             }
             clearPendingClicks(key)
-            if (key) {
-                autoClickTargetKey.value = key
-                if (autoClickEnabled.value) {
-                    void syncAutoClickTargetOnServer(key).catch((error) => {
-                        errorMessage.value = error.message || '挂机目标更新失败，请稍后重试。'
-                    })
-                }
-            }
             applyClickResult(payload)
             errorMessage.value = ''
         },
@@ -2588,7 +2432,7 @@ function rankDamageVariant(variant) {
     return index < 0 ? DAMAGE_PRIORITY.length : index
 }
 
-function resolveDamageVariant(payload, part, damageValue, source) {
+function resolveDamageVariant(payload, part, damageValue) {
     const explicit = normalizeDamageVariant(payload?.damageType || payload?.hitType)
     const hasTalentEvents = Array.isArray(payload?.talentEvents) && payload.talentEvents.length > 0
     if (explicit) {
@@ -2616,9 +2460,6 @@ function resolveDamageVariant(payload, part, damageValue, source) {
     }
     if (part?.type === 'heavy') {
         return 'heavy'
-    }
-    if (source === 'auto' || source === 'afk') {
-        return 'pursuit'
     }
     void damageValue
     return 'normal'
@@ -2683,9 +2524,9 @@ function nextBurstOffset(key, variant) {
     }
 }
 
-function buildDamageBurst(key, payload, part, source) {
+function buildDamageBurst(key, payload, part) {
     const damageValue = estimateBossDamage(payload, part)
-    const variant = resolveDamageVariant(payload, part, damageValue, source)
+    const variant = resolveDamageVariant(payload, part, damageValue)
     const config = DAMAGE_VARIANTS[variant] || DAMAGE_VARIANTS.normal
     const offset = nextBurstOffset(key, variant)
     return {
@@ -2707,9 +2548,8 @@ function triggerDamageBurst(key, payload = {}) {
         return
     }
 
-    const source = pendingClickSources.get(normalizedKey) || 'normal'
     const part = findBossPartByKey(normalizedKey)
-    const burst = buildDamageBurst(normalizedKey, payload, part, source)
+    const burst = buildDamageBurst(normalizedKey, payload, part)
     const config = DAMAGE_VARIANTS[burst.type] || DAMAGE_VARIANTS.normal
     burst.particleCount = config.particles || 0
     burst.particleColors = config.colors || []
@@ -2780,32 +2620,6 @@ function triggerBleedBurst(partKey, payload = {}) {
     )
 }
 
-
-function clearAutoClickLocalState() {
-    autoClickEnabled.value = false
-    autoClickTargetKey.value = ''
-}
-
-async function syncAutoClickTargetOnServer(key) {
-    void key
-}
-
-async function startAutoClick() {
-    autoClickEnabled.value = false
-}
-
-async function stopAutoClick() {
-    autoClickEnabled.value = false
-}
-
-async function toggleAutoClick() {
-    if (autoClickEnabled.value) {
-        await stopAutoClick()
-        return
-    }
-
-    await startAutoClick()
-}
 
 async function loadState() {
     loading.value = true
@@ -2927,7 +2741,7 @@ async function joinRoom(roomId) {
     }
 }
 
-async function clickButton(key, options = {}) {
+async function clickButton(key) {
     if (!nickname.value || pendingKeys.value.has(key)) {
         return
     }
@@ -2942,7 +2756,6 @@ async function clickButton(key, options = {}) {
     const nextPending = new Set(pendingKeys.value)
     nextPending.add(key)
     pendingKeys.value = nextPending
-    pendingClickSources.set(key, options.source || 'normal')
     errorMessage.value = ''
 
     try {
@@ -2954,9 +2767,7 @@ async function clickButton(key, options = {}) {
         if (!sent) {
             throw new Error('实时连接尚未建立，正在重连，请稍后再试。')
         }
-        if (options.source !== 'auto' && options.source !== 'afk') {
-            playBattlePartSound(part?.type || part?.displayName || '')
-        }
+        playBattlePartSound(part?.type || part?.displayName || '')
     } catch (error) {
         clearPendingClicks(key)
         errorMessage.value = error.message || '点击失败，请稍后重试。'
@@ -3201,16 +3012,14 @@ async function submitNickname(turnstileToken = '') {
         nickname.value = resolvedNickname
         nicknameDraft.value = resolvedNickname
         passwordDraft.value = ''
-        await reportPresence(true)
         try {
-            await refreshProfileAndLoadAfkSettlement()
+            await loadPlayerProfile()
         } catch (error) {
             errorMessage.value = error.message || '资料加载失败，请稍后重试。'
         }
         if (currentPublicPage.value === 'shop') {
             await loadShopItems()
         }
-        startPresenceHeartbeat()
         startTaskPolling()
         await loadRooms()
         connectRealtime(resolvedNickname)
@@ -3230,8 +3039,6 @@ async function resetNickname() {
         // 忽略异常，继续清理本地状态。
     }
 
-    stopPresenceHeartbeat()
-    await reportPresence(false)
     clearPlayerSessionState()
     if (currentPublicPage.value === 'shop') {
         void loadShopItems()
@@ -3241,14 +3048,12 @@ async function resetNickname() {
 }
 
 function clearPlayerSessionState() {
-    stopPresenceHeartbeat()
     stopTaskPolling()
     nickname.value = ''
     nicknameDraft.value = ''
     passwordDraft.value = ''
     resetHallLeaderboardSnapshot()
     clearUserRealtimeState()
-    clearAutoClickLocalState()
     clearPendingClicks()
 }
 
@@ -3269,52 +3074,18 @@ async function loadPlayerSession() {
 
         nickname.value = resolvedNickname
         nicknameDraft.value = resolvedNickname
-        await reportPresence(true)
         try {
-            await refreshProfileAndLoadAfkSettlement()
+            await loadPlayerProfile()
         } catch (error) {
             errorMessage.value = error.message || '资料加载失败，请稍后重试。'
         }
         if (currentPublicPage.value === 'shop') {
             await loadShopItems()
         }
-        startPresenceHeartbeat()
         startTaskPolling()
     } catch {
         clearPlayerSessionState()
     }
-}
-
-async function reportPresence(visible) {
-    if (!nickname.value) {
-        return
-    }
-    try {
-        await fetch('/api/player/presence', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({visible}),
-        })
-    } catch {
-        // Presence 上报失败不阻断主流程。
-    }
-}
-
-function stopPresenceHeartbeat() {
-    if (!presenceHeartbeatTimer) {
-        return
-    }
-    window.clearInterval(presenceHeartbeatTimer)
-    presenceHeartbeatTimer = 0
-}
-
-function startPresenceHeartbeat() {
-    if (!nickname.value || document.visibilityState !== 'visible' || presenceHeartbeatTimer) {
-        return
-    }
-    presenceHeartbeatTimer = window.setInterval(() => {
-        void reportPresence(true)
-    }, AFK_HEARTBEAT_INTERVAL_MS)
 }
 
 function startTalentTick() {
@@ -3326,53 +3097,12 @@ function startTalentTick() {
     }, 200)
 }
 
-async function loadAfkSettlement() {
-    if (!nickname.value) {
-        return
-    }
-    try {
-        const response = await fetch('/api/player/afk/settlement')
-        if (!response.ok) {
-            return
-        }
-        const payload = await response.json()
-        const kills = Number(payload?.kills ?? 0)
-        const goldTotal = Number(payload?.goldTotal ?? 0)
-        const stoneTotal = Number(payload?.stoneTotal ?? 0)
-        const rewards = normalizeRewardList(payload?.rewards)
-        if (kills <= 0 && goldTotal <= 0 && stoneTotal <= 0 && rewards.length === 0) {
-            return
-        }
-        afkSettlement.value = {
-            kills,
-            goldTotal,
-            stoneTotal,
-            startedAt: Number(payload?.startedAt ?? 0),
-            endedAt: Number(payload?.endedAt ?? 0),
-            rewards,
-        }
-        openAfkRewardModal(afkSettlement.value)
-    } catch {
-        // 忽略结算拉取失败。
-    }
-}
-
-function closeAfkSettlementModal() {
-    afkSettlement.value = null
-    closeRewardModal()
-}
-
 function registerPublicPageLifecycle() {
     const handleVisibilityChange = () => {
-        const visible = document.visibilityState === 'visible'
-        if (visible) {
-            startPresenceHeartbeat()
-        } else {
-            stopPresenceHeartbeat()
-        }
-        void reportPresence(visible)
-        if (visible) {
-            void refreshProfileAndLoadAfkSettlement()
+        if (document.visibilityState === 'visible' && nickname.value) {
+            void loadPlayerProfile().catch((error) => {
+                errorMessage.value = error.message || '资料加载失败，请稍后重试。'
+            })
         }
     }
 
@@ -3386,9 +3116,6 @@ function registerPublicPageLifecycle() {
         await activatePublicPage(currentPublicPage.value)
         connectRealtime(nickname.value)
         document.addEventListener('visibilitychange', handleVisibilityChange)
-        startPresenceHeartbeat()
-        void reportPresence(true)
-        void refreshProfileAndLoadAfkSettlement()
 
         // 实时通道建立前先给出保守值，连接后会被实时在线人数事件覆盖。
         onlineCount.value = 1
@@ -3399,7 +3126,6 @@ function registerPublicPageLifecycle() {
         document.removeEventListener('visibilitychange', handleVisibilityChange)
         window.clearInterval(talentTickTimer)
         talentTickTimer = 0
-        stopPresenceHeartbeat()
         stopTaskPolling()
         realtimeTransport?.close()
         burstTimers.forEach((timer) => window.clearTimeout(timer))
@@ -3415,7 +3141,6 @@ export function usePublicPageState() {
     return {
         ANNOUNCEMENT_READ_KEY,
         ANNOUNCEMENT_CACHE_KEY,
-        AUTO_CLICK_RATE_LABEL,
         EQUIPMENT_ENHANCE_COST,
         GROWTH_FORMULA_TEXT,
         publicPages,
@@ -3498,8 +3223,6 @@ export function usePublicPageState() {
         postingMessage,
         messageDraft,
         messageError,
-        autoClickEnabled,
-        autoClickTargetKey,
         formatItemAffixLine,
         shopItems,
         loadingShopItems,
@@ -3507,15 +3230,12 @@ export function usePublicPageState() {
         stones,
         inscriptionStones,
         talentPoints,
-        stamina,
         equippedBattleClickSkinId,
         equippedBattleClickCursorImagePath,
-        afkSettlement,
         rewardModal,
         currentPublicPage,
         lastBossResourceVersion,
         burstTimers,
-        pendingClickSources,
         totalVotes,
         syncLabel,
         onlineCount,
@@ -3530,8 +3250,6 @@ export function usePublicPageState() {
         effectiveIncrement,
         normalDamage,
         criticalDamage,
-        canStartAutoClick,
-        autoClickStatus,
         bossStatusLabel,
         bossProgress,
         equippedItems,
@@ -3552,7 +3270,6 @@ export function usePublicPageState() {
         formatPercentWithDelta,
         readErrorMessage,
         closeAnnouncementModal,
-        closeAfkSettlementModal,
         closeRewardModal,
         loadHallLeaderboardSnapshot,
         loadMessages,
@@ -3560,11 +3277,8 @@ export function usePublicPageState() {
         submitMessage,
         claimTask,
         purchaseShopItem,
-        purchaseStaminaFull,
-        upgradeStaminaCap,
         equipShopItem,
         unequipShopItem,
-        toggleAutoClick,
         resetHallLeaderboardSnapshot,
         loadRooms,
         joinRoom,

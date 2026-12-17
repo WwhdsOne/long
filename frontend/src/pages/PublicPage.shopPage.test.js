@@ -12,6 +12,12 @@ const battleSource = readFileSync(path.resolve(currentDir, './BattlePage.vue'), 
 const styleSource = readFileSync(path.resolve(currentDir, '../style.css'), 'utf8')
 
 describe('PublicPage 商店接线', () => {
+    it('商店和战斗页不再请求体力接口、显示体力入口或挂起体力弹窗', () => {
+        for (const source of [stateSource, shopPageSource, battleSource, styleSource]) {
+            expect(source).not.toMatch(/stamina|体力|挂机/i)
+        }
+    })
+
     it('前台导航新增独立商店页并挂载 ShopPage 组件', () => {
         expect(pageSource).toContain("import ShopPage from './ShopPage.vue'")
         expect(pageSource).toContain("currentPublicPage === 'shop'")

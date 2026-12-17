@@ -188,7 +188,7 @@ func (s *Store) ClaimTaskReward(ctx context.Context, nickname string, taskID str
 	if ttl := taskCycleTTL(*taskDef, nowUnix); ttl > 0 {
 		pipe.Expire(ctx, progressKey, ttl)
 	}
-	if _, err := pipe.Exec(ctx); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe); err != nil {
 		return UserState{}, err
 	}
 

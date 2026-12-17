@@ -60,8 +60,6 @@ var ErrShopItemNotOwned = errors.New("shop item not owned")
 var ErrShopInsufficientGold = errors.New("shop insufficient gold")
 var ErrShopUnsupportedItemType = errors.New("shop unsupported item type")
 var ErrAccountRiskBanned = errors.New("account risk banned")
-var ErrStaminaAlreadyFull = errors.New("stamina already full")
-var ErrStaminaMaxLevelReached = errors.New("stamina max level reached")
 
 const (
 	bossStatusActive   = "active"
@@ -389,7 +387,6 @@ type UserState struct {
 	Tasks                              []PlayerTask         `json:"tasks,omitempty"`
 	TalentEvents                       []TalentTriggerEvent `json:"talentEvents,omitempty"`
 	TalentCombatState                  *TalentCombatState   `json:"talentCombatState,omitempty"`
-	Stamina                            StaminaState         `json:"stamina"`
 	EquippedBattleClickSkinID          string               `json:"equippedBattleClickSkinId"`
 	EquippedBattleClickCursorImagePath string               `json:"equippedBattleClickCursorImagePath"`
 }
@@ -417,19 +414,8 @@ type State struct {
 	TalentPoints                       int64                  `json:"talentPoints"`
 	RecentRewards                      []Reward               `json:"recentRewards,omitempty"`
 	TalentCombatState                  *TalentCombatState     `json:"talentCombatState,omitempty"`
-	Stamina                            StaminaState           `json:"stamina"`
 	EquippedBattleClickSkinID          string                 `json:"equippedBattleClickSkinId"`
 	EquippedBattleClickCursorImagePath string                 `json:"equippedBattleClickCursorImagePath"`
-}
-
-// AfkSettlement 挂机结算汇总。
-type AfkSettlement struct {
-	Kills      int64    `json:"kills"`
-	GoldTotal  int64    `json:"goldTotal"`
-	StoneTotal int64    `json:"stoneTotal"`
-	StartedAt  int64    `json:"startedAt"`
-	EndedAt    int64    `json:"endedAt"`
-	Rewards    []Reward `json:"rewards,omitempty"`
 }
 
 // SalvageResult 装备分解结果。
@@ -473,7 +459,6 @@ type ClickResult struct {
 	RecentRewards        []Reward               `json:"recentRewards,omitempty"`
 	TalentEvents         []TalentTriggerEvent   `json:"talentEvents,omitempty"`
 	TalentCombatState    *TalentCombatState     `json:"talentCombatState,omitempty"`
-	Stamina              StaminaState           `json:"stamina"`
 	PartStateDeltas      []BossPartStateDelta   `json:"partStateDeltas,omitempty"`
 	BroadcastUserAll     bool                   `json:"-"`
 }
@@ -566,9 +551,6 @@ type StoreOptions struct {
 	ShopPurchaseLogStore interface {
 		WriteShopPurchaseLog(context.Context, ShopPurchaseLog) error
 	}
-	StaminaPurchaseLogStore interface {
-		WriteStaminaPurchaseLog(context.Context, StaminaPurchaseLog) error
-	}
 	AccountRiskEventLogStore interface {
 		WriteAccountRiskEvent(context.Context, AccountRiskEventLog) error
 	}
@@ -576,6 +558,10 @@ type StoreOptions struct {
 
 // Store Redis 投票存储，管理按钮列表、点击计数、Boss 与装备状态
 type Store struct {
+	roomRegistry                  roomRegistry
+	roomLifecycle                 RoomLifecycle
+	frozenStats                   sync.Map
+	roomLocks                     sync.Map
 	client                        redis.UniversalClient
 	namespace                     string
 	equipmentIndexKey             string
@@ -604,14 +590,11 @@ type Store struct {
 	playerInstancesPrefix         string
 	loadoutPrefix                 string
 	lastRewardPrefix              string
-	staminaPrefix                 string
-	staminaDailyBuyPrefix         string
 	accountRiskIndexKey           string
 	accountRiskEventPrefix        string
 	accountRiskEventSeqPrefix     string
 	accountRiskBanPrefix          string
 	accountRiskBanStartPrefix     string
-	accountRiskLastPurchasePrefix string
 	equipmentInstanceSeqKey       string
 	equipmentSpentPrefix          string
 	equipmentEnhancePrefix        string
@@ -666,9 +649,6 @@ type Store struct {
 	}
 	shopPurchaseLogStore interface {
 		WriteShopPurchaseLog(context.Context, ShopPurchaseLog) error
-	}
-	staminaPurchaseLogStore interface {
-		WriteStaminaPurchaseLog(context.Context, StaminaPurchaseLog) error
 	}
 	accountRiskEventLogStore interface {
 		WriteAccountRiskEvent(context.Context, AccountRiskEventLog) error
@@ -728,14 +708,11 @@ func NewStore(client redis.UniversalClient, namespace string, options StoreOptio
 		playerInstancesPrefix:         namespace + "player-instances:",
 		loadoutPrefix:                 namespace + "user-loadout:",
 		lastRewardPrefix:              namespace + "user-last-reward:",
-		staminaPrefix:                 namespace + "player:stamina:",
-		staminaDailyBuyPrefix:         namespace + "player:stamina:buy-count:",
 		accountRiskIndexKey:           namespace + "anti-script:players",
 		accountRiskEventPrefix:        namespace + "anti-script:events:",
 		accountRiskEventSeqPrefix:     namespace + "anti-script:event-seq:",
 		accountRiskBanPrefix:          namespace + "anti-script:ban:",
 		accountRiskBanStartPrefix:     namespace + "anti-script:ban-start:",
-		accountRiskLastPurchasePrefix: namespace + "player:stamina:last-purchase-at:",
 		equipmentInstanceSeqKey:       namespace + "instance:seq",
 		equipmentSpentPrefix:          namespace + "user-equipment-spent:",
 		equipmentEnhancePrefix:        namespace + "user-equipment-enhance:",
@@ -764,7 +741,6 @@ func NewStore(client redis.UniversalClient, namespace string, options StoreOptio
 		taskCycleArchiveStore:    options.TaskCycleArchiveStore,
 		shopCatalogStore:         options.ShopCatalogStore,
 		shopPurchaseLogStore:     options.ShopPurchaseLogStore,
-		staminaPurchaseLogStore:  options.StaminaPurchaseLogStore,
 		accountRiskEventLogStore: options.AccountRiskEventLogStore,
 		combatStatsCache:         make(map[string]CombatStats),
 		equipmentDefinitionCache: make(map[string]cachedEquipmentDefinition),
@@ -990,12 +966,6 @@ func (s *Store) getUserState(ctx context.Context, nickname string, includeProfil
 		CombatStats:   s.baseCombatStats(),
 		RecentRewards: []Reward{},
 		Tasks:         []PlayerTask{},
-		Stamina: StaminaState{
-			Current:            staminaBaseMax,
-			Max:                staminaBaseMax,
-			NextFullBuyPrice:   staminaFirstFullBuyPrice,
-			NextCapUpgradeCost: staminaUpgradeCost(1),
-		},
 	}
 	userState.RoomID = hallRoomID
 	totalBossKills, err := s.totalBossKills(ctx)
@@ -1042,12 +1012,6 @@ func (s *Store) getUserState(ctx context.Context, nickname string, includeProfil
 		return UserState{}, err
 	}
 	userState.UserStats = &userStats
-
-	staminaState, err := s.GetStaminaState(ctx, normalizedNickname)
-	if err != nil {
-		return UserState{}, err
-	}
-	userState.Stamina = staminaState
 
 	if includeProfile {
 		instances, err := s.itemInstancesByIDForNickname(ctx, normalizedNickname)
@@ -1134,16 +1098,11 @@ func (s *Store) GetPlayerResources(ctx context.Context, nickname string) (Player
 	if err != nil {
 		return PlayerResources{}, err
 	}
-	staminaState, err := s.GetStaminaState(ctx, normalizedNickname)
-	if err != nil {
-		return PlayerResources{}, err
-	}
 	return PlayerResources{
 		Gold:              resources.Gold,
 		Stones:            resources.Stones,
 		InscriptionStones: resources.InscriptionStones,
 		TalentPoints:      resources.TalentPoints,
-		Stamina:           staminaState,
 	}, nil
 }
 
@@ -1157,13 +1116,6 @@ func (s *Store) ClickButton(ctx context.Context, slug string, nickname string, c
 		return ClickResult{}, err
 	} else if banned {
 		return ClickResult{}, ErrAccountRiskBanned
-	}
-	if recordRisk, err := s.shouldRecordPostStaminaPurchaseClick(ctx, normalizedNickname); err != nil {
-		return ClickResult{}, err
-	} else if recordRisk {
-		if _, err := s.RecordAccountRiskEvent(ctx, normalizedNickname, AccountRiskEventPostStaminaPurchaseClick); err != nil {
-			return ClickResult{}, err
-		}
 	}
 	slug = strings.TrimSpace(slug)
 	if !strings.HasPrefix(slug, bossPartClickSlugPrefix) {
@@ -1209,7 +1161,7 @@ func (s *Store) EquipItem(ctx context.Context, nickname string, instanceID strin
 		Score:  float64(now),
 		Member: normalizedNickname,
 	})
-	if _, err := pipe.Exec(ctx); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe); err != nil {
 		return State{}, err
 	}
 	s.invalidatePlayerCombatCaches(normalizedNickname)
@@ -1245,7 +1197,7 @@ func (s *Store) UnequipItem(ctx context.Context, nickname string, instanceID str
 		Score:  float64(now),
 		Member: normalizedNickname,
 	})
-	if _, err := pipe.Exec(ctx); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe); err != nil {
 		return State{}, err
 	}
 	s.invalidatePlayerCombatCaches(normalizedNickname)
@@ -1326,7 +1278,7 @@ func (s *Store) EnhanceItemBatch(ctx context.Context, nickname string, instanceI
 		Score:  float64(now),
 		Member: normalizedNickname,
 	})
-	if _, err := pipe.Exec(ctx); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe); err != nil {
 		return State{}, err
 	}
 	s.invalidatePlayerCombatCaches(normalizedNickname)
@@ -1385,7 +1337,7 @@ func (s *Store) InscribeItem(ctx context.Context, nickname string, instanceID st
 		Score:  float64(now),
 		Member: normalizedNickname,
 	})
-	if _, err := pipe.Exec(ctx); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe); err != nil {
 		return State{}, err
 	}
 	s.invalidatePlayerCombatCaches(normalizedNickname)
@@ -1483,7 +1435,7 @@ func (s *Store) SalvageItem(ctx context.Context, nickname string, instanceID str
 			pipe.HDel(ctx, s.loadoutKey(normalizedNickname), definition.Slot)
 		}
 	}
-	if _, err := pipe.Exec(ctx); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, instance.InstanceID); err != nil {
 		return SalvageResult{}, err
 	}
 
@@ -1613,7 +1565,9 @@ func (s *Store) BulkSalvageUnequipped(ctx context.Context, nickname string) (Bul
 	result.SalvagedCount = len(candidates)
 
 	pipe := s.client.TxPipeline()
+	salvageIDs := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
+		salvageIDs = append(salvageIDs, candidate.instance.InstanceID)
 		pipe.SRem(ctx, s.playerInstancesKey(normalizedNickname), candidate.instance.InstanceID)
 		pipe.Del(ctx, s.equipmentInstanceKey(candidate.instance.InstanceID))
 		if candidate.slot != "" {
@@ -1633,7 +1587,7 @@ func (s *Store) BulkSalvageUnequipped(ctx context.Context, nickname string) (Bul
 	if stoneGain > 0 {
 		pipe.HIncrBy(ctx, s.resourceKey(normalizedNickname), "stones", stoneGain)
 	}
-	if _, err := pipe.Exec(ctx); err != nil {
+	if err := s.execBattleWrite(ctx, normalizedNickname, pipe, salvageIDs...); err != nil {
 		return BulkSalvageResult{}, err
 	}
 
@@ -1842,7 +1796,6 @@ func ComposeState(snapshot Snapshot, userState UserState) State {
 		TalentPoints:                       userState.TalentPoints,
 		RecentRewards:                      userState.RecentRewards,
 		TalentCombatState:                  userState.TalentCombatState,
-		Stamina:                            userState.Stamina,
 		EquippedBattleClickSkinID:          userState.EquippedBattleClickSkinID,
 		EquippedBattleClickCursorImagePath: userState.EquippedBattleClickCursorImagePath,
 	}
@@ -1880,138 +1833,6 @@ func (s *Store) applyClickCountOnly(ctx context.Context, nickname string, delta 
 	}, nil
 }
 
-func (s *Store) AutoClickBossPart(ctx context.Context, _ string, nickname string) (ClickResult, error) {
-	return s.AttackBossPartAFK(ctx, nickname)
-}
-
-// AttackBossPartAFK 执行一次挂机攻击，不增加点击数，伤害按攻击力*0.5 向下取整。
-func (s *Store) AttackBossPartAFK(ctx context.Context, nickname string) (ClickResult, error) {
-	roomID, err := s.ResolvePlayerRoom(ctx, nickname)
-	if err != nil {
-		return ClickResult{}, err
-	}
-	return s.AttackBossPartAFKInRoom(ctx, nickname, s.combatRoomID(roomID))
-}
-
-// AttackBossPartAFKInRoom 在指定房间执行一次挂机攻击。
-func (s *Store) AttackBossPartAFKInRoom(ctx context.Context, nickname string, roomID string) (ClickResult, error) {
-	normalizedNickname, err := s.validatedNickname(nickname)
-	if err != nil {
-		return ClickResult{}, err
-	}
-	if _, banned, err := s.GetAccountRiskBanStatus(ctx, normalizedNickname); err != nil {
-		return ClickResult{}, err
-	} else if banned {
-		return ClickResult{}, ErrAccountRiskBanned
-	}
-	roomID = s.normalizeRoomID(roomID)
-	boss, err := s.currentBossForRoom(ctx, roomID)
-	if err != nil {
-		return ClickResult{}, err
-	}
-	if boss == nil || boss.Status != bossStatusActive || len(boss.Parts) == 0 {
-		return ClickResult{}, nil
-	}
-
-	loadout, _, err := s.loadoutForNickname(ctx, normalizedNickname)
-	if err != nil {
-		return ClickResult{}, nil
-	}
-	combatStats, err := s.combatStatsForNickname(ctx, normalizedNickname, loadout)
-	if err != nil {
-		return ClickResult{}, nil
-	}
-
-	targetIdx := s.selectTargetPart(boss.Parts, normalizedNickname)
-	if targetIdx < 0 {
-		return ClickResult{}, nil
-	}
-	part := &boss.Parts[targetIdx]
-	if !part.Alive || part.CurrentHP <= 0 {
-		return ClickResult{}, nil
-	}
-
-	damage := max(int64(math.Floor(float64(maxInt64(0, combatStats.AttackPower))*0.5)), 0)
-	if part.DamageAffinity == PartDamageAffinityMagicOnly {
-		damage = 0
-	}
-	_, actualDamage, _ := applyBossPartDamageDelta(boss, part, damage)
-	allDead := true
-	for _, p := range boss.Parts {
-		if p.Alive {
-			allDead = false
-			break
-		}
-	}
-	if allDead {
-		boss.Status = bossStatusDefeated
-		boss.DefeatedAt = s.now().Unix()
-	}
-
-	partsRaw, marshalErr := encodeBossParts(boss.Parts)
-	if marshalErr != nil {
-		return ClickResult{}, nil
-	}
-	bossValues := map[string]any{
-		"parts":      partsRaw,
-		"current_hp": strconv.FormatInt(boss.CurrentHP, 10),
-		"status":     boss.Status,
-	}
-	if boss.DefeatedAt != 0 {
-		bossValues["defeated_at"] = strconv.FormatInt(boss.DefeatedAt, 10)
-	}
-
-	pipe := s.client.TxPipeline()
-	pipe.HSet(ctx, s.bossCurrentKeyForRoom(roomID), bossValues)
-	if actualDamage > 0 {
-		pipe.ZIncrBy(ctx, s.bossDamageKey(boss.ID), float64(actualDamage), normalizedNickname)
-	}
-	if _, execErr := pipe.Exec(ctx); execErr != nil {
-		return ClickResult{}, nil
-	}
-
-	result := ClickResult{
-		Delta:      0,
-		RoomID:     roomID,
-		Boss:       boss,
-		BossDamage: actualDamage,
-		DamageType: resolveBossDamageType(resolveBossDamageTypeInput{
-			PartType:    part.Type,
-			Critical:    false,
-			BossDamage:  actualDamage,
-			BossMaxHP:   boss.MaxHP,
-			IsCollapsed: false,
-			IsAfkAttack: true,
-		}),
-		UserStats: UserStats{
-			Nickname: normalizedNickname,
-		},
-	}
-	if actualDamage > 0 {
-		if myBossDamage, summaryErr := s.client.ZScore(ctx, s.bossDamageKey(boss.ID), normalizedNickname).Result(); summaryErr == nil {
-			result.MyBossDamage = int64(math.Round(myBossDamage))
-		}
-		if bossLeaderboardCount, summaryErr := s.client.ZCard(ctx, s.bossDamageKey(boss.ID)).Result(); summaryErr == nil {
-			result.BossLeaderboardCount = int(bossLeaderboardCount)
-		}
-	}
-
-	if allDead {
-		result.BroadcastUserAll = true
-		nextBoss, earnedRewards, finalizeErr := s.finalizeBossKill(ctx, boss, true, normalizedNickname)
-		if finalizeErr != nil {
-			return result, nil
-		}
-		if len(earnedRewards) > 0 {
-			result.RecentRewards = earnedRewards
-		}
-		if nextBoss != nil {
-			result.Boss = nextBoss
-		}
-	}
-	return result, nil
-}
-
 func (s *Store) clickBossPart(ctx context.Context, target string, nickname string, comboCount int64) (ClickResult, error) {
 	x, y, ok := parseBossPartClickTarget(target)
 	if !ok {
@@ -2041,17 +1862,9 @@ func (s *Store) clickBossPart(ctx context.Context, target string, nickname strin
 	}
 	magicOnly := part.DamageAffinity == PartDamageAffinityMagicOnly
 
-	staminaState, hasStamina, err := s.consumeManualStamina(ctx, nickname)
+	_, critical, err := s.nextIncrement(ctx, nickname)
 	if err != nil {
 		return ClickResult{}, err
-	}
-
-	critical := false
-	if hasStamina {
-		_, critical, err = s.nextIncrement(ctx, nickname)
-		if err != nil {
-			return ClickResult{}, err
-		}
 	}
 	if magicOnly {
 		critical = false
@@ -2061,12 +1874,7 @@ func (s *Store) clickBossPart(ctx context.Context, target string, nickname strin
 		return ClickResult{}, err
 	}
 	result.RoomID = roomID
-	result.Stamina = staminaState
-	fixedDamage := int64(0)
-	if !hasStamina && !magicOnly {
-		fixedDamage = 1
-	}
-	result, err = s.applyBossPartDamage(ctx, boss, nickname, critical, result, targetIdx, comboCount, fixedDamage)
+	result, err = s.applyBossPartDamage(ctx, boss, nickname, critical, result, targetIdx, comboCount)
 	if err != nil {
 		return ClickResult{}, err
 	}
@@ -2076,11 +1884,7 @@ func (s *Store) clickBossPart(ctx context.Context, target string, nickname strin
 	return result, nil
 }
 
-func (s *Store) applyBossPartDamage(ctx context.Context, boss *Boss, nickname string, critical bool, result ClickResult, targetIdx int, comboCount int64, fixedDamage int64) (ClickResult, error) {
-	if fixedDamage > 0 {
-		return s.applyFixedBossPartDamage(ctx, boss, nickname, result, targetIdx, fixedDamage)
-	}
-
+func (s *Store) applyBossPartDamage(ctx context.Context, boss *Boss, nickname string, critical bool, result ClickResult, targetIdx int, comboCount int64) (ClickResult, error) {
 	loadout, _, err := s.loadoutForNickname(ctx, nickname)
 	if err != nil {
 		return result, nil
@@ -2296,7 +2100,6 @@ func (s *Store) applyBossPartDamage(ctx context.Context, boss *Boss, nickname st
 		BossDamage:  totalDamage,
 		BossMaxHP:   boss.MaxHP,
 		IsCollapsed: isCollapsed,
-		IsAfkAttack: false,
 	})
 	if magicOnly && totalDamage <= 0 {
 		result.DamageType = "physicalInvalid"
@@ -2387,97 +2190,13 @@ func (s *Store) applyBossPartDamage(ctx context.Context, boss *Boss, nickname st
 
 	if allDead {
 		result.BroadcastUserAll = true
-		nextBoss, _, finalizeErr := s.finalizeBossKill(ctx, boss, false, "")
+		nextBoss, finalizeErr := s.finalizeBossKill(ctx, boss)
 		if finalizeErr != nil {
 			return result, nil
 		}
 		result.Boss = nextBoss
 	}
 
-	return result, nil
-}
-
-func (s *Store) applyFixedBossPartDamage(ctx context.Context, boss *Boss, nickname string, result ClickResult, targetIdx int, fixedDamage int64) (ClickResult, error) {
-	if targetIdx < 0 {
-		targetIdx = s.selectTargetPart(boss.Parts, nickname)
-	}
-	if targetIdx < 0 {
-		return result, nil
-	}
-	part := &boss.Parts[targetIdx]
-	if !part.Alive || part.CurrentHP <= 0 {
-		return result, ErrBossPartAlreadyDead
-	}
-
-	beforeHP, actualDamage, _ := applyBossPartDamageDelta(boss, part, fixedDamage)
-	result.BossDamage = actualDamage
-	result.Critical = false
-	result.DamageType = resolveBossDamageType(resolveBossDamageTypeInput{
-		PartType:    part.Type,
-		Critical:    false,
-		BossDamage:  actualDamage,
-		BossMaxHP:   boss.MaxHP,
-		IsCollapsed: false,
-		IsAfkAttack: false,
-	})
-	result.PartStateDeltas = append(result.PartStateDeltas, BossPartStateDelta{
-		X:        part.X,
-		Y:        part.Y,
-		Damage:   actualDamage,
-		BeforeHP: beforeHP,
-		AfterHP:  part.CurrentHP,
-		PartType: string(part.Type),
-	})
-
-	allDead := true
-	for _, p := range boss.Parts {
-		if p.Alive {
-			allDead = false
-			break
-		}
-	}
-	if allDead {
-		boss.Status = bossStatusDefeated
-		boss.DefeatedAt = s.now().Unix()
-	}
-
-	partsRaw, marshalErr := encodeBossParts(boss.Parts)
-	if marshalErr != nil {
-		return result, nil
-	}
-	bossValues := map[string]any{
-		"parts":      partsRaw,
-		"current_hp": strconv.FormatInt(boss.CurrentHP, 10),
-		"status":     boss.Status,
-	}
-	if boss.DefeatedAt != 0 {
-		bossValues["defeated_at"] = strconv.FormatInt(boss.DefeatedAt, 10)
-	}
-
-	pipe := s.client.TxPipeline()
-	pipe.HSet(ctx, s.bossCurrentKeyForRoom(boss.RoomID), bossValues)
-	if actualDamage > 0 {
-		pipe.ZIncrBy(ctx, s.bossDamageKey(boss.ID), float64(actualDamage), nickname)
-	}
-	if _, execErr := pipe.Exec(ctx); execErr != nil {
-		return result, nil
-	}
-	if actualDamage > 0 {
-		if myBossDamage, summaryErr := s.client.ZScore(ctx, s.bossDamageKey(boss.ID), nickname).Result(); summaryErr == nil {
-			result.MyBossDamage = int64(math.Round(myBossDamage))
-		}
-		if bossLeaderboardCount, summaryErr := s.client.ZCard(ctx, s.bossDamageKey(boss.ID)).Result(); summaryErr == nil {
-			result.BossLeaderboardCount = int(bossLeaderboardCount)
-		}
-	}
-	result.Boss = boss
-	if allDead {
-		result.BroadcastUserAll = true
-		nextBoss, _, finalizeErr := s.finalizeBossKill(ctx, boss, false, "")
-		if finalizeErr == nil {
-			result.Boss = nextBoss
-		}
-	}
 	return result, nil
 }
 
@@ -2626,7 +2345,7 @@ func (s *Store) ProcessTalentBleedTicks(ctx context.Context) ([]StateChange, err
 		}
 
 		change.BroadcastUserAll = true
-		if _, _, err := s.finalizeBossKill(ctx, boss, false, ""); err != nil {
+		if _, err := s.finalizeBossKill(ctx, boss); err != nil {
 			return nil, err
 		}
 		changes = append(changes, change)
@@ -2830,7 +2549,6 @@ type resolveBossDamageTypeInput struct {
 	BossDamage  int64
 	BossMaxHP   int64
 	IsCollapsed bool
-	IsAfkAttack bool
 }
 
 func resolveBossDamageType(input resolveBossDamageTypeInput) string {
@@ -2856,36 +2574,32 @@ func resolveBossDamageType(input resolveBossDamageTypeInput) string {
 	if input.PartType == PartTypeHeavy {
 		return "heavy"
 	}
-	if input.IsAfkAttack {
-		return "pursuit"
-	}
 	return "normal"
 }
 
-func (s *Store) finalizeBossKill(ctx context.Context, boss *Boss, afkMode bool, rewardNickname string) (*Boss, []Reward, error) {
+func (s *Store) finalizeBossKill(ctx context.Context, boss *Boss) (*Boss, error) {
 	if boss == nil || strings.TrimSpace(boss.ID) == "" {
-		return nil, nil, nil
+		return nil, nil
 	}
 	bossID := strings.TrimSpace(boss.ID)
 	bossName := strings.TrimSpace(boss.Name)
-	rewardNickname = strings.TrimSpace(rewardNickname)
 
 	acquired, err := s.client.SetNX(ctx, s.bossRewardLockKey(bossID), "1", 0).Result()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if !acquired {
 		current, currentErr := s.currentBossForRoom(ctx, boss.RoomID)
-		return current, nil, currentErr
+		return current, currentErr
 	}
 
 	lootEntries, err := s.loadBossLoot(ctx, bossID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	participants, err := s.client.ZRevRangeWithScores(ctx, s.bossDamageKey(bossID), 0, -1).Result()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	pipe := s.client.Pipeline()
@@ -2898,11 +2612,6 @@ func (s *Store) finalizeBossKill(ctx context.Context, boss *Boss, afkMode bool, 
 	inscriptionStoneMin := maxInt64(0, boss.InscriptionStoneDropCountMin)
 	inscriptionStoneMax := maxInt64(inscriptionStoneMin, boss.InscriptionStoneDropCountMax)
 	talentPointBase := maxInt64(0, boss.TalentPointsOnKill)
-	if afkMode {
-		goldBase = int64(math.Floor(float64(goldBase) * 0.5))
-		stoneBase = int64(math.Floor(float64(stoneBase) * 0.5))
-	}
-	rewardForNickname := make([]Reward, 0, len(lootEntries))
 	qualifiedNicknames := make([]string, 0, len(participants))
 	for _, participant := range participants {
 		nickname, ok := participant.Member.(string)
@@ -2935,7 +2644,7 @@ func (s *Store) finalizeBossKill(ctx context.Context, boss *Boss, afkMode bool, 
 		for _, reward := range s.rollLootDrops(lootEntries) {
 			instanceID, createErr := s.newEquipmentInstanceID(ctx)
 			if createErr != nil {
-				return nil, nil, createErr
+				return nil, createErr
 			}
 			pipe.HSet(ctx, s.equipmentInstanceKey(instanceID), map[string]any{
 				"item_id":       reward.ItemID,
@@ -2959,41 +2668,38 @@ func (s *Store) finalizeBossKill(ctx context.Context, boss *Boss, afkMode bool, 
 		}
 		if len(rewards) > 0 {
 			pipe.HSet(ctx, s.lastRewardKey(nickname), rewardRecordValues(rewards))
-			if rewardNickname != "" && nickname == rewardNickname {
-				rewardForNickname = append(rewardForNickname, rewards...)
-			}
 		}
 	}
 
 	if _, err = pipe.Exec(ctx); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, nickname := range qualifiedNicknames {
 		if recordErr := s.recordTaskEvent(ctx, nickname, TaskEventBossKill, 1); recordErr != nil {
-			return nil, nil, recordErr
+			return nil, recordErr
 		}
 	}
 
 	if err := s.SaveBossToHistory(ctx, boss); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	enabled, err := s.bossCycleEnabledForRoom(ctx, boss.RoomID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if enabled {
 		nextBoss, err := s.activateNextBossFromCycleForRoom(ctx, boss.RoomID, boss.TemplateID)
 		if err != nil && !errors.Is(err, ErrBossPoolEmpty) && !errors.Is(err, ErrBossCycleQueueEmpty) {
-			return nil, nil, err
+			return nil, err
 		}
 		if nextBoss != nil {
-			return nextBoss, rewardForNickname, nil
+			return nextBoss, nil
 		}
 	}
 
 	current, currentErr := s.currentBossForRoom(ctx, boss.RoomID)
-	return current, rewardForNickname, currentErr
+	return current, currentErr
 }
 
 func rollResourceReward(roller func(int) int, base int64, minMultiplier float64, maxMultiplier float64) int64 {
@@ -3101,6 +2807,16 @@ func (s *Store) combatStatsForNickname(ctx context.Context, nickname string, loa
 		return cached, nil
 	}
 
+	compiledTalents, err := s.compiledTalentSetForNickname(ctx, nickname)
+	if err != nil {
+		return CombatStats{}, err
+	}
+	result := s.combatStatsWithTalents(loadout, compiledTalents)
+	s.storeCombatStatsCache(nickname, result)
+	return result, nil
+}
+
+func (s *Store) combatStatsWithTalents(loadout Loadout, compiledTalents *CompiledTalentSet) CombatStats {
 	stats := s.baseCombatStats()
 
 	attackPower, armorPen, critRate, critDmgMult, allDamageAmplify, partTypeSoft, partTypeHeavy, partTypeWeak, magicProcRate, magicDamageBonus := loadoutBonuses(loadout)
@@ -3115,10 +2831,6 @@ func (s *Store) combatStatsForNickname(ctx context.Context, nickname string, loa
 	stats.MagicProcRate += magicProcRate
 	stats.MagicDamageMultiplier *= 1 + max(0.0, magicDamageBonus)
 
-	compiledTalents, err := s.compiledTalentSetForNickname(ctx, nickname)
-	if err != nil {
-		return CombatStats{}, err
-	}
 	mods := compiledTalents.Modifiers
 	if mods != nil {
 		stats.AttackPower = int64(float64(stats.AttackPower) * (1 + max(0.0, mods.AttackPowerPercent)))
@@ -3145,9 +2857,7 @@ func (s *Store) combatStatsForNickname(ctx context.Context, nickname string, loa
 	stats.MagicDamageMultiplier *= compiledTalents.Magic.DamageMultiplier
 	stats.CriticalChancePercent = clampFloat(stats.CriticalChancePercent, 0, 100)
 
-	result := deriveCombatStats(stats)
-	s.storeCombatStatsCache(nickname, result)
-	return result, nil
+	return deriveCombatStats(stats)
 }
 
 func (s *Store) baseCombatStats() CombatStats {
@@ -4085,7 +3795,6 @@ type PlayerResources struct {
 	Stones            int64
 	InscriptionStones int64
 	TalentPoints      int64
-	Stamina           StaminaState
 }
 
 type BossKillBackfillStats struct {

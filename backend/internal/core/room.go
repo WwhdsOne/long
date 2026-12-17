@@ -17,6 +17,22 @@ const hallRoomID = "hall"
 var ErrRoomNotFound = errors.New("room not found")
 var ErrRoomSwitchCooldown = errors.New("room switch cooldown")
 var ErrRoomNotJoinable = errors.New("room not joinable")
+var ErrBattleLocked = errors.New("战斗中不能执行此操作")
+var ErrRoomWindowClosed = errors.New("场间选择已结束")
+var ErrRoomCommandConflict = errors.New("房间命令编号重复或无效")
+var ErrRoomGenerationConflict = errors.New("房间代次已变化")
+var ErrRoomStartFailed = errors.New("房间服务未就绪")
+
+// RoomLifecycle 的 OpenRoom 必须等到对应的战斗进程就绪才返回。
+type RoomLifecycle interface {
+	OpenRoom(context.Context, string) error
+	CloseRoom(context.Context, string) error
+	Ready(context.Context, string) bool
+}
+
+func (s *Store) SetRoomLifecycle(lifecycle RoomLifecycle) {
+	s.roomLifecycle = lifecycle
+}
 
 // RoomConfig 控制可加入房间列表与切房冷却。
 type RoomConfig struct {
@@ -28,6 +44,7 @@ type RoomConfig struct {
 
 // RoomInfo 描述一个可选房间的当前运行态。
 type RoomInfo struct {
+	RoomStatus
 	ID                 string `json:"id"`
 	DisplayName        string `json:"displayName"`
 	Current            bool   `json:"current"`
@@ -46,17 +63,21 @@ type RoomInfo struct {
 
 // RoomList 是玩家视角的房间列表。
 type RoomList struct {
-	CurrentRoomID                  string     `json:"currentRoomId"`
-	SwitchCooldownRemainingSeconds int64      `json:"switchCooldownRemainingSeconds"`
-	Rooms                          []RoomInfo `json:"rooms"`
+	Session                        *RoomSession `json:"session"`
+	ServerTime                     int64        `json:"serverTime"`
+	CurrentRoomID                  string       `json:"currentRoomId"`
+	SwitchCooldownRemainingSeconds int64        `json:"switchCooldownRemainingSeconds"`
+	Rooms                          []RoomInfo   `json:"rooms"`
 }
 
 // RoomSwitchResult 是切房成功后的返回载荷。
 type RoomSwitchResult struct {
-	CurrentRoomID            string     `json:"currentRoomId"`
-	CooldownUntil            int64      `json:"cooldownUntil,omitempty"`
-	CooldownRemainingSeconds int64      `json:"cooldownRemainingSeconds,omitempty"`
-	Rooms                    []RoomInfo `json:"rooms"`
+	Session                  *RoomSession `json:"session"`
+	ServerTime               int64        `json:"serverTime"`
+	CurrentRoomID            string       `json:"currentRoomId"`
+	CooldownUntil            int64        `json:"cooldownUntil,omitempty"`
+	CooldownRemainingSeconds int64        `json:"cooldownRemainingSeconds,omitempty"`
+	Rooms                    []RoomInfo   `json:"rooms"`
 }
 
 func normalizeRoomConfig(cfg RoomConfig) RoomConfig {
@@ -75,7 +96,7 @@ func normalizeRoomConfig(cfg RoomConfig) RoomConfig {
 }
 
 func (s *Store) configuredRoomIDs() []string {
-	return configuredRoomIDsFromCount(s.roomConfig.Count)
+	return configuredRoomIDsFromCount(s.roomCount())
 }
 
 func configuredRoomIDsFromCount(count int) []string {
@@ -102,7 +123,8 @@ func (s *Store) isKnownRoom(roomID string) bool {
 	if roomID == "" {
 		return false
 	}
-	return slices.Contains(s.configuredRoomIDs(), roomID)
+	id, err := strconv.Atoi(roomID)
+	return err == nil && id > 0 && id <= s.roomCount() && strconv.Itoa(id) == roomID
 }
 
 func isHallRoomID(roomID string) bool {
@@ -191,6 +213,14 @@ func (s *Store) ResolvePlayerRoom(ctx context.Context, nickname string) (string,
 	if !ok {
 		return hallRoomID, nil
 	}
+	if s.roomLifecycle != nil {
+		// 升级前的房间偏好没有冻结快照，必须重新入房。
+		roomID, err := s.client.HGet(ctx, s.roomSessionKey(normalizedNickname), "room_id").Result()
+		if errors.Is(err, redis.Nil) || err == nil && !s.isKnownRoom(roomID) {
+			return hallRoomID, nil
+		}
+		return roomID, err
+	}
 	value, err := s.client.Get(ctx, s.playerRoomKey(normalizedNickname)).Result()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
@@ -202,7 +232,7 @@ func (s *Store) ResolvePlayerRoom(ctx context.Context, nickname string) (string,
 }
 
 func (s *Store) ListRooms(ctx context.Context, nickname string) (RoomList, error) {
-	currentRoomID, err := s.ResolvePlayerRoom(ctx, nickname)
+	view, err := s.GetRoomSession(ctx, nickname)
 	if err != nil {
 		return RoomList{}, err
 	}
@@ -210,12 +240,14 @@ func (s *Store) ListRooms(ctx context.Context, nickname string) (RoomList, error
 	if err != nil {
 		return RoomList{}, err
 	}
-	rooms, err := s.roomInfos(ctx, currentRoomID, remaining)
+	rooms, err := s.roomInfos(ctx, view.CurrentRoomID, remaining)
 	if err != nil {
 		return RoomList{}, err
 	}
 	return RoomList{
-		CurrentRoomID:                  currentRoomID,
+		Session:                        view.Session,
+		ServerTime:                     view.ServerTime,
+		CurrentRoomID:                  view.CurrentRoomID,
 		SwitchCooldownRemainingSeconds: remaining,
 		Rooms:                          rooms,
 	}, nil
@@ -229,6 +261,9 @@ func (s *Store) SwitchPlayerRoom(ctx context.Context, nickname string, targetRoo
 	targetRoomID = strings.TrimSpace(targetRoomID)
 	if !isHallRoomID(targetRoomID) && !s.isKnownRoom(targetRoomID) {
 		return RoomSwitchResult{}, ErrRoomNotFound
+	}
+	if s.roomLifecycle != nil {
+		return s.enterBattleRoom(ctx, normalizedNickname, targetRoomID)
 	}
 
 	nowUnix := s.now().Unix()
@@ -305,6 +340,10 @@ func (s *Store) roomSwitchCooldownUntil(ctx context.Context, nickname string) (i
 
 func (s *Store) roomInfos(ctx context.Context, currentRoomID string, cooldownRemaining int64) ([]RoomInfo, error) {
 	ids := s.configuredRoomIDs()
+	statuses, err := s.roomStatuses(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	rooms := make([]RoomInfo, 0, len(ids))
 	for _, id := range ids {
 		boss, err := s.currentBossForRoom(ctx, id)
@@ -312,7 +351,9 @@ func (s *Store) roomInfos(ctx context.Context, currentRoomID string, cooldownRem
 			return nil, err
 		}
 		onlineCount := 0
-		if boss != nil {
+		if s.roomLifecycle != nil {
+			onlineCount = statuses[id].MemberCount
+		} else if boss != nil {
 			count, err := s.client.ZCard(ctx, s.bossDamageKey(boss.ID)).Result()
 			if err != nil {
 				return nil, err
@@ -332,6 +373,7 @@ func (s *Store) roomInfos(ctx context.Context, currentRoomID string, cooldownRem
 			return nil, err
 		}
 		info := RoomInfo{
+			RoomStatus:         statuses[id],
 			ID:                 id,
 			DisplayName:        displayName,
 			Current:            id == currentRoomID,
@@ -340,6 +382,9 @@ func (s *Store) roomInfos(ctx context.Context, currentRoomID string, cooldownRem
 			CycleEnabled:       enabled,
 			QueueID:            s.queueIDForRoom(id),
 			CooldownRemainingS: cooldownRemaining,
+		}
+		if s.roomLifecycle != nil {
+			info.Joinable = info.Joinable && info.State == "open" && info.Phase != phaseAwaiting && info.Phase != phaseSettling
 		}
 		if boss != nil {
 			info.CurrentBossID = boss.ID

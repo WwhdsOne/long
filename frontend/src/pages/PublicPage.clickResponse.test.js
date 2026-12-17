@@ -27,9 +27,8 @@ describe('PublicPage 点击响应链路', () => {
         expect(clickSegment).not.toContain('liveConnected.value = true')
     })
 
-    it('页面不再使用本地 setTimeout 挂机循环', () => {
-        expect(stateSource).not.toContain('createAutoClickLoop')
-        expect(stateSource).toContain('async function startAutoClick')
-        expect(stateSource).toContain('async function stopAutoClick')
+    it('战斗只主动发送点击，离页不再自动攻击或补领挂机奖励', () => {
+        expect(stateSource).not.toMatch(/createAutoClickLoop|startAutoClick|stopAutoClick|autoClickTargetKey/)
+        expect(stateSource).not.toMatch(/\/api\/player\/(afk|presence)/)
     })
 })

@@ -233,7 +233,7 @@ func TestRoomCombatRustParity(t *testing.T) {
 				input.Critical = false
 			}
 			result := ClickResult{UserStats: UserStats{ClickCount: int64(i + 1)}}
-			result, err = store.applyBossPartDamage(t.Context(), boss, nick, critical, result, 0, combo, 0)
+			result, err = store.applyBossPartDamage(t.Context(), boss, nick, critical, result, 0, combo)
 			if err != nil || result.TalentCombatState == nil {
 				t.Fatalf("生成第 %d 组攻击失败 %v", seed, err)
 			}

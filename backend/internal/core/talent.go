@@ -1397,7 +1397,7 @@ func (s *Store) upgradeOverflowTalent(ctx context.Context, nickname string, stat
 	pipe := s.client.TxPipeline()
 	pipe.HSet(ctx, s.talentKey(nickname), TalentStateField, stateRaw)
 	pipe.HIncrBy(ctx, s.resourceKey(nickname), "talent_points", -TalentOverflowUpgradeCost)
-	_, err = pipe.Exec(ctx)
+	err = s.execBattleWrite(ctx, nickname, pipe)
 	if err == nil {
 		s.invalidatePlayerCombatCaches(nickname)
 	}
@@ -1460,7 +1460,7 @@ func (s *Store) UpgradeTalent(ctx context.Context, nickname string, talentID str
 	pipe := s.client.TxPipeline()
 	pipe.HSet(ctx, s.talentKey(nickname), TalentStateField, stateRaw)
 	pipe.HIncrBy(ctx, s.resourceKey(nickname), "talent_points", -diff)
-	_, err = pipe.Exec(ctx)
+	err = s.execBattleWrite(ctx, nickname, pipe)
 	if err == nil {
 		s.invalidatePlayerCombatCaches(nickname)
 	}
@@ -1474,10 +1474,6 @@ func (s *Store) ResetTalents(ctx context.Context, nickname string) error {
 		return err
 	}
 	state = normalizeTalentState(state)
-	if !hasAnyTalentStateData(state) {
-		return s.saveTalentState(ctx, nickname, newTalentState())
-	}
-
 	var refund int64
 	for id, level := range state.Talents {
 		def, ok := talentDefs[id]
@@ -1499,7 +1495,7 @@ func (s *Store) ResetTalents(ctx context.Context, nickname string) error {
 	if refund > 0 {
 		pipe.HIncrBy(ctx, s.resourceKey(nickname), "talent_points", refund)
 	}
-	_, err = pipe.Exec(ctx)
+	err = s.execBattleWrite(ctx, nickname, pipe)
 	if err == nil {
 		s.invalidatePlayerCombatCaches(nickname)
 	}

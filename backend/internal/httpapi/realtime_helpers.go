@@ -170,7 +170,7 @@ func clickRequestError(err error) *apiResponseError {
 		return &apiResponseError{
 			Status:  consts.StatusLocked,
 			Code:    "ACCOUNT_RISK_BANNED",
-			Message: "账号风险过高，当前不可手点/挂机/购买体力。",
+			Message: "账号风险过高，当前不可手动攻击。",
 		}
 	default:
 		return &apiResponseError{

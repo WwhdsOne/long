@@ -35,10 +35,8 @@ type RateLimitWindowConfig struct {
 }
 
 type AntiScriptPointsConfig struct {
-	ClickRateLimitHit        int64
-	LoginTurnstileInvalid    int64
-	StaminaTurnstileInvalid  int64
-	PostStaminaPurchaseClick int64
+	ClickRateLimitHit     int64
+	LoginTurnstileInvalid int64
 }
 
 type AntiScriptClickRateLimitConfig struct {
@@ -47,13 +45,12 @@ type AntiScriptClickRateLimitConfig struct {
 }
 
 type AntiScriptConfig struct {
-	ScoreWindow           time.Duration
-	PurchaseClickCooldown time.Duration
-	BanThreshold8h        int64
-	BanThreshold24h       int64
-	BanThreshold72h       int64
-	Points                AntiScriptPointsConfig
-	ClickRateLimit        AntiScriptClickRateLimitConfig
+	ScoreWindow     time.Duration
+	BanThreshold8h  int64
+	BanThreshold24h int64
+	BanThreshold72h int64
+	Points          AntiScriptPointsConfig
+	ClickRateLimit  AntiScriptClickRateLimitConfig
 }
 
 // AdminConfig 管理后台鉴权配置
@@ -94,13 +91,12 @@ type RealtimeConfig struct {
 	DebounceMs int
 }
 
-// TurnstileConfig 控制购买体力的人机验证。
+// TurnstileConfig 控制玩家登录时的人机验证。
 type TurnstileConfig struct {
-	Enabled                   bool
-	SiteKey                   string
-	SecretKey                 string
-	PurchaseStaminaSampleRate float64
-	VerifyTimeoutMS           int
+	Enabled         bool
+	SiteKey         string
+	SecretKey       string
+	VerifyTimeoutMS int
 }
 
 // LogConfig 控制结构化日志输出行为。
@@ -163,16 +159,13 @@ type fileConfig struct {
 	} `yaml:"redis"`
 	RedisPrefix string `yaml:"redis_prefix"`
 	AntiScript  struct {
-		ScoreWindowSeconds           int64 `yaml:"score_window_seconds"`
-		PurchaseClickCooldownSeconds int64 `yaml:"purchase_click_cooldown_seconds"`
-		BanThreshold8h               int64 `yaml:"ban_threshold_8h"`
-		BanThreshold24h              int64 `yaml:"ban_threshold_24h"`
-		BanThreshold72h              int64 `yaml:"ban_threshold_72h"`
-		Points                       struct {
-			ClickRateLimitHit        int64 `yaml:"click_rate_limit_hit"`
-			LoginTurnstileInvalid    int64 `yaml:"login_turnstile_invalid"`
-			StaminaTurnstileInvalid  int64 `yaml:"stamina_turnstile_invalid"`
-			PostStaminaPurchaseClick int64 `yaml:"post_stamina_purchase_click"`
+		ScoreWindowSeconds int64 `yaml:"score_window_seconds"`
+		BanThreshold8h     int64 `yaml:"ban_threshold_8h"`
+		BanThreshold24h    int64 `yaml:"ban_threshold_24h"`
+		BanThreshold72h    int64 `yaml:"ban_threshold_72h"`
+		Points             struct {
+			ClickRateLimitHit     int64 `yaml:"click_rate_limit_hit"`
+			LoginTurnstileInvalid int64 `yaml:"login_turnstile_invalid"`
 		} `yaml:"points"`
 		ClickRateLimit struct {
 			NicknameWhitelist []string `yaml:"nickname_whitelist"`
@@ -211,11 +204,10 @@ type fileConfig struct {
 		DebounceMs int `yaml:"debounce_ms"`
 	} `yaml:"realtime"`
 	Turnstile struct {
-		Enabled                   bool    `yaml:"enabled"`
-		SiteKey                   string  `yaml:"site_key"`
-		SecretKey                 string  `yaml:"secret_key"`
-		PurchaseStaminaSampleRate float64 `yaml:"purchase_stamina_sample_rate"`
-		VerifyTimeoutMS           int     `yaml:"verify_timeout_ms"`
+		Enabled         bool   `yaml:"enabled"`
+		SiteKey         string `yaml:"site_key"`
+		SecretKey       string `yaml:"secret_key"`
+		VerifyTimeoutMS int    `yaml:"verify_timeout_ms"`
 	} `yaml:"turnstile"`
 	Room struct {
 		Enabled               bool   `yaml:"enabled"`
@@ -298,16 +290,13 @@ func loadFromConsul() (Config, consulSource, error) {
 			TLSEnabled:   parsed.Redis.TLSEnabled,
 		},
 		AntiScript: AntiScriptConfig{
-			ScoreWindow:           time.Duration(parsed.AntiScript.ScoreWindowSeconds) * time.Second,
-			PurchaseClickCooldown: time.Duration(parsed.AntiScript.PurchaseClickCooldownSeconds) * time.Second,
-			BanThreshold8h:        parsed.AntiScript.BanThreshold8h,
-			BanThreshold24h:       parsed.AntiScript.BanThreshold24h,
-			BanThreshold72h:       parsed.AntiScript.BanThreshold72h,
+			ScoreWindow:     time.Duration(parsed.AntiScript.ScoreWindowSeconds) * time.Second,
+			BanThreshold8h:  parsed.AntiScript.BanThreshold8h,
+			BanThreshold24h: parsed.AntiScript.BanThreshold24h,
+			BanThreshold72h: parsed.AntiScript.BanThreshold72h,
 			Points: AntiScriptPointsConfig{
-				ClickRateLimitHit:        parsed.AntiScript.Points.ClickRateLimitHit,
-				LoginTurnstileInvalid:    parsed.AntiScript.Points.LoginTurnstileInvalid,
-				StaminaTurnstileInvalid:  parsed.AntiScript.Points.StaminaTurnstileInvalid,
-				PostStaminaPurchaseClick: parsed.AntiScript.Points.PostStaminaPurchaseClick,
+				ClickRateLimitHit:     parsed.AntiScript.Points.ClickRateLimitHit,
+				LoginTurnstileInvalid: parsed.AntiScript.Points.LoginTurnstileInvalid,
 			},
 			ClickRateLimit: AntiScriptClickRateLimitConfig{
 				NicknameWhitelist: normalizeStringList(parsed.AntiScript.ClickRateLimit.NicknameWhitelist),
@@ -343,11 +332,10 @@ func loadFromConsul() (Config, consulSource, error) {
 			DebounceMs: parsed.Realtime.DebounceMs,
 		},
 		Turnstile: TurnstileConfig{
-			Enabled:                   parsed.Turnstile.Enabled,
-			SiteKey:                   strings.TrimSpace(parsed.Turnstile.SiteKey),
-			SecretKey:                 strings.TrimSpace(parsed.Turnstile.SecretKey),
-			PurchaseStaminaSampleRate: parsed.Turnstile.PurchaseStaminaSampleRate,
-			VerifyTimeoutMS:           parsed.Turnstile.VerifyTimeoutMS,
+			Enabled:         parsed.Turnstile.Enabled,
+			SiteKey:         strings.TrimSpace(parsed.Turnstile.SiteKey),
+			SecretKey:       strings.TrimSpace(parsed.Turnstile.SecretKey),
+			VerifyTimeoutMS: parsed.Turnstile.VerifyTimeoutMS,
 		},
 		Log: LogConfig{
 			Level:         normalizeLogLevel(parsed.Log.Level),
@@ -413,8 +401,6 @@ func validate(config Config) error {
 		return errors.New("redis_prefix is required")
 	case config.AntiScript.ScoreWindow <= 0:
 		return errors.New("anti_script.score_window_seconds must be greater than 0")
-	case config.AntiScript.PurchaseClickCooldown < 0:
-		return errors.New("anti_script.purchase_click_cooldown_seconds must be greater than or equal to 0")
 	case config.AntiScript.BanThreshold8h <= 0:
 		return errors.New("anti_script.ban_threshold_8h must be greater than 0")
 	case config.AntiScript.BanThreshold24h <= config.AntiScript.BanThreshold8h:
@@ -425,10 +411,6 @@ func validate(config Config) error {
 		return errors.New("anti_script.points.click_rate_limit_hit must be greater than 0")
 	case config.AntiScript.Points.LoginTurnstileInvalid <= 0:
 		return errors.New("anti_script.points.login_turnstile_invalid must be greater than 0")
-	case config.AntiScript.Points.StaminaTurnstileInvalid <= 0:
-		return errors.New("anti_script.points.stamina_turnstile_invalid must be greater than 0")
-	case config.AntiScript.Points.PostStaminaPurchaseClick <= 0:
-		return errors.New("anti_script.points.post_stamina_purchase_click must be greater than 0")
 	case strings.TrimSpace(config.Admin.Username) == "":
 		return errors.New("admin.username is required")
 	case strings.TrimSpace(config.Admin.Password) == "":
@@ -459,8 +441,6 @@ func validate(config Config) error {
 		return errors.New("turnstile.site_key is required when turnstile is enabled")
 	case config.Turnstile.Enabled && strings.TrimSpace(config.Turnstile.SecretKey) == "":
 		return errors.New("turnstile.secret_key is required when turnstile is enabled")
-	case config.Turnstile.PurchaseStaminaSampleRate < 0 || config.Turnstile.PurchaseStaminaSampleRate > 1:
-		return errors.New("turnstile.purchase_stamina_sample_rate must be between 0 and 1")
 	case config.Turnstile.VerifyTimeoutMS <= 0:
 		return errors.New("turnstile.verify_timeout_ms must be greater than 0")
 	case config.Mongo.Enabled && strings.TrimSpace(config.Mongo.URI) == "":

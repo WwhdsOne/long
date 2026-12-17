@@ -55,7 +55,7 @@ func peekRequestBody(c *app.RequestContext) string {
 	if len(data) == 0 {
 		return ""
 	}
-	if (string(c.Path()) == "/api/shop/stamina/full/purchase" || string(c.Path()) == "/api/player/auth/login") && strings.Contains(string(data), "turnstileToken") {
+	if strings.Contains(string(data), "turnstileToken") {
 		var payload map[string]any
 		if err := sonic.Unmarshal(data, &payload); err == nil {
 			payload["turnstileToken"] = "[REDACTED]"

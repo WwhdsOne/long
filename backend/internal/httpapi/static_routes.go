@@ -60,7 +60,8 @@ func registerStaticRoutes(engine *route.Engine, _ Options) {
 
 	// /assets、/images、/effects 等目录用通配路由
 	engine.GET("/*filepath", func(_ context.Context, c *app.RequestContext) {
-		path := string(c.Param("filepath"))
+		// 通配参数可能不带前导斜杠，使用完整路径避免已下线的接口回退到首页。
+		path := string(c.Path())
 
 		if strings.HasPrefix(path, "/api/") || path == "/api" {
 			c.AbortWithStatus(consts.StatusNotFound)

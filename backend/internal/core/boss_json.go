@@ -314,6 +314,7 @@ func (e *BossHistoryEntry) UnmarshalJSON(data []byte) error {
 
 func (r RoomInfo) MarshalJSON() ([]byte, error) {
 	type roomInfoJSON struct {
+		RoomStatus
 		ID                 string `json:"id"`
 		DisplayName        string `json:"displayName"`
 		Current            bool   `json:"current"`
@@ -330,6 +331,7 @@ func (r RoomInfo) MarshalJSON() ([]byte, error) {
 		CooldownRemainingS int64  `json:"cooldownRemainingSeconds,omitempty"`
 	}
 	return sonic.Marshal(roomInfoJSON{
+		RoomStatus:         r.RoomStatus,
 		ID:                 r.ID,
 		DisplayName:        r.DisplayName,
 		Current:            r.Current,

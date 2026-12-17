@@ -208,6 +208,16 @@ func (s *Store) ActivateBoss(ctx context.Context, boss BossUpsert) (*Boss, error
 
 // ActivateBossInRoom 覆盖指定房间当前活动 Boss。
 func (s *Store) ActivateBossInRoom(ctx context.Context, roomID string, boss BossUpsert) (*Boss, error) {
+	if s.roomLifecycle != nil {
+		roomID = firstNonEmpty(boss.RoomID, roomID)
+		if !s.isKnownRoom(roomID) {
+			return nil, ErrRoomNotFound
+		}
+		defer s.lockRoom(strings.TrimSpace(roomID))()
+		if err := s.EnsureRoomIdle(ctx, roomID); err != nil {
+			return nil, err
+		}
+	}
 	roomID = s.normalizeRoomID(firstNonEmpty(boss.RoomID, roomID))
 	// 保存旧 Boss 到历史
 	if old, err := s.currentBossForRoom(ctx, roomID); err == nil && old != nil {
@@ -256,6 +266,16 @@ func (s *Store) DeactivateBoss(ctx context.Context) error {
 
 // DeactivateBossInRoom 清空指定房间当前 Boss。
 func (s *Store) DeactivateBossInRoom(ctx context.Context, roomID string) error {
+	if s.roomLifecycle != nil {
+		roomID = strings.TrimSpace(roomID)
+		if !s.isKnownRoom(roomID) {
+			return ErrRoomNotFound
+		}
+		defer s.lockRoom(roomID)()
+		if err := s.EnsureRoomIdle(ctx, roomID); err != nil {
+			return err
+		}
+	}
 	roomID = s.normalizeRoomID(roomID)
 	old, err := s.currentBossForRoom(ctx, roomID)
 	if err == nil && old != nil {

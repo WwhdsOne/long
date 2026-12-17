@@ -158,6 +158,16 @@ func (s *Store) SetBossCycleEnabled(ctx context.Context, enabled bool) (*Boss, e
 
 // SetBossCycleEnabledForRoom 设置指定房间 Boss 循环开关。
 func (s *Store) SetBossCycleEnabledForRoom(ctx context.Context, roomID string, enabled bool) (*Boss, error) {
+	if s.roomLifecycle != nil {
+		roomID = strings.TrimSpace(roomID)
+		if !s.isKnownRoom(roomID) {
+			return nil, ErrRoomNotFound
+		}
+		defer s.lockRoom(roomID)()
+		if err := s.EnsureRoomIdle(ctx, roomID); err != nil {
+			return nil, err
+		}
+	}
 	roomID = s.normalizeRoomID(roomID)
 	if enabled {
 		if _, err := s.loadBossTemplateQueueForRoom(ctx, roomID); err != nil {
@@ -232,6 +242,16 @@ func (s *Store) SetBossCycleQueue(ctx context.Context, templateIDs []string) ([]
 
 // SetBossCycleQueueForRoom 保存指定房间的 Boss 循环队列。
 func (s *Store) SetBossCycleQueueForRoom(ctx context.Context, roomID string, templateIDs []string) ([]string, error) {
+	if s.roomLifecycle != nil {
+		roomID = strings.TrimSpace(roomID)
+		if !s.isKnownRoom(roomID) {
+			return nil, ErrRoomNotFound
+		}
+		defer s.lockRoom(roomID)()
+		if err := s.EnsureRoomIdle(ctx, roomID); err != nil {
+			return nil, err
+		}
+	}
 	roomID = s.normalizeRoomID(roomID)
 	queue, err := s.normalizeBossCycleQueue(ctx, templateIDs)
 	if err != nil {

@@ -57,12 +57,12 @@ describe('PublicPage 三合一边界', () => {
         expect(armorySource).not.toContain('activeHudTab')
     })
 
-    it('击杀与挂机共用战利品弹窗，并提供装备网格', () => {
+    it('在线击杀战利品弹窗展示装备网格', () => {
         const battleSource = readFileSync(path.resolve(currentDir, './BattlePage.vue'), 'utf8')
         const stateSource = readFileSync(path.resolve(currentDir, './publicPageState.js'), 'utf8')
         expect(stateSource).toContain('const rewardModal = ref(null)')
         expect(stateSource).toContain('openOnlineRewardModal')
-        expect(stateSource).toContain('openAfkRewardModal')
+        expect(stateSource).not.toContain('openAfkRewardModal')
         expect(battleSource).toContain('v-if="rewardModal"')
         expect(battleSource).toContain('class="reward-grid"')
     })

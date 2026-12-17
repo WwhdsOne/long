@@ -2,9 +2,8 @@ package httpapi
 
 import (
 	"context"
-	"math/rand/v2"
-	"net/http"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -18,37 +17,11 @@ import (
 const cloudflareTurnstileVerifyURL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 
 const (
-	StaminaPurchaseTurnstileAllow       = "allow"
-	StaminaPurchaseTurnstileRequire     = "require"
-	StaminaPurchaseTurnstileInvalid     = "invalid"
-	StaminaPurchaseTurnstileUnavailable = "unavailable"
-
 	PlayerLoginTurnstileAllow       = "allow"
 	PlayerLoginTurnstileRequire     = "require"
 	PlayerLoginTurnstileInvalid     = "invalid"
 	PlayerLoginTurnstileUnavailable = "unavailable"
 )
-
-type StaminaPurchaseTurnstileRequest struct {
-	Nickname string
-	Token    string
-	RemoteIP string
-}
-
-type StaminaPurchaseTurnstileResult struct {
-	Decision string
-	SiteKey  string
-}
-
-type StaminaPurchaseTurnstileConfig struct {
-	Enabled                   bool
-	SiteKey                   string
-	SecretKey                 string
-	PurchaseStaminaSampleRate float64
-	VerifyTimeoutMS           int
-	HTTPClient                *http.Client
-	RandomFloat64             func() float64
-}
 
 type PlayerLoginTurnstileRequest struct {
 	Nickname string
@@ -69,16 +42,6 @@ type PlayerLoginTurnstileConfig struct {
 	HTTPClient      *http.Client
 }
 
-type staminaPurchaseTurnstileService struct {
-	enabled                   bool
-	siteKey                   string
-	secretKey                 string
-	purchaseStaminaSampleRate float64
-	verifyTimeout             time.Duration
-	httpClient                *http.Client
-	randomFloat64             func() float64
-}
-
 type playerLoginTurnstileService struct {
 	enabled       bool
 	siteKey       string
@@ -95,30 +58,6 @@ type turnstileVerifier struct {
 type turnstileVerifyResponse struct {
 	Success    bool     `json:"success"`
 	ErrorCodes []string `json:"error-codes"`
-}
-
-func NewStaminaPurchaseTurnstile(cfg StaminaPurchaseTurnstileConfig) StaminaPurchaseTurnstile {
-	client := cfg.HTTPClient
-	if client == nil {
-		client = http.DefaultClient
-	}
-	randomFloat64 := cfg.RandomFloat64
-	if randomFloat64 == nil {
-		randomFloat64 = rand.Float64
-	}
-	timeout := time.Duration(cfg.VerifyTimeoutMS) * time.Millisecond
-	if timeout <= 0 {
-		timeout = 3 * time.Second
-	}
-	return &staminaPurchaseTurnstileService{
-		enabled:                   cfg.Enabled,
-		siteKey:                   strings.TrimSpace(cfg.SiteKey),
-		secretKey:                 strings.TrimSpace(cfg.SecretKey),
-		purchaseStaminaSampleRate: cfg.PurchaseStaminaSampleRate,
-		verifyTimeout:             timeout,
-		httpClient:                client,
-		randomFloat64:             randomFloat64,
-	}
 }
 
 func NewPlayerLoginTurnstile(cfg PlayerLoginTurnstileConfig) PlayerLoginTurnstile {
@@ -140,38 +79,6 @@ func NewPlayerLoginTurnstile(cfg PlayerLoginTurnstileConfig) PlayerLoginTurnstil
 			httpClient:    client,
 		},
 	}
-}
-
-func (s *staminaPurchaseTurnstileService) CheckPurchaseStamina(ctx context.Context, req StaminaPurchaseTurnstileRequest) (StaminaPurchaseTurnstileResult, error) {
-	token := strings.TrimSpace(req.Token)
-	if !s.enabled {
-		return StaminaPurchaseTurnstileResult{Decision: StaminaPurchaseTurnstileAllow}, nil
-	}
-	if isLocalTurnstileRequest(req.RemoteIP) {
-		return StaminaPurchaseTurnstileResult{Decision: StaminaPurchaseTurnstileAllow}, nil
-	}
-
-	if token == "" {
-		if !s.shouldRequireVerification() {
-			xlog.L().Info("stamina purchase turnstile skipped",
-				zap.String("nickname", strings.TrimSpace(req.Nickname)),
-				zap.String("remote_ip", strings.TrimSpace(req.RemoteIP)))
-			return StaminaPurchaseTurnstileResult{Decision: StaminaPurchaseTurnstileAllow}, nil
-		}
-		xlog.L().Info("stamina purchase turnstile required",
-			zap.String("nickname", strings.TrimSpace(req.Nickname)),
-			zap.String("remote_ip", strings.TrimSpace(req.RemoteIP)))
-		return StaminaPurchaseTurnstileResult{
-			Decision: StaminaPurchaseTurnstileRequire,
-			SiteKey:  s.siteKey,
-		}, nil
-	}
-
-	return s.verifyToken(ctx, req, token), nil
-}
-
-func (s *staminaPurchaseTurnstileService) shouldRequireVerification() bool {
-	return s.randomFloat64() < s.purchaseStaminaSampleRate
 }
 
 func (s *playerLoginTurnstileService) CheckPlayerLogin(ctx context.Context, req PlayerLoginTurnstileRequest) (PlayerLoginTurnstileResult, error) {
@@ -199,22 +106,6 @@ func (s *playerLoginTurnstileService) CheckPlayerLogin(ctx context.Context, req 
 		return PlayerLoginTurnstileResult{Decision: PlayerLoginTurnstileInvalid}, nil
 	default:
 		return PlayerLoginTurnstileResult{Decision: PlayerLoginTurnstileUnavailable}, nil
-	}
-}
-
-func (s *staminaPurchaseTurnstileService) verifyToken(ctx context.Context, req StaminaPurchaseTurnstileRequest, token string) StaminaPurchaseTurnstileResult {
-	verifier := &turnstileVerifier{
-		secretKey:     s.secretKey,
-		verifyTimeout: s.verifyTimeout,
-		httpClient:    s.httpClient,
-	}
-	switch verifier.verifyToken(ctx, req.Nickname, req.RemoteIP, token, "stamina purchase turnstile") {
-	case turnstileVerifyAllow:
-		return StaminaPurchaseTurnstileResult{Decision: StaminaPurchaseTurnstileAllow}
-	case turnstileVerifyInvalid:
-		return StaminaPurchaseTurnstileResult{Decision: StaminaPurchaseTurnstileInvalid}
-	default:
-		return StaminaPurchaseTurnstileResult{Decision: StaminaPurchaseTurnstileUnavailable}
 	}
 }
 

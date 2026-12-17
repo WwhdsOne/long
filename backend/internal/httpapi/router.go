@@ -25,8 +25,6 @@ type ButtonStore interface {
 	GetPlayerResources(context.Context, string) (core.PlayerResources, error)
 	ClickButton(context.Context, string, string, int64) (core.ClickResult, error)
 	ClickBossPart(context.Context, string, string) (core.ClickResult, error)
-	AttackBossPartAFK(context.Context, string) (core.ClickResult, error)
-	AutoClickBossPart(context.Context, string, string) (core.ClickResult, error)
 	ValidateNickname(context.Context, string) error
 	EquipItem(context.Context, string, string) (core.State, error)
 	UnequipItem(context.Context, string, string) (core.State, error)
@@ -69,8 +67,6 @@ type ButtonStore interface {
 	GetTaskCycleResults(context.Context, string, string) (core.TaskCycleResultsView, error)
 	ListShopCatalogItemsForPlayer(context.Context, string) ([]core.ShopCatalogItemView, error)
 	PurchaseShopItem(context.Context, string, string) (core.UserState, error)
-	PurchaseStaminaFull(context.Context, string) (core.UserState, error)
-	UpgradeStaminaCap(context.Context, string) (core.UserState, error)
 	EquipShopItem(context.Context, string, string) (core.UserState, error)
 	UnequipShopItem(context.Context, string) (core.UserState, error)
 	ListShopItems(context.Context) ([]core.ShopItem, error)
@@ -117,11 +113,6 @@ type ChangePublisher interface {
 	PublishChange(context.Context, core.StateChange) error
 }
 
-// StaminaPurchaseTurnstile 负责购买体力的人机验证判定与校验。
-type StaminaPurchaseTurnstile interface {
-	CheckPurchaseStamina(context.Context, StaminaPurchaseTurnstileRequest) (StaminaPurchaseTurnstileResult, error)
-}
-
 // PlayerLoginTurnstile 负责玩家登录的人机验证判定与校验。
 type PlayerLoginTurnstile interface {
 	CheckPlayerLogin(context.Context, PlayerLoginTurnstileRequest) (PlayerLoginTurnstileResult, error)
@@ -162,31 +153,6 @@ type AccountRiskManager interface {
 	ClearAccountRiskState(context.Context, string) error
 }
 
-// AfkController 负责离页挂机状态流转与结算。
-type AfkController interface {
-	ReportPresence(context.Context, string, bool) error
-	ConsumeSettlement(string) core.AfkSettlement
-	Close() error
-}
-
-// AutoClickStatus 保留兼容类型，旧接口已下线。
-type AutoClickStatus struct {
-	Active        bool   `json:"active"`
-	ButtonKey     string `json:"buttonKey,omitempty"`
-	StartedAt     int64  `json:"startedAt,omitempty"`
-	UpdatedAt     int64  `json:"updatedAt,omitempty"`
-	IntervalMs    int64  `json:"intervalMs"`
-	RatePerSecond int    `json:"ratePerSecond"`
-}
-
-// AutoClickController 保留兼容接口，旧接口已下线。
-type AutoClickController interface {
-	Start(context.Context, string, string) (AutoClickStatus, error)
-	Stop(string) AutoClickStatus
-	Status(string) AutoClickStatus
-	Close() error
-}
-
 // PlayerAuthenticator 负责玩家昵称密码登录、JWT 校验和后台密码重置。
 type PlayerAuthenticator interface {
 	Login(context.Context, string, string) (string, string, error)
@@ -210,13 +176,10 @@ type Options struct {
 	StateView                   StateView
 	Broadcaster                 Broadcaster
 	ChangePublisher             ChangePublisher
-	StaminaPurchaseTurnstile    StaminaPurchaseTurnstile
 	PlayerLoginTurnstile        PlayerLoginTurnstile
 	ClickRiskDetector           ClickRiskDetector
 	AccountRisk                 AccountRiskManager
 	RateLimitNicknameWhitelist  []string
-	AutoClick                   AutoClickController
-	Afk                         AfkController
 	PlayerAuthenticator         PlayerAuthenticator
 	Events                      app.HandlerFunc
 	RealtimeHub                 RealtimeHub

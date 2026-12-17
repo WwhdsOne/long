@@ -1144,10 +1144,6 @@ export const realtime = $root.realtime = (() => {
          * @property {number|Long|null} [gold] UserDeltaPatch gold
          * @property {number|Long|null} [stones] UserDeltaPatch stones
          * @property {number|Long|null} [talentPoints] UserDeltaPatch talentPoints
-         * @property {number|Long|null} [staminaCurrent] UserDeltaPatch staminaCurrent
-         * @property {number|Long|null} [staminaMax] UserDeltaPatch staminaMax
-         * @property {number|Long|null} [staminaNextRecoverAt] UserDeltaPatch staminaNextRecoverAt
-         * @property {number|Long|null} [staminaRiskBanUntil] UserDeltaPatch staminaRiskBanUntil
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -1204,38 +1200,6 @@ export const realtime = $root.realtime = (() => {
         UserDeltaPatch.prototype.talentPoints = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
         /**
-         * UserDeltaPatch staminaCurrent.
-         * @member {number|Long} staminaCurrent
-         * @memberof realtime.UserDeltaPatch
-         * @instance
-         */
-        UserDeltaPatch.prototype.staminaCurrent = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * UserDeltaPatch staminaMax.
-         * @member {number|Long} staminaMax
-         * @memberof realtime.UserDeltaPatch
-         * @instance
-         */
-        UserDeltaPatch.prototype.staminaMax = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * UserDeltaPatch staminaNextRecoverAt.
-         * @member {number|Long} staminaNextRecoverAt
-         * @memberof realtime.UserDeltaPatch
-         * @instance
-         */
-        UserDeltaPatch.prototype.staminaNextRecoverAt = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * UserDeltaPatch staminaRiskBanUntil.
-         * @member {number|Long} staminaRiskBanUntil
-         * @memberof realtime.UserDeltaPatch
-         * @instance
-         */
-        UserDeltaPatch.prototype.staminaRiskBanUntil = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
          * Creates a new UserDeltaPatch instance using the specified properties.
          * @function create
          * @memberof realtime.UserDeltaPatch
@@ -1273,14 +1237,6 @@ export const realtime = $root.realtime = (() => {
                 writer.uint32(/* id 2, wireType 0 =*/16).int64(message.stones);
             if (message.talentPoints != null && $Object.hasOwnProperty.call(message, "talentPoints") && (typeof message.talentPoints === "object" ? message.talentPoints.low || message.talentPoints.high : message.talentPoints !== 0))
                 writer.uint32(/* id 3, wireType 0 =*/24).int64(message.talentPoints);
-            if (message.staminaCurrent != null && $Object.hasOwnProperty.call(message, "staminaCurrent") && (typeof message.staminaCurrent === "object" ? message.staminaCurrent.low || message.staminaCurrent.high : message.staminaCurrent !== 0))
-                writer.uint32(/* id 4, wireType 0 =*/32).int64(message.staminaCurrent);
-            if (message.staminaMax != null && $Object.hasOwnProperty.call(message, "staminaMax") && (typeof message.staminaMax === "object" ? message.staminaMax.low || message.staminaMax.high : message.staminaMax !== 0))
-                writer.uint32(/* id 5, wireType 0 =*/40).int64(message.staminaMax);
-            if (message.staminaNextRecoverAt != null && $Object.hasOwnProperty.call(message, "staminaNextRecoverAt") && (typeof message.staminaNextRecoverAt === "object" ? message.staminaNextRecoverAt.low || message.staminaNextRecoverAt.high : message.staminaNextRecoverAt !== 0))
-                writer.uint32(/* id 6, wireType 0 =*/48).int64(message.staminaNextRecoverAt);
-            if (message.staminaRiskBanUntil != null && $Object.hasOwnProperty.call(message, "staminaRiskBanUntil") && (typeof message.staminaRiskBanUntil === "object" ? message.staminaRiskBanUntil.low || message.staminaRiskBanUntil.high : message.staminaRiskBanUntil !== 0))
-                writer.uint32(/* id 7, wireType 0 =*/56).int64(message.staminaRiskBanUntil);
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -1365,42 +1321,6 @@ export const realtime = $root.realtime = (() => {
                             delete message.talentPoints;
                         continue;
                     }
-                case 4: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.staminaCurrent = value;
-                        else
-                            delete message.staminaCurrent;
-                        continue;
-                    }
-                case 5: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.staminaMax = value;
-                        else
-                            delete message.staminaMax;
-                        continue;
-                    }
-                case 6: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.staminaNextRecoverAt = value;
-                        else
-                            delete message.staminaNextRecoverAt;
-                        continue;
-                    }
-                case 7: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.staminaRiskBanUntil = value;
-                        else
-                            delete message.staminaRiskBanUntil;
-                        continue;
-                    }
                 }
                 reader.skipType(wireType, _depth, tag);
                 if (!reader.discardUnknown) {
@@ -1458,18 +1378,6 @@ export const realtime = $root.realtime = (() => {
             if (message.talentPoints != null && $Object.hasOwnProperty.call(message, "talentPoints"))
                 if (!$util.isInteger(message.talentPoints) && !(message.talentPoints && $util.isInteger(message.talentPoints.low) && $util.isInteger(message.talentPoints.high)))
                     return "talentPoints: integer|Long expected";
-            if (message.staminaCurrent != null && $Object.hasOwnProperty.call(message, "staminaCurrent"))
-                if (!$util.isInteger(message.staminaCurrent) && !(message.staminaCurrent && $util.isInteger(message.staminaCurrent.low) && $util.isInteger(message.staminaCurrent.high)))
-                    return "staminaCurrent: integer|Long expected";
-            if (message.staminaMax != null && $Object.hasOwnProperty.call(message, "staminaMax"))
-                if (!$util.isInteger(message.staminaMax) && !(message.staminaMax && $util.isInteger(message.staminaMax.low) && $util.isInteger(message.staminaMax.high)))
-                    return "staminaMax: integer|Long expected";
-            if (message.staminaNextRecoverAt != null && $Object.hasOwnProperty.call(message, "staminaNextRecoverAt"))
-                if (!$util.isInteger(message.staminaNextRecoverAt) && !(message.staminaNextRecoverAt && $util.isInteger(message.staminaNextRecoverAt.low) && $util.isInteger(message.staminaNextRecoverAt.high)))
-                    return "staminaNextRecoverAt: integer|Long expected";
-            if (message.staminaRiskBanUntil != null && $Object.hasOwnProperty.call(message, "staminaRiskBanUntil"))
-                if (!$util.isInteger(message.staminaRiskBanUntil) && !(message.staminaRiskBanUntil && $util.isInteger(message.staminaRiskBanUntil.low) && $util.isInteger(message.staminaRiskBanUntil.high)))
-                    return "staminaRiskBanUntil: integer|Long expected";
             return null;
         };
 
@@ -1521,46 +1429,6 @@ export const realtime = $root.realtime = (() => {
                         message.talentPoints = object.talentPoints;
                     else if (typeof object.talentPoints === "object")
                         message.talentPoints = new $util.LongBits(object.talentPoints.low >>> 0, object.talentPoints.high >>> 0).toNumber();
-            if (object.staminaCurrent != null)
-                if (typeof object.staminaCurrent === "object" ? object.staminaCurrent.low || object.staminaCurrent.high : $Number(object.staminaCurrent) !== 0)
-                    if ($util.Long)
-                        message.staminaCurrent = $util.Long.fromValue(object.staminaCurrent, false);
-                    else if (typeof object.staminaCurrent === "string")
-                        message.staminaCurrent = $parseInt(object.staminaCurrent, 10);
-                    else if (typeof object.staminaCurrent === "number")
-                        message.staminaCurrent = object.staminaCurrent;
-                    else if (typeof object.staminaCurrent === "object")
-                        message.staminaCurrent = new $util.LongBits(object.staminaCurrent.low >>> 0, object.staminaCurrent.high >>> 0).toNumber();
-            if (object.staminaMax != null)
-                if (typeof object.staminaMax === "object" ? object.staminaMax.low || object.staminaMax.high : $Number(object.staminaMax) !== 0)
-                    if ($util.Long)
-                        message.staminaMax = $util.Long.fromValue(object.staminaMax, false);
-                    else if (typeof object.staminaMax === "string")
-                        message.staminaMax = $parseInt(object.staminaMax, 10);
-                    else if (typeof object.staminaMax === "number")
-                        message.staminaMax = object.staminaMax;
-                    else if (typeof object.staminaMax === "object")
-                        message.staminaMax = new $util.LongBits(object.staminaMax.low >>> 0, object.staminaMax.high >>> 0).toNumber();
-            if (object.staminaNextRecoverAt != null)
-                if (typeof object.staminaNextRecoverAt === "object" ? object.staminaNextRecoverAt.low || object.staminaNextRecoverAt.high : $Number(object.staminaNextRecoverAt) !== 0)
-                    if ($util.Long)
-                        message.staminaNextRecoverAt = $util.Long.fromValue(object.staminaNextRecoverAt, false);
-                    else if (typeof object.staminaNextRecoverAt === "string")
-                        message.staminaNextRecoverAt = $parseInt(object.staminaNextRecoverAt, 10);
-                    else if (typeof object.staminaNextRecoverAt === "number")
-                        message.staminaNextRecoverAt = object.staminaNextRecoverAt;
-                    else if (typeof object.staminaNextRecoverAt === "object")
-                        message.staminaNextRecoverAt = new $util.LongBits(object.staminaNextRecoverAt.low >>> 0, object.staminaNextRecoverAt.high >>> 0).toNumber();
-            if (object.staminaRiskBanUntil != null)
-                if (typeof object.staminaRiskBanUntil === "object" ? object.staminaRiskBanUntil.low || object.staminaRiskBanUntil.high : $Number(object.staminaRiskBanUntil) !== 0)
-                    if ($util.Long)
-                        message.staminaRiskBanUntil = $util.Long.fromValue(object.staminaRiskBanUntil, false);
-                    else if (typeof object.staminaRiskBanUntil === "string")
-                        message.staminaRiskBanUntil = $parseInt(object.staminaRiskBanUntil, 10);
-                    else if (typeof object.staminaRiskBanUntil === "number")
-                        message.staminaRiskBanUntil = object.staminaRiskBanUntil;
-                    else if (typeof object.staminaRiskBanUntil === "object")
-                        message.staminaRiskBanUntil = new $util.LongBits(object.staminaRiskBanUntil.low >>> 0, object.staminaRiskBanUntil.high >>> 0).toNumber();
             return message;
         };
 
@@ -1597,26 +1465,6 @@ export const realtime = $root.realtime = (() => {
                     object.talentPoints = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
                 } else
                     object.talentPoints = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.staminaCurrent = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.staminaCurrent = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.staminaMax = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.staminaMax = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.staminaNextRecoverAt = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.staminaNextRecoverAt = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.staminaRiskBanUntil = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.staminaRiskBanUntil = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
             }
             if (message.gold != null && $Object.hasOwnProperty.call(message, "gold"))
                 if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
@@ -1639,34 +1487,6 @@ export const realtime = $root.realtime = (() => {
                     object.talentPoints = options.longs === $String ? $String(message.talentPoints) : message.talentPoints;
                 else
                     object.talentPoints = options.longs === $String ? $util.Long.prototype.toString.call(message.talentPoints) : options.longs === $Number ? new $util.LongBits(message.talentPoints.low >>> 0, message.talentPoints.high >>> 0).toNumber() : message.talentPoints;
-            if (message.staminaCurrent != null && $Object.hasOwnProperty.call(message, "staminaCurrent"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.staminaCurrent = typeof message.staminaCurrent === "number" ? $BigInt(message.staminaCurrent) : $util.Long.fromBits(message.staminaCurrent.low >>> 0, message.staminaCurrent.high >>> 0, false).toBigInt();
-                else if (typeof message.staminaCurrent === "number")
-                    object.staminaCurrent = options.longs === $String ? $String(message.staminaCurrent) : message.staminaCurrent;
-                else
-                    object.staminaCurrent = options.longs === $String ? $util.Long.prototype.toString.call(message.staminaCurrent) : options.longs === $Number ? new $util.LongBits(message.staminaCurrent.low >>> 0, message.staminaCurrent.high >>> 0).toNumber() : message.staminaCurrent;
-            if (message.staminaMax != null && $Object.hasOwnProperty.call(message, "staminaMax"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.staminaMax = typeof message.staminaMax === "number" ? $BigInt(message.staminaMax) : $util.Long.fromBits(message.staminaMax.low >>> 0, message.staminaMax.high >>> 0, false).toBigInt();
-                else if (typeof message.staminaMax === "number")
-                    object.staminaMax = options.longs === $String ? $String(message.staminaMax) : message.staminaMax;
-                else
-                    object.staminaMax = options.longs === $String ? $util.Long.prototype.toString.call(message.staminaMax) : options.longs === $Number ? new $util.LongBits(message.staminaMax.low >>> 0, message.staminaMax.high >>> 0).toNumber() : message.staminaMax;
-            if (message.staminaNextRecoverAt != null && $Object.hasOwnProperty.call(message, "staminaNextRecoverAt"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.staminaNextRecoverAt = typeof message.staminaNextRecoverAt === "number" ? $BigInt(message.staminaNextRecoverAt) : $util.Long.fromBits(message.staminaNextRecoverAt.low >>> 0, message.staminaNextRecoverAt.high >>> 0, false).toBigInt();
-                else if (typeof message.staminaNextRecoverAt === "number")
-                    object.staminaNextRecoverAt = options.longs === $String ? $String(message.staminaNextRecoverAt) : message.staminaNextRecoverAt;
-                else
-                    object.staminaNextRecoverAt = options.longs === $String ? $util.Long.prototype.toString.call(message.staminaNextRecoverAt) : options.longs === $Number ? new $util.LongBits(message.staminaNextRecoverAt.low >>> 0, message.staminaNextRecoverAt.high >>> 0).toNumber() : message.staminaNextRecoverAt;
-            if (message.staminaRiskBanUntil != null && $Object.hasOwnProperty.call(message, "staminaRiskBanUntil"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.staminaRiskBanUntil = typeof message.staminaRiskBanUntil === "number" ? $BigInt(message.staminaRiskBanUntil) : $util.Long.fromBits(message.staminaRiskBanUntil.low >>> 0, message.staminaRiskBanUntil.high >>> 0, false).toBigInt();
-                else if (typeof message.staminaRiskBanUntil === "number")
-                    object.staminaRiskBanUntil = options.longs === $String ? $String(message.staminaRiskBanUntil) : message.staminaRiskBanUntil;
-                else
-                    object.staminaRiskBanUntil = options.longs === $String ? $util.Long.prototype.toString.call(message.staminaRiskBanUntil) : options.longs === $Number ? new $util.LongBits(message.staminaRiskBanUntil.low >>> 0, message.staminaRiskBanUntil.high >>> 0).toNumber() : message.staminaRiskBanUntil;
             return object;
         };
 
@@ -7320,7 +7140,6 @@ export const realtime = $root.realtime = (() => {
          * @property {realtime.TalentCombatState.$Properties|null} [talentCombatState] UserDelta talentCombatState
          * @property {string|null} [equippedBattleClickSkinId] UserDelta equippedBattleClickSkinId
          * @property {string|null} [equippedBattleClickCursorImagePath] UserDelta equippedBattleClickCursorImagePath
-         * @property {realtime.StaminaState.$Properties|null} [stamina] UserDelta stamina
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -7475,14 +7294,6 @@ export const realtime = $root.realtime = (() => {
         UserDelta.prototype.equippedBattleClickCursorImagePath = "";
 
         /**
-         * UserDelta stamina.
-         * @member {realtime.StaminaState.$Properties|null|undefined} stamina
-         * @memberof realtime.UserDelta
-         * @instance
-         */
-        UserDelta.prototype.stamina = null;
-
-        /**
          * Creates a new UserDelta instance using the specified properties.
          * @function create
          * @memberof realtime.UserDelta
@@ -7546,8 +7357,6 @@ export const realtime = $root.realtime = (() => {
                 writer.uint32(/* id 14, wireType 2 =*/114).string(message.equippedBattleClickSkinId);
             if (message.equippedBattleClickCursorImagePath != null && $Object.hasOwnProperty.call(message, "equippedBattleClickCursorImagePath") && message.equippedBattleClickCursorImagePath !== "")
                 writer.uint32(/* id 15, wireType 2 =*/122).string(message.equippedBattleClickCursorImagePath);
-            if (message.stamina != null && $Object.hasOwnProperty.call(message, "stamina"))
-                $root.realtime.StaminaState.encode(message.stamina, writer.uint32(/* id 16, wireType 2 =*/130).fork(), _depth + 1).ldelim();
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -7723,12 +7532,6 @@ export const realtime = $root.realtime = (() => {
                             delete message.equippedBattleClickCursorImagePath;
                         continue;
                     }
-                case 16: {
-                        if (wireType !== 2)
-                            break;
-                        message.stamina = $root.realtime.StaminaState.decode(reader, reader.size(), $undefined, _depth + 1, message.stamina);
-                        continue;
-                    }
                 }
                 reader.skipType(wireType, _depth, tag);
                 if (!reader.discardUnknown) {
@@ -7844,11 +7647,6 @@ export const realtime = $root.realtime = (() => {
             if (message.equippedBattleClickCursorImagePath != null && $Object.hasOwnProperty.call(message, "equippedBattleClickCursorImagePath"))
                 if (!$util.isString(message.equippedBattleClickCursorImagePath))
                     return "equippedBattleClickCursorImagePath: string expected";
-            if (message.stamina != null && $Object.hasOwnProperty.call(message, "stamina")) {
-                let error = $root.realtime.StaminaState.verify(message.stamina, _depth + 1);
-                if (error)
-                    return "stamina." + error;
-            }
             return null;
         };
 
@@ -7974,11 +7772,6 @@ export const realtime = $root.realtime = (() => {
             if (object.equippedBattleClickCursorImagePath != null)
                 if (typeof object.equippedBattleClickCursorImagePath !== "string" || object.equippedBattleClickCursorImagePath.length)
                     message.equippedBattleClickCursorImagePath = $String(object.equippedBattleClickCursorImagePath);
-            if (object.stamina != null) {
-                if (!$util.isObject(object.stamina))
-                    throw $TypeError(".realtime.UserDelta.stamina: object expected");
-                message.stamina = $root.realtime.StaminaState.fromObject(object.stamina, _depth + 1);
-            }
             return message;
         };
 
@@ -8037,7 +7830,6 @@ export const realtime = $root.realtime = (() => {
                 object.talentCombatState = null;
                 object.equippedBattleClickSkinId = "";
                 object.equippedBattleClickCursorImagePath = "";
-                object.stamina = null;
             }
             if (message.userStats != null && $Object.hasOwnProperty.call(message, "userStats"))
                 object.userStats = $root.realtime.UserStats.toObject(message.userStats, options, _depth + 1);
@@ -8100,8 +7892,6 @@ export const realtime = $root.realtime = (() => {
                 object.equippedBattleClickSkinId = message.equippedBattleClickSkinId;
             if (message.equippedBattleClickCursorImagePath != null && $Object.hasOwnProperty.call(message, "equippedBattleClickCursorImagePath"))
                 object.equippedBattleClickCursorImagePath = message.equippedBattleClickCursorImagePath;
-            if (message.stamina != null && $Object.hasOwnProperty.call(message, "stamina"))
-                object.stamina = $root.realtime.StaminaState.toObject(message.stamina, options, _depth + 1);
             return object;
         };
 
@@ -8131,703 +7921,6 @@ export const realtime = $root.realtime = (() => {
         };
 
         return UserDelta;
-    })();
-
-    realtime.StaminaState = (function() {
-
-        /**
-         * Properties of a StaminaState.
-         * @typedef {Object} realtime.StaminaState.$Properties
-         * @property {number|Long|null} [current] StaminaState current
-         * @property {number|Long|null} [maxLevel] StaminaState maxLevel
-         * @property {number|Long|null} [max] StaminaState max
-         * @property {number|Long|null} [clickProgress] StaminaState clickProgress
-         * @property {number|Long|null} [nextRecoverAt] StaminaState nextRecoverAt
-         * @property {number|Long|null} [zeroAt] StaminaState zeroAt
-         * @property {number|Long|null} [dailyFullBuyCount] StaminaState dailyFullBuyCount
-         * @property {number|Long|null} [nextFullBuyPrice] StaminaState nextFullBuyPrice
-         * @property {number|Long|null} [nextCapUpgradeCost] StaminaState nextCapUpgradeCost
-         * @property {number|Long|null} [riskBanUntil] StaminaState riskBanUntil
-         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
-         */
-
-        /**
-         * Properties of a StaminaState.
-         * @memberof realtime
-         * @interface IStaminaState
-         * @augments realtime.StaminaState.$Properties
-         * @deprecated Use realtime.StaminaState.$Properties instead.
-         */
-
-        /**
-         * Shape of a StaminaState.
-         * @typedef {realtime.StaminaState.$Properties} realtime.StaminaState.$Shape
-         */
-
-        /**
-         * Constructs a new StaminaState.
-         * @memberof realtime
-         * @classdesc Represents a StaminaState.
-         * @constructor
-         * @param {realtime.StaminaState.$Properties=} [properties] Properties to set
-         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
-         */
-        const StaminaState = function (properties) {
-            if (properties)
-                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
-                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
-                        this[keys[i]] = properties[keys[i]];
-        };
-
-        /**
-         * StaminaState current.
-         * @member {number|Long} current
-         * @memberof realtime.StaminaState
-         * @instance
-         */
-        StaminaState.prototype.current = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * StaminaState maxLevel.
-         * @member {number|Long} maxLevel
-         * @memberof realtime.StaminaState
-         * @instance
-         */
-        StaminaState.prototype.maxLevel = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * StaminaState max.
-         * @member {number|Long} max
-         * @memberof realtime.StaminaState
-         * @instance
-         */
-        StaminaState.prototype.max = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * StaminaState clickProgress.
-         * @member {number|Long} clickProgress
-         * @memberof realtime.StaminaState
-         * @instance
-         */
-        StaminaState.prototype.clickProgress = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * StaminaState nextRecoverAt.
-         * @member {number|Long} nextRecoverAt
-         * @memberof realtime.StaminaState
-         * @instance
-         */
-        StaminaState.prototype.nextRecoverAt = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * StaminaState zeroAt.
-         * @member {number|Long} zeroAt
-         * @memberof realtime.StaminaState
-         * @instance
-         */
-        StaminaState.prototype.zeroAt = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * StaminaState dailyFullBuyCount.
-         * @member {number|Long} dailyFullBuyCount
-         * @memberof realtime.StaminaState
-         * @instance
-         */
-        StaminaState.prototype.dailyFullBuyCount = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * StaminaState nextFullBuyPrice.
-         * @member {number|Long} nextFullBuyPrice
-         * @memberof realtime.StaminaState
-         * @instance
-         */
-        StaminaState.prototype.nextFullBuyPrice = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * StaminaState nextCapUpgradeCost.
-         * @member {number|Long} nextCapUpgradeCost
-         * @memberof realtime.StaminaState
-         * @instance
-         */
-        StaminaState.prototype.nextCapUpgradeCost = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * StaminaState riskBanUntil.
-         * @member {number|Long} riskBanUntil
-         * @memberof realtime.StaminaState
-         * @instance
-         */
-        StaminaState.prototype.riskBanUntil = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
-
-        /**
-         * Creates a new StaminaState instance using the specified properties.
-         * @function create
-         * @memberof realtime.StaminaState
-         * @static
-         * @param {realtime.StaminaState.$Properties=} [properties] Properties to set
-         * @returns {realtime.StaminaState} StaminaState instance
-         * @type {{
-         *   (properties: realtime.StaminaState.$Shape): realtime.StaminaState & realtime.StaminaState.$Shape;
-         *   (properties?: realtime.StaminaState.$Properties): realtime.StaminaState;
-         * }}
-         */
-        StaminaState.create = function(properties) {
-            return new StaminaState(properties);
-        };
-
-        /**
-         * Encodes the specified StaminaState message. Does not implicitly {@link realtime.StaminaState.verify|verify} messages.
-         * @function encode
-         * @memberof realtime.StaminaState
-         * @static
-         * @param {realtime.StaminaState.$Properties} message StaminaState message or plain object to encode
-         * @param {$protobuf.Writer} [writer] Writer to encode to
-         * @returns {$protobuf.Writer} Writer
-         */
-        StaminaState.encode = function (message, writer, _depth) {
-            if (!writer)
-                writer = $Writer.create();
-            if (_depth === $undefined)
-                _depth = 0;
-            if (_depth > $util.recursionLimit)
-                throw $Error("max depth exceeded");
-            if (message.current != null && $Object.hasOwnProperty.call(message, "current") && (typeof message.current === "object" ? message.current.low || message.current.high : message.current !== 0))
-                writer.uint32(/* id 1, wireType 0 =*/8).int64(message.current);
-            if (message.maxLevel != null && $Object.hasOwnProperty.call(message, "maxLevel") && (typeof message.maxLevel === "object" ? message.maxLevel.low || message.maxLevel.high : message.maxLevel !== 0))
-                writer.uint32(/* id 2, wireType 0 =*/16).int64(message.maxLevel);
-            if (message.max != null && $Object.hasOwnProperty.call(message, "max") && (typeof message.max === "object" ? message.max.low || message.max.high : message.max !== 0))
-                writer.uint32(/* id 3, wireType 0 =*/24).int64(message.max);
-            if (message.clickProgress != null && $Object.hasOwnProperty.call(message, "clickProgress") && (typeof message.clickProgress === "object" ? message.clickProgress.low || message.clickProgress.high : message.clickProgress !== 0))
-                writer.uint32(/* id 4, wireType 0 =*/32).int64(message.clickProgress);
-            if (message.nextRecoverAt != null && $Object.hasOwnProperty.call(message, "nextRecoverAt") && (typeof message.nextRecoverAt === "object" ? message.nextRecoverAt.low || message.nextRecoverAt.high : message.nextRecoverAt !== 0))
-                writer.uint32(/* id 5, wireType 0 =*/40).int64(message.nextRecoverAt);
-            if (message.zeroAt != null && $Object.hasOwnProperty.call(message, "zeroAt") && (typeof message.zeroAt === "object" ? message.zeroAt.low || message.zeroAt.high : message.zeroAt !== 0))
-                writer.uint32(/* id 6, wireType 0 =*/48).int64(message.zeroAt);
-            if (message.dailyFullBuyCount != null && $Object.hasOwnProperty.call(message, "dailyFullBuyCount") && (typeof message.dailyFullBuyCount === "object" ? message.dailyFullBuyCount.low || message.dailyFullBuyCount.high : message.dailyFullBuyCount !== 0))
-                writer.uint32(/* id 7, wireType 0 =*/56).int64(message.dailyFullBuyCount);
-            if (message.nextFullBuyPrice != null && $Object.hasOwnProperty.call(message, "nextFullBuyPrice") && (typeof message.nextFullBuyPrice === "object" ? message.nextFullBuyPrice.low || message.nextFullBuyPrice.high : message.nextFullBuyPrice !== 0))
-                writer.uint32(/* id 8, wireType 0 =*/64).int64(message.nextFullBuyPrice);
-            if (message.nextCapUpgradeCost != null && $Object.hasOwnProperty.call(message, "nextCapUpgradeCost") && (typeof message.nextCapUpgradeCost === "object" ? message.nextCapUpgradeCost.low || message.nextCapUpgradeCost.high : message.nextCapUpgradeCost !== 0))
-                writer.uint32(/* id 9, wireType 0 =*/72).int64(message.nextCapUpgradeCost);
-            if (message.riskBanUntil != null && $Object.hasOwnProperty.call(message, "riskBanUntil") && (typeof message.riskBanUntil === "object" ? message.riskBanUntil.low || message.riskBanUntil.high : message.riskBanUntil !== 0))
-                writer.uint32(/* id 10, wireType 0 =*/80).int64(message.riskBanUntil);
-            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
-                for (let i = 0; i < message.$unknowns.length; ++i)
-                    writer.raw(message.$unknowns[i]);
-            return writer;
-        };
-
-        /**
-         * Encodes the specified StaminaState message, length delimited. Does not implicitly {@link realtime.StaminaState.verify|verify} messages.
-         * @function encodeDelimited
-         * @memberof realtime.StaminaState
-         * @static
-         * @param {realtime.StaminaState.$Properties} message StaminaState message or plain object to encode
-         * @param {$protobuf.Writer} [writer] Writer to encode to
-         * @returns {$protobuf.Writer} Writer
-         */
-        StaminaState.encodeDelimited = function(message, writer) {
-            return this.encode(message, (writer || $Writer.create()).fork()).ldelim();
-        };
-
-        /**
-         * Decodes a StaminaState message from the specified reader or buffer.
-         * @function decode
-         * @memberof realtime.StaminaState
-         * @static
-         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
-         * @param {number} [length] Message length if known beforehand
-         * @returns {realtime.StaminaState & realtime.StaminaState.$Shape} StaminaState
-         * @throws {Error} If the payload is not a reader or valid buffer
-         * @throws {$protobuf.util.ProtocolError} If required fields are missing
-         */
-        StaminaState.decode = function (reader, length, _end, _depth, _target) {
-            if (!(reader instanceof $Reader))
-                reader = $Reader.create(reader);
-            if (_depth === $undefined)
-                _depth = 0;
-            if (_depth > $Reader.recursionLimit)
-                throw $Error("max depth exceeded");
-            let end, message, value;
-            if (length === $undefined)
-                end = reader.len;
-            else {
-                end = reader.pos + length;
-                if (end > reader.len)
-                    throw $RangeError("index out of range");
-                length = reader.len;
-                reader.len = end;
-            }
-            message = _target || new $root.realtime.StaminaState();
-            while (reader.pos < end) {
-                let start = reader.pos;
-                let tag = reader.tag();
-                if (tag === _end) {
-                    _end = $undefined;
-                    break;
-                }
-                let wireType = tag & 7;
-                switch (tag >>>= 3) {
-                case 1: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.current = value;
-                        else
-                            delete message.current;
-                        continue;
-                    }
-                case 2: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.maxLevel = value;
-                        else
-                            delete message.maxLevel;
-                        continue;
-                    }
-                case 3: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.max = value;
-                        else
-                            delete message.max;
-                        continue;
-                    }
-                case 4: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.clickProgress = value;
-                        else
-                            delete message.clickProgress;
-                        continue;
-                    }
-                case 5: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.nextRecoverAt = value;
-                        else
-                            delete message.nextRecoverAt;
-                        continue;
-                    }
-                case 6: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.zeroAt = value;
-                        else
-                            delete message.zeroAt;
-                        continue;
-                    }
-                case 7: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.dailyFullBuyCount = value;
-                        else
-                            delete message.dailyFullBuyCount;
-                        continue;
-                    }
-                case 8: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.nextFullBuyPrice = value;
-                        else
-                            delete message.nextFullBuyPrice;
-                        continue;
-                    }
-                case 9: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.nextCapUpgradeCost = value;
-                        else
-                            delete message.nextCapUpgradeCost;
-                        continue;
-                    }
-                case 10: {
-                        if (wireType !== 0)
-                            break;
-                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
-                            message.riskBanUntil = value;
-                        else
-                            delete message.riskBanUntil;
-                        continue;
-                    }
-                }
-                reader.skipType(wireType, _depth, tag);
-                if (!reader.discardUnknown) {
-                    $util.makeProp(message, "$unknowns", false);
-                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
-                }
-            }
-            if (length !== $undefined) {
-                if (reader.pos !== end)
-                    throw $RangeError("index out of range");
-                reader.len = length;
-            }
-            if (_end !== $undefined)
-                throw $Error("missing end group");
-            return message;
-        };
-
-        /**
-         * Decodes a StaminaState message from the specified reader or buffer, length delimited.
-         * @function decodeDelimited
-         * @memberof realtime.StaminaState
-         * @static
-         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
-         * @returns {realtime.StaminaState & realtime.StaminaState.$Shape} StaminaState
-         * @throws {Error} If the payload is not a reader or valid buffer
-         * @throws {$protobuf.util.ProtocolError} If required fields are missing
-         */
-        StaminaState.decodeDelimited = function(reader) {
-            if (!(reader instanceof $Reader))
-                reader = new $Reader(reader);
-            return this.decode(reader, reader.size());
-        };
-
-        /**
-         * Verifies a StaminaState message.
-         * @function verify
-         * @memberof realtime.StaminaState
-         * @static
-         * @param {Object.<string,*>} message Plain object to verify
-         * @returns {string|null} `null` if valid, otherwise the reason why it is not
-         */
-        StaminaState.verify = function (message, _depth) {
-            if (typeof message !== "object" || message === null)
-                return "object expected";
-            if (_depth === $undefined)
-                _depth = 0;
-            if (_depth > $util.recursionLimit)
-                return "max depth exceeded";
-            if (message.current != null && $Object.hasOwnProperty.call(message, "current"))
-                if (!$util.isInteger(message.current) && !(message.current && $util.isInteger(message.current.low) && $util.isInteger(message.current.high)))
-                    return "current: integer|Long expected";
-            if (message.maxLevel != null && $Object.hasOwnProperty.call(message, "maxLevel"))
-                if (!$util.isInteger(message.maxLevel) && !(message.maxLevel && $util.isInteger(message.maxLevel.low) && $util.isInteger(message.maxLevel.high)))
-                    return "maxLevel: integer|Long expected";
-            if (message.max != null && $Object.hasOwnProperty.call(message, "max"))
-                if (!$util.isInteger(message.max) && !(message.max && $util.isInteger(message.max.low) && $util.isInteger(message.max.high)))
-                    return "max: integer|Long expected";
-            if (message.clickProgress != null && $Object.hasOwnProperty.call(message, "clickProgress"))
-                if (!$util.isInteger(message.clickProgress) && !(message.clickProgress && $util.isInteger(message.clickProgress.low) && $util.isInteger(message.clickProgress.high)))
-                    return "clickProgress: integer|Long expected";
-            if (message.nextRecoverAt != null && $Object.hasOwnProperty.call(message, "nextRecoverAt"))
-                if (!$util.isInteger(message.nextRecoverAt) && !(message.nextRecoverAt && $util.isInteger(message.nextRecoverAt.low) && $util.isInteger(message.nextRecoverAt.high)))
-                    return "nextRecoverAt: integer|Long expected";
-            if (message.zeroAt != null && $Object.hasOwnProperty.call(message, "zeroAt"))
-                if (!$util.isInteger(message.zeroAt) && !(message.zeroAt && $util.isInteger(message.zeroAt.low) && $util.isInteger(message.zeroAt.high)))
-                    return "zeroAt: integer|Long expected";
-            if (message.dailyFullBuyCount != null && $Object.hasOwnProperty.call(message, "dailyFullBuyCount"))
-                if (!$util.isInteger(message.dailyFullBuyCount) && !(message.dailyFullBuyCount && $util.isInteger(message.dailyFullBuyCount.low) && $util.isInteger(message.dailyFullBuyCount.high)))
-                    return "dailyFullBuyCount: integer|Long expected";
-            if (message.nextFullBuyPrice != null && $Object.hasOwnProperty.call(message, "nextFullBuyPrice"))
-                if (!$util.isInteger(message.nextFullBuyPrice) && !(message.nextFullBuyPrice && $util.isInteger(message.nextFullBuyPrice.low) && $util.isInteger(message.nextFullBuyPrice.high)))
-                    return "nextFullBuyPrice: integer|Long expected";
-            if (message.nextCapUpgradeCost != null && $Object.hasOwnProperty.call(message, "nextCapUpgradeCost"))
-                if (!$util.isInteger(message.nextCapUpgradeCost) && !(message.nextCapUpgradeCost && $util.isInteger(message.nextCapUpgradeCost.low) && $util.isInteger(message.nextCapUpgradeCost.high)))
-                    return "nextCapUpgradeCost: integer|Long expected";
-            if (message.riskBanUntil != null && $Object.hasOwnProperty.call(message, "riskBanUntil"))
-                if (!$util.isInteger(message.riskBanUntil) && !(message.riskBanUntil && $util.isInteger(message.riskBanUntil.low) && $util.isInteger(message.riskBanUntil.high)))
-                    return "riskBanUntil: integer|Long expected";
-            return null;
-        };
-
-        /**
-         * Creates a StaminaState message from a plain object. Also converts values to their respective internal types.
-         * @function fromObject
-         * @memberof realtime.StaminaState
-         * @static
-         * @param {Object.<string,*>} object Plain object
-         * @returns {realtime.StaminaState} StaminaState
-         */
-        StaminaState.fromObject = function (object, _depth) {
-            if (object instanceof $root.realtime.StaminaState)
-                return object;
-            if (!$util.isObject(object))
-                throw $TypeError(".realtime.StaminaState: object expected");
-            if (_depth === $undefined)
-                _depth = 0;
-            if (_depth > $util.recursionLimit)
-                throw $Error("max depth exceeded");
-            let message = new $root.realtime.StaminaState();
-            if (object.current != null)
-                if (typeof object.current === "object" ? object.current.low || object.current.high : $Number(object.current) !== 0)
-                    if ($util.Long)
-                        message.current = $util.Long.fromValue(object.current, false);
-                    else if (typeof object.current === "string")
-                        message.current = $parseInt(object.current, 10);
-                    else if (typeof object.current === "number")
-                        message.current = object.current;
-                    else if (typeof object.current === "object")
-                        message.current = new $util.LongBits(object.current.low >>> 0, object.current.high >>> 0).toNumber();
-            if (object.maxLevel != null)
-                if (typeof object.maxLevel === "object" ? object.maxLevel.low || object.maxLevel.high : $Number(object.maxLevel) !== 0)
-                    if ($util.Long)
-                        message.maxLevel = $util.Long.fromValue(object.maxLevel, false);
-                    else if (typeof object.maxLevel === "string")
-                        message.maxLevel = $parseInt(object.maxLevel, 10);
-                    else if (typeof object.maxLevel === "number")
-                        message.maxLevel = object.maxLevel;
-                    else if (typeof object.maxLevel === "object")
-                        message.maxLevel = new $util.LongBits(object.maxLevel.low >>> 0, object.maxLevel.high >>> 0).toNumber();
-            if (object.max != null)
-                if (typeof object.max === "object" ? object.max.low || object.max.high : $Number(object.max) !== 0)
-                    if ($util.Long)
-                        message.max = $util.Long.fromValue(object.max, false);
-                    else if (typeof object.max === "string")
-                        message.max = $parseInt(object.max, 10);
-                    else if (typeof object.max === "number")
-                        message.max = object.max;
-                    else if (typeof object.max === "object")
-                        message.max = new $util.LongBits(object.max.low >>> 0, object.max.high >>> 0).toNumber();
-            if (object.clickProgress != null)
-                if (typeof object.clickProgress === "object" ? object.clickProgress.low || object.clickProgress.high : $Number(object.clickProgress) !== 0)
-                    if ($util.Long)
-                        message.clickProgress = $util.Long.fromValue(object.clickProgress, false);
-                    else if (typeof object.clickProgress === "string")
-                        message.clickProgress = $parseInt(object.clickProgress, 10);
-                    else if (typeof object.clickProgress === "number")
-                        message.clickProgress = object.clickProgress;
-                    else if (typeof object.clickProgress === "object")
-                        message.clickProgress = new $util.LongBits(object.clickProgress.low >>> 0, object.clickProgress.high >>> 0).toNumber();
-            if (object.nextRecoverAt != null)
-                if (typeof object.nextRecoverAt === "object" ? object.nextRecoverAt.low || object.nextRecoverAt.high : $Number(object.nextRecoverAt) !== 0)
-                    if ($util.Long)
-                        message.nextRecoverAt = $util.Long.fromValue(object.nextRecoverAt, false);
-                    else if (typeof object.nextRecoverAt === "string")
-                        message.nextRecoverAt = $parseInt(object.nextRecoverAt, 10);
-                    else if (typeof object.nextRecoverAt === "number")
-                        message.nextRecoverAt = object.nextRecoverAt;
-                    else if (typeof object.nextRecoverAt === "object")
-                        message.nextRecoverAt = new $util.LongBits(object.nextRecoverAt.low >>> 0, object.nextRecoverAt.high >>> 0).toNumber();
-            if (object.zeroAt != null)
-                if (typeof object.zeroAt === "object" ? object.zeroAt.low || object.zeroAt.high : $Number(object.zeroAt) !== 0)
-                    if ($util.Long)
-                        message.zeroAt = $util.Long.fromValue(object.zeroAt, false);
-                    else if (typeof object.zeroAt === "string")
-                        message.zeroAt = $parseInt(object.zeroAt, 10);
-                    else if (typeof object.zeroAt === "number")
-                        message.zeroAt = object.zeroAt;
-                    else if (typeof object.zeroAt === "object")
-                        message.zeroAt = new $util.LongBits(object.zeroAt.low >>> 0, object.zeroAt.high >>> 0).toNumber();
-            if (object.dailyFullBuyCount != null)
-                if (typeof object.dailyFullBuyCount === "object" ? object.dailyFullBuyCount.low || object.dailyFullBuyCount.high : $Number(object.dailyFullBuyCount) !== 0)
-                    if ($util.Long)
-                        message.dailyFullBuyCount = $util.Long.fromValue(object.dailyFullBuyCount, false);
-                    else if (typeof object.dailyFullBuyCount === "string")
-                        message.dailyFullBuyCount = $parseInt(object.dailyFullBuyCount, 10);
-                    else if (typeof object.dailyFullBuyCount === "number")
-                        message.dailyFullBuyCount = object.dailyFullBuyCount;
-                    else if (typeof object.dailyFullBuyCount === "object")
-                        message.dailyFullBuyCount = new $util.LongBits(object.dailyFullBuyCount.low >>> 0, object.dailyFullBuyCount.high >>> 0).toNumber();
-            if (object.nextFullBuyPrice != null)
-                if (typeof object.nextFullBuyPrice === "object" ? object.nextFullBuyPrice.low || object.nextFullBuyPrice.high : $Number(object.nextFullBuyPrice) !== 0)
-                    if ($util.Long)
-                        message.nextFullBuyPrice = $util.Long.fromValue(object.nextFullBuyPrice, false);
-                    else if (typeof object.nextFullBuyPrice === "string")
-                        message.nextFullBuyPrice = $parseInt(object.nextFullBuyPrice, 10);
-                    else if (typeof object.nextFullBuyPrice === "number")
-                        message.nextFullBuyPrice = object.nextFullBuyPrice;
-                    else if (typeof object.nextFullBuyPrice === "object")
-                        message.nextFullBuyPrice = new $util.LongBits(object.nextFullBuyPrice.low >>> 0, object.nextFullBuyPrice.high >>> 0).toNumber();
-            if (object.nextCapUpgradeCost != null)
-                if (typeof object.nextCapUpgradeCost === "object" ? object.nextCapUpgradeCost.low || object.nextCapUpgradeCost.high : $Number(object.nextCapUpgradeCost) !== 0)
-                    if ($util.Long)
-                        message.nextCapUpgradeCost = $util.Long.fromValue(object.nextCapUpgradeCost, false);
-                    else if (typeof object.nextCapUpgradeCost === "string")
-                        message.nextCapUpgradeCost = $parseInt(object.nextCapUpgradeCost, 10);
-                    else if (typeof object.nextCapUpgradeCost === "number")
-                        message.nextCapUpgradeCost = object.nextCapUpgradeCost;
-                    else if (typeof object.nextCapUpgradeCost === "object")
-                        message.nextCapUpgradeCost = new $util.LongBits(object.nextCapUpgradeCost.low >>> 0, object.nextCapUpgradeCost.high >>> 0).toNumber();
-            if (object.riskBanUntil != null)
-                if (typeof object.riskBanUntil === "object" ? object.riskBanUntil.low || object.riskBanUntil.high : $Number(object.riskBanUntil) !== 0)
-                    if ($util.Long)
-                        message.riskBanUntil = $util.Long.fromValue(object.riskBanUntil, false);
-                    else if (typeof object.riskBanUntil === "string")
-                        message.riskBanUntil = $parseInt(object.riskBanUntil, 10);
-                    else if (typeof object.riskBanUntil === "number")
-                        message.riskBanUntil = object.riskBanUntil;
-                    else if (typeof object.riskBanUntil === "object")
-                        message.riskBanUntil = new $util.LongBits(object.riskBanUntil.low >>> 0, object.riskBanUntil.high >>> 0).toNumber();
-            return message;
-        };
-
-        /**
-         * Creates a plain object from a StaminaState message. Also converts values to other types if specified.
-         * @function toObject
-         * @memberof realtime.StaminaState
-         * @static
-         * @param {realtime.StaminaState} message StaminaState
-         * @param {$protobuf.IConversionOptions} [options] Conversion options
-         * @returns {Object.<string,*>} Plain object
-         */
-        StaminaState.toObject = function (message, options, _depth) {
-            if (!options)
-                options = {};
-            if (_depth === $undefined)
-                _depth = 0;
-            if (_depth > $util.recursionLimit)
-                throw $Error("max depth exceeded");
-            let object = {};
-            if (options.defaults) {
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.current = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.current = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.maxLevel = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.maxLevel = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.max = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.max = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.clickProgress = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.clickProgress = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.nextRecoverAt = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.nextRecoverAt = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.zeroAt = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.zeroAt = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.dailyFullBuyCount = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.dailyFullBuyCount = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.nextFullBuyPrice = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.nextFullBuyPrice = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.nextCapUpgradeCost = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.nextCapUpgradeCost = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-                if ($util.Long) {
-                    let long = new $util.Long(0, 0, false);
-                    object.riskBanUntil = options.longs === $String ? long.toString() : options.longs === $Number ? long.toNumber() : typeof $BigInt !== "undefined" && options.longs === $BigInt ? long.toBigInt() : long;
-                } else
-                    object.riskBanUntil = options.longs === $String ? "0" : typeof $BigInt !== "undefined" && options.longs === $BigInt ? $BigInt("0") : 0;
-            }
-            if (message.current != null && $Object.hasOwnProperty.call(message, "current"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.current = typeof message.current === "number" ? $BigInt(message.current) : $util.Long.fromBits(message.current.low >>> 0, message.current.high >>> 0, false).toBigInt();
-                else if (typeof message.current === "number")
-                    object.current = options.longs === $String ? $String(message.current) : message.current;
-                else
-                    object.current = options.longs === $String ? $util.Long.prototype.toString.call(message.current) : options.longs === $Number ? new $util.LongBits(message.current.low >>> 0, message.current.high >>> 0).toNumber() : message.current;
-            if (message.maxLevel != null && $Object.hasOwnProperty.call(message, "maxLevel"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.maxLevel = typeof message.maxLevel === "number" ? $BigInt(message.maxLevel) : $util.Long.fromBits(message.maxLevel.low >>> 0, message.maxLevel.high >>> 0, false).toBigInt();
-                else if (typeof message.maxLevel === "number")
-                    object.maxLevel = options.longs === $String ? $String(message.maxLevel) : message.maxLevel;
-                else
-                    object.maxLevel = options.longs === $String ? $util.Long.prototype.toString.call(message.maxLevel) : options.longs === $Number ? new $util.LongBits(message.maxLevel.low >>> 0, message.maxLevel.high >>> 0).toNumber() : message.maxLevel;
-            if (message.max != null && $Object.hasOwnProperty.call(message, "max"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.max = typeof message.max === "number" ? $BigInt(message.max) : $util.Long.fromBits(message.max.low >>> 0, message.max.high >>> 0, false).toBigInt();
-                else if (typeof message.max === "number")
-                    object.max = options.longs === $String ? $String(message.max) : message.max;
-                else
-                    object.max = options.longs === $String ? $util.Long.prototype.toString.call(message.max) : options.longs === $Number ? new $util.LongBits(message.max.low >>> 0, message.max.high >>> 0).toNumber() : message.max;
-            if (message.clickProgress != null && $Object.hasOwnProperty.call(message, "clickProgress"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.clickProgress = typeof message.clickProgress === "number" ? $BigInt(message.clickProgress) : $util.Long.fromBits(message.clickProgress.low >>> 0, message.clickProgress.high >>> 0, false).toBigInt();
-                else if (typeof message.clickProgress === "number")
-                    object.clickProgress = options.longs === $String ? $String(message.clickProgress) : message.clickProgress;
-                else
-                    object.clickProgress = options.longs === $String ? $util.Long.prototype.toString.call(message.clickProgress) : options.longs === $Number ? new $util.LongBits(message.clickProgress.low >>> 0, message.clickProgress.high >>> 0).toNumber() : message.clickProgress;
-            if (message.nextRecoverAt != null && $Object.hasOwnProperty.call(message, "nextRecoverAt"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.nextRecoverAt = typeof message.nextRecoverAt === "number" ? $BigInt(message.nextRecoverAt) : $util.Long.fromBits(message.nextRecoverAt.low >>> 0, message.nextRecoverAt.high >>> 0, false).toBigInt();
-                else if (typeof message.nextRecoverAt === "number")
-                    object.nextRecoverAt = options.longs === $String ? $String(message.nextRecoverAt) : message.nextRecoverAt;
-                else
-                    object.nextRecoverAt = options.longs === $String ? $util.Long.prototype.toString.call(message.nextRecoverAt) : options.longs === $Number ? new $util.LongBits(message.nextRecoverAt.low >>> 0, message.nextRecoverAt.high >>> 0).toNumber() : message.nextRecoverAt;
-            if (message.zeroAt != null && $Object.hasOwnProperty.call(message, "zeroAt"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.zeroAt = typeof message.zeroAt === "number" ? $BigInt(message.zeroAt) : $util.Long.fromBits(message.zeroAt.low >>> 0, message.zeroAt.high >>> 0, false).toBigInt();
-                else if (typeof message.zeroAt === "number")
-                    object.zeroAt = options.longs === $String ? $String(message.zeroAt) : message.zeroAt;
-                else
-                    object.zeroAt = options.longs === $String ? $util.Long.prototype.toString.call(message.zeroAt) : options.longs === $Number ? new $util.LongBits(message.zeroAt.low >>> 0, message.zeroAt.high >>> 0).toNumber() : message.zeroAt;
-            if (message.dailyFullBuyCount != null && $Object.hasOwnProperty.call(message, "dailyFullBuyCount"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.dailyFullBuyCount = typeof message.dailyFullBuyCount === "number" ? $BigInt(message.dailyFullBuyCount) : $util.Long.fromBits(message.dailyFullBuyCount.low >>> 0, message.dailyFullBuyCount.high >>> 0, false).toBigInt();
-                else if (typeof message.dailyFullBuyCount === "number")
-                    object.dailyFullBuyCount = options.longs === $String ? $String(message.dailyFullBuyCount) : message.dailyFullBuyCount;
-                else
-                    object.dailyFullBuyCount = options.longs === $String ? $util.Long.prototype.toString.call(message.dailyFullBuyCount) : options.longs === $Number ? new $util.LongBits(message.dailyFullBuyCount.low >>> 0, message.dailyFullBuyCount.high >>> 0).toNumber() : message.dailyFullBuyCount;
-            if (message.nextFullBuyPrice != null && $Object.hasOwnProperty.call(message, "nextFullBuyPrice"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.nextFullBuyPrice = typeof message.nextFullBuyPrice === "number" ? $BigInt(message.nextFullBuyPrice) : $util.Long.fromBits(message.nextFullBuyPrice.low >>> 0, message.nextFullBuyPrice.high >>> 0, false).toBigInt();
-                else if (typeof message.nextFullBuyPrice === "number")
-                    object.nextFullBuyPrice = options.longs === $String ? $String(message.nextFullBuyPrice) : message.nextFullBuyPrice;
-                else
-                    object.nextFullBuyPrice = options.longs === $String ? $util.Long.prototype.toString.call(message.nextFullBuyPrice) : options.longs === $Number ? new $util.LongBits(message.nextFullBuyPrice.low >>> 0, message.nextFullBuyPrice.high >>> 0).toNumber() : message.nextFullBuyPrice;
-            if (message.nextCapUpgradeCost != null && $Object.hasOwnProperty.call(message, "nextCapUpgradeCost"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.nextCapUpgradeCost = typeof message.nextCapUpgradeCost === "number" ? $BigInt(message.nextCapUpgradeCost) : $util.Long.fromBits(message.nextCapUpgradeCost.low >>> 0, message.nextCapUpgradeCost.high >>> 0, false).toBigInt();
-                else if (typeof message.nextCapUpgradeCost === "number")
-                    object.nextCapUpgradeCost = options.longs === $String ? $String(message.nextCapUpgradeCost) : message.nextCapUpgradeCost;
-                else
-                    object.nextCapUpgradeCost = options.longs === $String ? $util.Long.prototype.toString.call(message.nextCapUpgradeCost) : options.longs === $Number ? new $util.LongBits(message.nextCapUpgradeCost.low >>> 0, message.nextCapUpgradeCost.high >>> 0).toNumber() : message.nextCapUpgradeCost;
-            if (message.riskBanUntil != null && $Object.hasOwnProperty.call(message, "riskBanUntil"))
-                if (typeof $BigInt !== "undefined" && options.longs === $BigInt)
-                    object.riskBanUntil = typeof message.riskBanUntil === "number" ? $BigInt(message.riskBanUntil) : $util.Long.fromBits(message.riskBanUntil.low >>> 0, message.riskBanUntil.high >>> 0, false).toBigInt();
-                else if (typeof message.riskBanUntil === "number")
-                    object.riskBanUntil = options.longs === $String ? $String(message.riskBanUntil) : message.riskBanUntil;
-                else
-                    object.riskBanUntil = options.longs === $String ? $util.Long.prototype.toString.call(message.riskBanUntil) : options.longs === $Number ? new $util.LongBits(message.riskBanUntil.low >>> 0, message.riskBanUntil.high >>> 0).toNumber() : message.riskBanUntil;
-            return object;
-        };
-
-        /**
-         * Converts this StaminaState to JSON.
-         * @function toJSON
-         * @memberof realtime.StaminaState
-         * @instance
-         * @returns {Object.<string,*>} JSON object
-         */
-        StaminaState.prototype.toJSON = function() {
-            return StaminaState.toObject(this, $protobuf.util.toJSONOptions);
-        };
-
-        /**
-         * Gets the type url for StaminaState
-         * @function getTypeUrl
-         * @memberof realtime.StaminaState
-         * @static
-         * @param {string} [prefix] Custom type url prefix, defaults to `"type.googleapis.com"`
-         * @returns {string} The type url
-         */
-        StaminaState.getTypeUrl = function(prefix) {
-            if (prefix === $undefined)
-                prefix = "type.googleapis.com";
-            return prefix + "/realtime.StaminaState";
-        };
-
-        return StaminaState;
     })();
 
     realtime.UserStats = (function() {

@@ -20,9 +20,9 @@ import (
 
 type countingRedisClient struct {
 	redis.UniversalClient
-	hmgetKeys   map[string]int
-	hgetallKeys map[string]int
-	smemberKeys map[string]int
+	hmgetKeys     map[string]int
+	hgetallKeys   map[string]int
+	smemberKeys   map[string]int
 	zrevrangeKeys map[string]int
 }
 
@@ -77,9 +77,6 @@ func newTestStore(t *testing.T) (*Store, func()) {
 
 	return NewStore(client, "hai-world:", StoreOptions{
 			CriticalChancePercent: 5,
-			AccountRisk: AccountRiskConfig{
-				PurchaseClickCooldown: 3 * time.Second,
-			},
 		}, nickname.NewValidator([]string{"习近平", "xjp"})), func() {
 			_ = client.Close()
 			server.Close()
@@ -101,9 +98,6 @@ func newCountingTestStore(t *testing.T) (*Store, *countingRedisClient, func()) {
 
 	return NewStore(client, "hai-world:", StoreOptions{
 			CriticalChancePercent: 5,
-			AccountRisk: AccountRiskConfig{
-				PurchaseClickCooldown: 3 * time.Second,
-			},
 		}, nickname.NewValidator([]string{"习近平", "xjp"})), client, func() {
 			_ = baseClient.Close()
 			server.Close()
@@ -714,7 +708,7 @@ func TestTotalBossKillsCountsBossDefeatsNotParticipants(t *testing.T) {
 		t.Fatalf("get current boss: %v", err)
 	}
 
-	if _, _, err := store.finalizeBossKill(ctx, boss, false, ""); err != nil {
+	if _, err := store.finalizeBossKill(ctx, boss); err != nil {
 		t.Fatalf("finalize boss kill: %v", err)
 	}
 
@@ -1065,7 +1059,6 @@ func TestResolveBossDamageTypeHeavyDefaultsToHeavy(t *testing.T) {
 		BossDamage:  25,
 		BossMaxHP:   1000,
 		IsCollapsed: false,
-		IsAfkAttack: false,
 	})
 	if got != "heavy" {
 		t.Fatalf("expected heavy default damage type, got %q", got)
@@ -1079,7 +1072,6 @@ func TestResolveBossDamageTypeJudgementUsesTenPercentThreshold(t *testing.T) {
 		BossDamage:  100,
 		BossMaxHP:   1000,
 		IsCollapsed: false,
-		IsAfkAttack: false,
 	})
 	if got != "judgement" {
 		t.Fatalf("expected judgement at 10%% max hp critical threshold, got %q", got)
@@ -1093,7 +1085,6 @@ func TestResolveBossDamageTypeCollapsedPartUsesTrueDamage(t *testing.T) {
 		BossDamage:  25,
 		BossMaxHP:   1000,
 		IsCollapsed: true,
-		IsAfkAttack: false,
 	})
 	if got != "trueDamage" {
 		t.Fatalf("expected collapsed part to use trueDamage, got %q", got)
@@ -2980,6 +2971,51 @@ func TestManualBossPartClickCountsOneButDamageUsesCombatFormula(t *testing.T) {
 	}
 }
 
+func TestManualAttackIgnoresLegacyStaminaButChecksAccountBan(t *testing.T) {
+	store, client, cleanup := newCountingTestStore(t)
+	defer cleanup()
+	store.critical.CriticalChancePercent = 0
+	store.now = func() time.Time { return time.Unix(1713744000, 0) }
+	ctx := context.Background()
+	const nickname = "阿明"
+
+	// 旧玩家的体力耗尽、刚购买等历史数据应原地保留，且不再影响伤害与风控。
+	key := store.namespace + "player:stamina:" + nickname
+	if err := client.HSet(ctx, key, "current", 0, "max", 100, "last_recover_at", store.now().Unix()).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Set(ctx, store.namespace+"player:stamina:last-purchase-at:"+nickname, store.now().Unix(), time.Hour).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ActivateBoss(ctx, BossUpsert{
+		ID: "manual-boss", Name: "手动攻击", MaxHP: 100,
+		Parts: []BossPart{{X: 0, Y: 0, Type: PartTypeWeak, MaxHP: 100, CurrentHP: 100, Alive: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.ClickButton(ctx, "boss-part:0-0", nickname, 0)
+	if err != nil || result.BossDamage != 12 || result.UserStats.ClickCount != 1 {
+		t.Fatalf("手动攻击未应用正常伤害公式，结果 %+v，错误 %v", result, err)
+	}
+	if client.hmgetKeys[key] != 0 || client.hgetallKeys[key] != 0 {
+		t.Fatal("手动攻击读取了已退役的体力数据")
+	}
+	if current, err := client.HGet(ctx, key, "current").Result(); err != nil || current != "0" {
+		t.Fatalf("历史体力数据被改写，当前值 %q，错误 %v", current, err)
+	}
+	if state, err := store.GetAccountRiskState(ctx, nickname); err != nil || state.Score != 0 {
+		t.Fatalf("历史购买行为触发风控，状态 %+v，错误 %v", state, err)
+	}
+	for range 2 {
+		if _, err := store.RecordAccountRiskEvent(ctx, nickname, AccountRiskEventLoginTurnstileInvalid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.ClickButton(ctx, "boss-part:0-0", nickname, 0); !errors.Is(err, ErrAccountRiskBanned) {
+		t.Fatalf("封禁后仍可手动攻击，错误 %v", err)
+	}
+}
+
 func TestClickBossPartWithoutButtonTargetsSelectedPart(t *testing.T) {
 	store, cleanup := newTestStore(t)
 	defer cleanup()
@@ -3195,52 +3231,6 @@ func TestBossStatsForNicknameReturnsNilWhenMissing(t *testing.T) {
 	}
 	if stats != nil {
 		t.Fatalf("expected nil boss stats when player is missing, got %+v", stats)
-	}
-}
-
-func TestBossAutoClickDoesNotIncreaseUserClicks(t *testing.T) {
-	store, cleanup := newTestStore(t)
-	defer cleanup()
-
-	store.critical.CriticalChancePercent = 0
-	store.now = func() time.Time {
-		return time.Unix(1713744000, 0)
-	}
-
-	ctx := context.Background()
-	seedEquipmentDefinition(t, store, ctx, "strong-sword", "weapon", 7)
-	strongSwordInst := seedOwnedInstance(t, store, ctx, "阿明", "strong-sword")
-	if _, err := store.EquipItem(ctx, "阿明", strongSwordInst); err != nil {
-		t.Fatalf("equip item: %v", err)
-	}
-	if _, err := store.ActivateBoss(ctx, BossUpsert{
-		ID:    "auto-boss",
-		Name:  "挂机 Boss",
-		MaxHP: 100,
-		Parts: []BossPart{
-			{X: 0, Y: 0, Type: PartTypeSoft, MaxHP: 100, CurrentHP: 100, Alive: true},
-		},
-	}); err != nil {
-		t.Fatalf("activate boss: %v", err)
-	}
-
-	result, err := store.AutoClickBossPart(ctx, "0-0", "阿明")
-	if err != nil {
-		t.Fatalf("auto click boss part: %v", err)
-	}
-	if result.Delta != 0 || result.BossDamage != 6 {
-		t.Fatalf("expected auto click delta 0 and boss damage 6, got delta=%d bossDamage=%d result=%+v", result.Delta, result.BossDamage, result)
-	}
-
-	userStats, err := store.GetUserStats(ctx, "阿明")
-	if err != nil {
-		t.Fatalf("get user stats: %v", err)
-	}
-	if userStats.ClickCount != 0 {
-		t.Fatalf("expected auto click not to increase click count, got %+v", userStats)
-	}
-	if result.Boss == nil || result.Boss.CurrentHP != 94 || result.Boss.Parts[0].CurrentHP != 94 {
-		t.Fatalf("expected auto click to damage boss, got %+v", result.Boss)
 	}
 }
 
@@ -3474,54 +3464,6 @@ func TestItemInstancesByIDForNicknameSkipsMissingInstanceHash(t *testing.T) {
 	}
 	if _, ok := instances[missingID]; ok {
 		t.Fatalf("expected missing instance hash to be skipped, got %+v", instances)
-	}
-}
-
-func TestBossAutoClickKillReturnsRecentRewards(t *testing.T) {
-	store, cleanup := newTestStore(t)
-	defer cleanup()
-
-	store.critical.CriticalChancePercent = 0
-	store.now = func() time.Time {
-		return time.Unix(1713744000, 0)
-	}
-
-	ctx := context.Background()
-	seedEquipmentDefinition(t, store, ctx, "strong-sword", "weapon", 7)
-	seedEquipmentDefinition(t, store, ctx, "loot-ring", "accessory", 0)
-	strongSwordInst := seedOwnedInstance(t, store, ctx, "阿明", "strong-sword")
-	if _, err := store.EquipItem(ctx, "阿明", strongSwordInst); err != nil {
-		t.Fatalf("equip item: %v", err)
-	}
-
-	if _, err := store.ActivateBoss(ctx, BossUpsert{
-		ID:    "auto-reward-boss",
-		Name:  "挂机掉落 Boss",
-		MaxHP: 1,
-		Parts: []BossPart{
-			{X: 0, Y: 0, Type: PartTypeSoft, MaxHP: 1, CurrentHP: 1, Alive: true},
-		},
-	}); err != nil {
-		t.Fatalf("activate boss: %v", err)
-	}
-	if err := store.SetBossLoot(ctx, "auto-reward-boss", []BossLootEntry{
-		{ItemID: "loot-ring", DropRatePercent: 100},
-	}); err != nil {
-		t.Fatalf("set boss loot: %v", err)
-	}
-
-	result, err := store.AutoClickBossPart(ctx, "0-0", "阿明")
-	if err != nil {
-		t.Fatalf("auto click boss part: %v", err)
-	}
-	if !result.BroadcastUserAll {
-		t.Fatalf("expected auto click to trigger boss kill broadcast, got %+v", result)
-	}
-	if len(result.RecentRewards) != 1 {
-		t.Fatalf("expected one recent reward on afk kill, got %+v", result.RecentRewards)
-	}
-	if result.RecentRewards[0].ItemID != "loot-ring" {
-		t.Fatalf("expected afk reward item loot-ring, got %+v", result.RecentRewards[0])
 	}
 }
 
