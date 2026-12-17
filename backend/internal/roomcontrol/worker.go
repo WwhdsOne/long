@@ -3,6 +3,7 @@ package roomcontrol
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"long/internal/roompb"
 )
@@ -137,6 +140,15 @@ func (m *Manager) start(ctx context.Context, r *room) error {
 	return err
 }
 
+func (r *room) streamError(err error) error {
+	// 连接已断时立即关闭入场。单条命令无效或调用方取消只需重建流。
+	if errors.Is(err, io.EOF) || status.Code(err) == codes.Unavailable {
+		r.until.Store(0)
+	}
+	r.resetStream()
+	return errors.Join(ErrUnavailable, err)
+}
+
 // Execute 每房仅保留一条双向流。下一条命令携带的已提交序号是对上次结果的确认。
 // 若 Redis 提交失败、换场或断流，首条命令以权威快照重建，无需推测上次结果。
 func (m *Manager) Execute(ctx context.Context, id string, cmd *roompb.Command) (*roompb.Result, error) {
@@ -172,7 +184,7 @@ func (m *Manager) Execute(ctx context.Context, id string, cmd *roompb.Command) (
 		stream, err := roompb.NewRoomClient(r.conn).Play(streamCtx)
 		if err != nil {
 			cancel()
-			return nil, errors.Join(ErrUnavailable, err)
+			return nil, r.streamError(err)
 		}
 		continuation = &snapshotStream{Room_PlayClient: stream}
 		r.stream, r.cancel = continuation, cancel
@@ -187,8 +199,7 @@ func (m *Manager) Execute(ctx context.Context, id string, cmd *roompb.Command) (
 		res, err = r.stream.Recv()
 	}
 	if err != nil {
-		r.resetStream()
-		return nil, errors.Join(ErrUnavailable, err)
+		return nil, r.streamError(err)
 	}
 	expected := cmd.PreviousSeq
 	if res.GetOutput().GetChanged() {

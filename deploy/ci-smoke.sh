@@ -68,6 +68,7 @@ EOF
   package "$work/bad"
   if publish 0000000000000000000000000000000000000002; then exit 1; fi
   test "$(curl -fsS "$LONG_SMOKE_URL/")" = legacy
+  sudo test ! -e /run/long-rooms/deploying
   test "$(docker inspect long -f '{{.Image}}')" = "$legacy_id"
   test "$(docker inspect long -f '{{(index .NetworkSettings.Networks "docker-compose_app-net").IPAddress}}')" = "$address"
   echo '首迁失败后已恢复旧 Compose、启动参数和地址'
@@ -94,4 +95,6 @@ test "$(sudo readlink -e /var/lib/long/current)" = "/var/lib/long/releases/$GITH
 test "$(docker inspect long --format '{{.Image}}')" = "$(sudo cat /var/lib/long/current/gateway.id)"
 test "$(docker inspect long -f '{{(index .NetworkSettings.Networks "docker-compose_app-net").IPAddress}}')" = "$address"
 curl -fsS "$LONG_SMOKE_URL/api/ready"
+sudo test ! -e /run/long-rooms/deploying
+curl -fsS "$LONG_SMOKE_URL/api/online-count"
 echo '真实部署、三人战斗和失败回退检查通过'

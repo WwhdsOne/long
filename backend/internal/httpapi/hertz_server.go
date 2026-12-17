@@ -6,6 +6,8 @@ import (
 	"crypto/tls"
 	"net"
 	"os"
+	"path/filepath"
+	"sync/atomic"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
@@ -28,6 +30,12 @@ func NewHertzServer(addr string, options Options, tlsConfig *tls.Config) *server
 	}
 
 	engine := server.Default(serverOptions...)
+	if root := os.Getenv("LONG_ROOM_ROOT"); root != "" {
+		marker := filepath.Join(root, "deploying")
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			engine.Use(waitForDeployment(marker))
+		}
+	}
 	engine.Use(AccessLogMiddleware(options.AccessLogQueue, options.PlayerAuthenticator))
 	compress := gzip.Gzip(gzip.DefaultCompression)
 	engine.Use(func(ctx context.Context, c *app.RequestContext) {
@@ -43,4 +51,27 @@ func NewHertzServer(addr string, options Options, tlsConfig *tls.Config) *server
 	}
 	registerRoutes(engine.Engine, options)
 	return engine
+}
+
+// 发布验收期间只放行静态页面与探针。放行后不再为每次请求访问文件系统。
+func waitForDeployment(marker string) app.HandlerFunc {
+	var accepted atomic.Bool
+	return func(_ context.Context, c *app.RequestContext) {
+		if accepted.Load() || !bytes.HasPrefix(c.Path(), []byte("/api/")) {
+			return
+		}
+		if _, err := os.Stat(marker); os.IsNotExist(err) {
+			accepted.Store(true)
+			return
+		}
+		if c.IsGet() {
+			switch string(c.Path()) {
+			case "/api/health", "/api/ready", "/api/rooms":
+				return
+			}
+		}
+		c.Header("Retry-After", "2")
+		writeJSON(c, 503, map[string]string{"error": "DEPLOYING"})
+		c.Abort()
+	}
 }

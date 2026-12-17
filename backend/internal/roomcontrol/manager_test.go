@@ -130,6 +130,9 @@ func TestTwoRoomsRecoverIndependently(t *testing.T) {
 	if _, err = m.Execute(ctx, "1", sampleCmd(2, rolledBack)); !errors.Is(err, ErrUnavailable) {
 		t.Fatal("异常进程应暂停接单", err)
 	}
+	if m.Ready(ctx, "1") || !m.Ready(ctx, "2") {
+		t.Fatal("通信中断后必须立即停止故障房间的入场，不能等待下一轮探活")
+	}
 	attack(ctx, "2", 0, 10000, true)
 	if err = m.OpenRoom(ctx, "1"); err != nil {
 		t.Fatal(err)

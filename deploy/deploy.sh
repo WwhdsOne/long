@@ -7,6 +7,7 @@ base=/var/lib/long
 app=/home/docker-images/long
 unit=/etc/systemd/system/long-roomrunner.service
 runner=/usr/local/lib/long/roomrunner
+marker=/run/long-rooms/deploying
 release=$(pwd -P)
 [[ $EUID == 0 && $release =~ ^/var/lib/long/releases/([0-9a-f]{40})$ ]]
 revision=${BASH_REMATCH[1]}
@@ -93,6 +94,7 @@ healthy() {
 
 if [[ $previous == "$release" ]]; then
   healthy "$release"
+  rm -f "$marker"
   echo "当前版本已就绪 $revision"
   exit 0
 fi
@@ -113,6 +115,7 @@ activate() {
     docker stop -t 20 long >/dev/null
   fi
   if [[ $target == "$base/legacy" ]]; then
+    rm -f "$marker"
     systemctl disable --now long-roomrunner.service 2>/dev/null || true
     docker ps -aq --filter label=long.runner=long-rooms | xargs -r docker rm -f
     rm -f "$runner" "$unit" /etc/long/runner.env
@@ -134,6 +137,7 @@ activate() {
     done
     [[ -S /run/long-rooms/runner.sock ]]
     systemctl is-active --quiet long-roomrunner
+    touch "$marker"
   fi
   for file in Dockerfile .dockerignore docker-compose.yml; do
     install -T -m 0644 "$target/$file" "$app/$file"
@@ -147,6 +151,9 @@ activate() {
   compose "$target" up -d --no-build --no-deps --force-recreate long
   [[ $(docker inspect long --format '{{.Image}}') == "$(<"$target/gateway.id")" ]]
   healthy "$target"
+  if [[ $target == "$release" ]]; then
+    [[ $(curl -sS --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:16002/api/online-count) == 503 ]]
+  fi
   local ip
   ip=$(docker inspect long --format '{{(index .NetworkSettings.Networks "docker-compose_app-net").IPAddress}}')
   [[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ && $ip == "${LONG_GATEWAY_IPV4:-$ip}" ]]
@@ -163,6 +170,7 @@ rollback() {
   fi
   echo '新版本未通过检查，正在恢复上次运行的程序' >&2
   activate "$previous"
+  rm -f "$marker"
   echo '已恢复上一版并通过存活检查' >&2
   exit "$rc"
 }
@@ -173,6 +181,8 @@ if [[ -n $previous ]]; then ln -sfnT "$previous" "$base/previous"; fi
 ln -sfnT "$release" "$base/current.next"
 mv -fT "$base/current.next" "$base/current"
 trap - EXIT INT TERM HUP
+rm -f "$marker"
+curl -fsS --max-time 3 http://127.0.0.1:16002/api/online-count >/dev/null
 echo "发布成功 $revision"
 # 仅清理本程序生成的旧发布目录，镜像仅轮转本项目标签。
 for path in "$base"/releases/*; do
