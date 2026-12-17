@@ -74,6 +74,12 @@ func (s *Store) initRoomRegistry(ctx context.Context) error {
 		return nil
 	}
 	count, err := s.client.Get(ctx, s.roomCountKey()).Int64()
+	if err == nil && count > 0 {
+		// 首次切换失败回退旧网关后，旧版换场会重写 Boss，但不会清除新版目录。
+		if err := s.repairLegacyRooms(ctx, int(count)); err != nil {
+			return err
+		}
+	}
 	if errors.Is(err, redis.Nil) {
 		count = int64(s.roomConfig.Count)
 		pipe := s.client.TxPipeline()
