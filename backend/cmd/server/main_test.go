@@ -14,15 +14,30 @@ import (
 	"long/internal/httpapi"
 )
 
-func TestHertzServerRegistersPprofAndAPI(t *testing.T) {
-	server := httpapi.NewHertzServer(":2333", httpapi.Options{}, nil)
+func TestHertzServerRestrictsPprof(t *testing.T) {
+	for _, tc := range []struct {
+		addr, enabled string
+	}{
+		{"127.0.0.1:2333", ""},
+		{":2333", "1"},
+		{"0.0.0.0:2333", "1"},
+	} {
+		t.Setenv("LONG_PPROF", tc.enabled)
+		server := httpapi.NewHertzServer(tc.addr, httpapi.Options{}, nil)
+		if code := ut.PerformRequest(server.Engine, "GET", "/debug/pprof/", nil).Result().StatusCode(); code != 404 {
+			t.Fatalf("未授权的性能采样入口返回 %d", code)
+		}
+	}
+
+	t.Setenv("LONG_PPROF", "1")
+	server := httpapi.NewHertzServer("127.0.0.1:2333", httpapi.Options{}, nil)
 
 	pprofResponse := ut.PerformRequest(server.Engine, "GET", "/debug/pprof/", nil).Result()
 	if pprofResponse.StatusCode() != 200 {
-		t.Fatalf("expected 200 from pprof index, got %d", pprofResponse.StatusCode())
+		t.Fatalf("性能采样入口返回 %d", pprofResponse.StatusCode())
 	}
-	if body := string(pprofResponse.Body()); body == "" {
-		t.Fatal("expected pprof body")
+	if body := string(pprofResponse.Body()); !strings.Contains(body, "goroutine") {
+		t.Fatal("未找到性能采样页面")
 	}
 }
 

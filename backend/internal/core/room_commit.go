@@ -94,7 +94,9 @@ if ARGV[13]=='defeated' then
  redis.call('HSET',KEYS[1],'phase','intermission','window_id',boss,'started_at',ARGV[14],'deadline_at',tonumber(ARGV[14])+30000)
 end
 if click then
- redis.call('SET',KEYS[12],ARGV[18]..'|'..count..'|'..damage..'|'..members..'|'..ARGV[19],'EX',120)
+ -- 旧客户端每次由服务端生成独立编号，只需覆盖本次 Redis 调用的重试。
+ local ttl=issued==0 and 15000 or issued+75000-now
+ redis.call('SET',KEYS[12],ARGV[18]..'|'..count..'|'..damage..'|'..members..'|'..ARGV[19],'PX',ttl)
 end
 return {'ok',count,damage,members}
 `)

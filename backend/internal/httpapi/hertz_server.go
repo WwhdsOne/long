@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"crypto/tls"
+	"net"
+	"os"
 
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/config"
@@ -25,7 +27,11 @@ func NewHertzServer(addr string, options Options, tlsConfig *tls.Config) *server
 	engine := server.Default(serverOptions...)
 	engine.Use(AccessLogMiddleware(options.AccessLogQueue, options.PlayerAuthenticator))
 	engine.Use(gzip.Gzip(gzip.DefaultCompression))
-	pprof.Register(engine)
+	// 采样可能长时间占用 CPU，主动启用时也只允许在回环地址上调试。
+	host, _, _ := net.SplitHostPort(addr)
+	if os.Getenv("LONG_PPROF") == "1" && net.ParseIP(host).IsLoopback() {
+		pprof.Register(engine)
+	}
 	registerRoutes(engine.Engine, options)
 	return engine
 }

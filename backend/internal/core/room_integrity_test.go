@@ -69,6 +69,10 @@ func TestRoomIntegrityQueuedRetryAfterExpiry(t *testing.T) {
 	cmd := attackID(then, session.BossID, session.SessionID)
 	_, err := s.ClickRoomButton(ctx, "boss-part:0-0", "甲", cmd)
 	requireRoomOK(t, err)
+	receipt := s.namespace + "room:ack:" + roomDigest("甲", cmd.CommandID)
+	if ttl := s.client.PTTL(ctx, receipt).Val(); ttl != 75*time.Second {
+		t.Fatalf("回执应在命令签发后 75 秒失效，实际 %s", ttl)
+	}
 
 	// 模拟重试已到达，但在获取房间锁之前被挂起。计时推进后恢复到当前时间。
 	requireRoomOK(t, m.CloseRoom(ctx, "1"))

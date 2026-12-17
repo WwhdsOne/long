@@ -37,7 +37,7 @@ func (s *Store) ClickRoomButton(ctx context.Context, slug, nickname string, requ
 	stamp, nonce, ok := strings.Cut(request.CommandID, ".")
 	ms, err := strconv.ParseInt(stamp, 10, 64)
 	now := s.now().UnixMilli()
-	// 请求在 60 秒后失效，去重记录保留 120 秒，覆盖时钟偏差与确认丢失。
+	// 请求在签发 60 秒后失效，Redis 回执额外覆盖 15 秒的确认延迟。
 	if !ok || len(stamp) != 13 || err != nil || ms < now-60000 || ms > now+10000 ||
 		(len(nonce) != 32 && len(nonce) != 36) || uuid.Validate(nonce) != nil ||
 		!roomCommandValid(request.SessionID) || request.RoomID != strings.TrimSpace(request.RoomID) || !s.isKnownRoom(request.RoomID) || !validBossInstanceID(request.BossID) || !strings.HasPrefix(slug, bossPartClickSlugPrefix) {

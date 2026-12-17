@@ -63,7 +63,7 @@ func registerStaticRoutes(engine *route.Engine, _ Options) {
 		// 通配参数可能不带前导斜杠，使用完整路径避免已下线的接口回退到首页。
 		path := string(c.Path())
 
-		if strings.HasPrefix(path, "/api/") || path == "/api" {
+		if strings.HasPrefix(path, "/api/") || path == "/api" || strings.HasPrefix(path, "/debug/pprof") {
 			c.AbortWithStatus(consts.StatusNotFound)
 			return
 		}
