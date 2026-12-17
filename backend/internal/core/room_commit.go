@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
-	"strings"
+	"sync"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -17,6 +17,8 @@ local old=redis.call('GET',KEYS[12])
 if old then return {'replay',old} end
 local t=redis.call('TIME')
 local now=t[1]*1000+math.floor(t[2]/1000)
+local issued=tonumber(ARGV[21])
+if issued~=0 and (issued<now-60000 or issued>now+10000) then return {'expired'} end
 local control=redis.call('HMGET',KEYS[1],'desired','instance','epoch','seq','lease_until','phase','boss_id','generation')
 if control[1]~='1' or control[2]~=owner or control[3]~=epoch or (control[4] or '0')~=seq or
    tonumber(control[5] or '0')<=now or control[6]~='fighting' or control[7]~=boss then return {'stale'} end
@@ -53,10 +55,10 @@ end
 
 redis.call('HINCRBY',KEYS[1],'seq',1)
 redis.call('HSET',KEYS[4],'current_hp',ARGV[9],'parts',ARGV[10],'status',ARGV[13])
-redis.call('HSET',KEYS[5],'state',ARGV[11])
+redis.call('HSET',KEYS[5],'state',ARGV[11],'last_session',sid)
 redis.call('SADD',KEYS[6],nick)
-if ARGV[20]=='0' then redis.call('ZREM',KEYS[13],ARGV[21])
-else redis.call('ZADD',KEYS[13],ARGV[20],ARGV[21]) end
+if ARGV[20]=='0' then redis.call('ZREM',KEYS[13],nick)
+else redis.call('ZADD',KEYS[13],ARGV[20],nick) end
 local damage='0'
 if ARGV[12]~='0' then damage=redis.call('ZINCRBY',KEYS[7],ARGV[12],nick)
 else damage=redis.call('ZSCORE',KEYS[7],nick) or '0' end
@@ -100,34 +102,58 @@ return {'ok',count,damage,members}
 // 只扫描到期的流血记录。房间异常继续处理其他房间，未提交的定时伤害保留原时间。
 func (s *Store) tickRoomBleeds(ctx context.Context) ([]StateChange, error) {
 	now := s.now()
-	key := s.namespace + "room:bleeds"
-	due, err := s.client.ZRangeByScoreWithScores(ctx, key, &redis.ZRangeBy{Min: "-inf", Max: strconv.FormatInt(now.UnixMilli(), 10), Count: 512}).Result()
-	if err != nil {
-		return nil, err
+	rooms := s.configuredRoomIDs()
+	pipe := s.client.Pipeline()
+	due := make([]*redis.ZSliceCmd, len(rooms))
+	cutoff := redis.ZRangeBy{Min: "-inf", Max: strconv.FormatInt(now.UnixMilli(), 10), Count: 512}
+	for i, id := range rooms {
+		if s.roomLifecycle.Ready(ctx, id) {
+			due[i] = pipe.ZRangeByScoreWithScores(ctx, s.namespace+"room:bleeds:"+id, &cutoff)
+		}
 	}
-	var changes []StateChange
-	var first error
-	for _, v := range due {
-		member, _ := v.Member.(string)
-		room, nick, ok := strings.Cut(member, "|")
-		if !ok || !s.isKnownRoom(room) {
+	_, batchErr := pipe.Exec(ctx)
+	// 不让某个进程的积压占用全服限额，每个房间只处理自己的到期队列。
+	var wg sync.WaitGroup
+	results := make([][]StateChange, len(rooms))
+	failures := make([]error, len(rooms))
+	for i, cmd := range due {
+		if cmd == nil || cmd.Err() != nil || len(cmd.Val()) == 0 {
 			continue
 		}
-		result, e := s.roomAttack(ctx, nick, "", RoomClick{RoomID: room}, true)
-		if errors.Is(e, ErrBattleLocked) || errors.Is(e, ErrBossPartNotFound) || e == nil && result.Boss == nil {
-			e = removeExpiredBleed.Run(ctx, s.client, []string{key}, member, int64(v.Score)).Err()
-		}
-		if e != nil {
-			if first == nil {
-				first = e
+		wg.Go(func() {
+			id := rooms[i]
+			key := s.namespace + "room:bleeds:" + id
+			for _, v := range cmd.Val() {
+				nick, ok := v.Member.(string)
+				if !ok || nick == "" {
+					continue
+				}
+				result, e := s.roomAttack(ctx, nick, "", RoomClick{RoomID: id}, true)
+				if errors.Is(e, ErrBattleLocked) || errors.Is(e, ErrBossPartNotFound) || e == nil && result.Boss == nil {
+					e = removeExpiredBleed.Run(ctx, s.client, []string{key}, nick, int64(v.Score)).Err()
+				}
+				if e != nil {
+					failures[i] = e
+					if errors.Is(e, ErrRoomStartFailed) || ctx.Err() != nil {
+						break
+					}
+					continue
+				}
+				if result.Boss != nil {
+					results[i] = append(results[i], StateChange{Type: StateChangeBossChanged, Nickname: nick, RoomID: id, Timestamp: now.Unix(), BroadcastUserAll: result.BroadcastUserAll})
+					if result.BroadcastUserAll {
+						break
+					}
+				}
 			}
-			continue
-		}
-		if result.Boss != nil {
-			changes = append(changes, StateChange{Type: StateChangeBossChanged, Nickname: nick, RoomID: room, Timestamp: now.Unix(), BroadcastUserAll: result.BroadcastUserAll})
-		}
+		})
 	}
-	return changes, first
+	wg.Wait()
+	var changes []StateChange
+	for _, group := range results {
+		changes = append(changes, group...)
+	}
+	return changes, errors.Join(append(failures, batchErr)...)
 }
 
 var removeExpiredBleed = redis.NewScript(`

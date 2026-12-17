@@ -54,7 +54,7 @@ func sendCombatClick(t *testing.T, s *realtimeSession, payload *realtimepb.Click
 	return messages[0]
 }
 func validRoomClick() *realtimepb.ClickRequest {
-	return &realtimepb.ClickRequest{RoomId: "2", BossId: "boss-2", SlotPlusOne: 12, ComboCount: 3, CommandId: fmt.Sprintf("%d.12345678-abcd-4abc-9876-123456789123", time.Now().UnixMilli())}
+	return &realtimepb.ClickRequest{RoomId: "2", BossId: "boss-2", SessionId: "current-session", SlotPlusOne: 12, ComboCount: 3, CommandId: fmt.Sprintf("%d.12345678-abcd-4abc-9876-123456789123", time.Now().UnixMilli())}
 }
 
 func TestCombatSessionHandshakeClickAndRecovery(t *testing.T) {
@@ -80,7 +80,7 @@ func TestCombatSessionHandshakeClickAndRecovery(t *testing.T) {
 			t.Fatalf("回执标识错误 %v", reply)
 		}
 	}
-	if db.calls != 2 || db.name != "小明" || db.target != "boss-part:1-2" || db.click.BossID != "boss-2" || db.click.RoomID != "2" || db.click.CommandID != request.CommandId {
+	if db.calls != 2 || db.name != "小明" || db.target != "boss-part:1-2" || db.click.BossID != "boss-2" || db.click.RoomID != "2" || db.click.CommandID != request.CommandId || db.click.SessionID != request.SessionId {
 		t.Fatalf("V2 攻击目标或身份错误 %+v", db)
 	}
 	if len(risk.recorded) != 2 || len(publisher.changes) != 1 || db.lastClickNickname != "" {
@@ -130,6 +130,7 @@ func TestCombatSessionRejectsInvalidOrUnnegotiatedClicks(t *testing.T) {
 		func(r *realtimepb.ClickRequest) { r.Slug = "boss-part:0-1" }, func(r *realtimepb.ClickRequest) { r.CommandId = "" },
 		func(r *realtimepb.ClickRequest) { r.RoomId = "hall" }, func(r *realtimepb.ClickRequest) { r.BossId = "" },
 		func(r *realtimepb.ClickRequest) { r.ComboCount = -1 },
+		func(r *realtimepb.ClickRequest) { r.SessionId = "" }, func(r *realtimepb.ClickRequest) { r.SessionId = " " },
 	} {
 		request := validRoomClick()
 		edit(request)

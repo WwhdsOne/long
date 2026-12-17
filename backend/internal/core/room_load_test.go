@@ -136,15 +136,19 @@ func prepareRoomLoad(t *testing.T, db *redis.Client, count int) (*Store, []strin
 	return store, bossIDs
 }
 
+type loadPlayer struct {
+	name, sessionID string
+}
+
 func testRoomLoad(t *testing.T, db *redis.Client, trips *loadRedisTrips, mode string, count int) {
 	ctx := t.Context()
 	store, bossIDs := prepareRoomLoad(t, db, count)
 	ids := store.configuredRoomIDs()
-	players := make([][]string, count)
+	players := make([][]loadPlayer, count)
 	for i, id := range ids {
-		players[i] = make([]string, loadPlayers)
+		players[i] = make([]loadPlayer, loadPlayers)
 		for j := range players[i] {
-			players[i][j] = fmt.Sprintf("房%s员%03d", id, j)
+			players[i][j].name = fmt.Sprintf("房%s员%03d", id, j)
 		}
 	}
 	var manager *loadManager
@@ -152,10 +156,13 @@ func testRoomLoad(t *testing.T, db *redis.Client, trips *loadRedisTrips, mode st
 		manager = startRoomLoadManager(t, store)
 	}
 	for i, id := range ids {
-		for _, player := range players[i] {
-			joined, err := store.SwitchPlayerRoom(ctx, player, id)
+		for j, player := range players[i] {
+			joined, err := store.SwitchPlayerRoom(ctx, player.name, id)
 			if err != nil || joined.CurrentRoomID != id || (manager != nil && joined.Session == nil) {
-				t.Fatalf("玩家 %s 进房失败，房间 %s，错误 %v", player, joined.CurrentRoomID, err)
+				t.Fatalf("玩家 %s 进房失败，房间 %s，错误 %v", player.name, joined.CurrentRoomID, err)
+			}
+			if joined.Session != nil {
+				players[i][j].sessionID = joined.Session.SessionID
 			}
 		}
 		if err := runRoomLoad(ctx, store, mode, id, bossIDs[i], players[i], make([]time.Duration, loadPlayers)); err != nil {
@@ -197,7 +204,8 @@ func testRoomLoad(t *testing.T, db *redis.Client, trips *loadRedisTrips, mode st
 		if err != nil || boss == nil || boss.ID != bossIDs[i] || len(boss.Parts) != 5 || boss.CurrentHP != remaining+4*loadHP || boss.Parts[0].CurrentHP != remaining {
 			t.Fatalf("房间 %s 伤害漂移，首领 %+v，错误 %v", id, boss, err)
 		}
-		for _, player := range players[i] {
+		for _, member := range players[i] {
+			player := member.name
 			stats, err := store.GetUserStats(ctx, player)
 			if err != nil || stats.ClickCount != loadRounds+1 {
 				t.Fatalf("玩家 %s 点击数 %d，错误 %v", player, stats.ClickCount, err)
@@ -222,18 +230,19 @@ func testRoomLoad(t *testing.T, db *redis.Client, trips *loadRedisTrips, mode st
 		diff("total_net_input_bytes")/n, diff("total_net_output_bytes")/n, diff("used_memory"), 1000*(diff("used_cpu_sys")+diff("used_cpu_user")))
 }
 
-func loadCommand(id, bossID string) RoomClick {
-	return RoomClick{RoomID: id, BossID: bossID, CommandID: strconv.FormatInt(time.Now().UnixMilli(), 10) + "." + uuid.NewString()}
+func loadCommand(id, bossID, sessionID string) RoomClick {
+	return RoomClick{RoomID: id, BossID: bossID, SessionID: sessionID, CommandID: strconv.FormatInt(time.Now().UnixMilli(), 10) + "." + uuid.NewString()}
 }
 
-func runRoomLoad(ctx context.Context, s *Store, mode, id, bossID string, players []string, latency []time.Duration) error {
+func runRoomLoad(ctx context.Context, s *Store, mode, id, bossID string, players []loadPlayer, latency []time.Duration) error {
 	for i := range latency {
-		player := players[i%len(players)]
+		member := players[i%len(players)]
+		player := member.name
 		var got ClickResult
 		var err error
 		var cmd RoomClick
 		if mode == "v2" {
-			cmd = loadCommand(id, bossID)
+			cmd = loadCommand(id, bossID, member.sessionID)
 		}
 		began := time.Now()
 		if mode == "v2" {
@@ -316,13 +325,16 @@ func TestRoomCommitRecovery(t *testing.T) {
 	store, bossIDs := prepareRoomLoad(t, db, 2)
 	m := startRoomLoadManager(t, store)
 	ctx := t.Context()
-	for _, id := range []string{"1", "2"} {
-		if _, err := store.SwitchPlayerRoom(ctx, "玩家"+id, id); err != nil {
-			t.Fatal(err)
+	var sessions [2]string
+	for i, id := range []string{"1", "2"} {
+		joined, err := store.SwitchPlayerRoom(ctx, "玩家"+id, id)
+		if err != nil || joined.Session == nil {
+			t.Fatalf("房间 %s 入场失败 %v", id, err)
 		}
+		sessions[i] = joined.Session.SessionID
 	}
 	m.dropNext.Store(true)
-	cmd := loadCommand("1", bossIDs[0])
+	cmd := loadCommand("1", bossIDs[0], sessions[0])
 	const target = "boss-part:0-0"
 	if _, err := store.ClickRoomButton(ctx, target, "玩家1", cmd); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("未正确注入回执丢失 %v", err)
@@ -350,7 +362,7 @@ func TestRoomCommitRecovery(t *testing.T) {
 		})
 		wg.Go(func() {
 			<-start
-			reply, err := store.ClickRoomButton(ctx, target, "玩家2", loadCommand("2", bossIDs[1]))
+			reply, err := store.ClickRoomButton(ctx, target, "玩家2", loadCommand("2", bossIDs[1], sessions[1]))
 			if err != nil || reply.BossDamage != loadDamage || reply.Replayed {
 				t.Errorf("第二房间攻击异常 %+v，错误 %v", reply, err)
 			}

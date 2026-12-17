@@ -28,6 +28,7 @@ export const realtime = $root.realtime = (() => {
          * @property {string|null} [commandId] ClickRequest commandId
          * @property {string|null} [bossId] ClickRequest bossId
          * @property {string|null} [roomId] ClickRequest roomId
+         * @property {string|null} [sessionId] ClickRequest sessionId
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -108,6 +109,14 @@ export const realtime = $root.realtime = (() => {
         ClickRequest.prototype.roomId = "";
 
         /**
+         * ClickRequest sessionId.
+         * @member {string} sessionId
+         * @memberof realtime.ClickRequest
+         * @instance
+         */
+        ClickRequest.prototype.sessionId = "";
+
+        /**
          * Creates a new ClickRequest instance using the specified properties.
          * @function create
          * @memberof realtime.ClickRequest
@@ -151,6 +160,8 @@ export const realtime = $root.realtime = (() => {
                 writer.uint32(/* id 5, wireType 2 =*/42).string(message.bossId);
             if (message.roomId != null && $Object.hasOwnProperty.call(message, "roomId") && message.roomId !== "")
                 writer.uint32(/* id 6, wireType 2 =*/50).string(message.roomId);
+            if (message.sessionId != null && $Object.hasOwnProperty.call(message, "sessionId") && message.sessionId !== "")
+                writer.uint32(/* id 7, wireType 2 =*/58).string(message.sessionId);
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -262,6 +273,15 @@ export const realtime = $root.realtime = (() => {
                             delete message.roomId;
                         continue;
                     }
+                case 7: {
+                        if (wireType !== 2)
+                            break;
+                        if ((value = reader.stringVerify()).length)
+                            message.sessionId = value;
+                        else
+                            delete message.sessionId;
+                        continue;
+                    }
                 }
                 reader.skipType(wireType, _depth, tag);
                 if (!reader.discardUnknown) {
@@ -328,6 +348,9 @@ export const realtime = $root.realtime = (() => {
             if (message.roomId != null && $Object.hasOwnProperty.call(message, "roomId"))
                 if (!$util.isString(message.roomId))
                     return "roomId: string expected";
+            if (message.sessionId != null && $Object.hasOwnProperty.call(message, "sessionId"))
+                if (!$util.isString(message.sessionId))
+                    return "sessionId: string expected";
             return null;
         };
 
@@ -374,6 +397,9 @@ export const realtime = $root.realtime = (() => {
             if (object.roomId != null)
                 if (typeof object.roomId !== "string" || object.roomId.length)
                     message.roomId = $String(object.roomId);
+            if (object.sessionId != null)
+                if (typeof object.sessionId !== "string" || object.sessionId.length)
+                    message.sessionId = $String(object.sessionId);
             return message;
         };
 
@@ -405,6 +431,7 @@ export const realtime = $root.realtime = (() => {
                 object.commandId = "";
                 object.bossId = "";
                 object.roomId = "";
+                object.sessionId = "";
             }
             if (message.slug != null && $Object.hasOwnProperty.call(message, "slug"))
                 object.slug = message.slug;
@@ -423,6 +450,8 @@ export const realtime = $root.realtime = (() => {
                 object.bossId = message.bossId;
             if (message.roomId != null && $Object.hasOwnProperty.call(message, "roomId"))
                 object.roomId = message.roomId;
+            if (message.sessionId != null && $Object.hasOwnProperty.call(message, "sessionId"))
+                object.sessionId = message.sessionId;
             return object;
         };
 

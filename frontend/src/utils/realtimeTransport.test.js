@@ -711,11 +711,12 @@ describe('战斗增量 V2', () => {
         expect(transport.sendClick('boss-part:1-2', 3)).toBe(true)
         expect(decodeRealtimeBinaryMessage(socket.sent.at(-1)).payload).toEqual({slug: 'boss-part:1-2', comboCount: 3})
         socket.emitMessage({type: 'snapshot', combatV2: true, serverTime: 1799000000000, public: {roomId: '2', bossId: 'b'}})
-        expect(transport.sendClick('boss-part:5-0', 3, {roomId: '2', bossId: 'b'})).toBe(false)
-        expect(transport.sendClick('boss-part:1-2', 3, {roomId: '2', bossId: 'b'})).toBe(true)
+        expect(transport.sendClick('boss-part:5-0', 3, {roomId: '2', bossId: 'b', sessionId: 's'})).toBe(false)
+        expect(transport.sendClick('boss-part:1-2', 3, {roomId: '2', bossId: 'b'})).toBe(false)
+        expect(transport.sendClick('boss-part:1-2', 3, {roomId: '2', bossId: 'b', sessionId: 's'})).toBe(true)
         const request = decodeRealtimeBinaryMessage(socket.sent.at(-1)).payload
         expect(request).toEqual({
-            slotPlusOne: 12, comboCount: 3, roomId: '2', bossId: 'b', commandId: expect.stringMatching(/^179900000\d{4}\.[a-f0-9-]{32,36}$/),
+            slotPlusOne: 12, comboCount: 3, roomId: '2', bossId: 'b', sessionId: 's', commandId: expect.stringMatching(/^179900000\d{4}\.[a-f0-9-]{32,36}$/),
         })
         const ack = (commandId) => socket.emitBinary(Uint8Array.from([2, ...realtime.ClickAck.encode(
             realtime.ClickAck.fromObject({commandId, clickCount: '9007199254740993'}),
@@ -739,7 +740,7 @@ describe('战斗增量 V2', () => {
             socket.emitOpen()
             socket.emitMessage({type: 'snapshot', combatV2: true, serverTime: 1799000000000})
             const attack = (x) => {
-                expect(transport.sendClick(`boss-part:${x}-1`, 3, {roomId: '2', bossId: 'b'})).toBe(true)
+                expect(transport.sendClick(`boss-part:${x}-1`, 3, {roomId: '2', bossId: 'b', sessionId: 's'})).toBe(true)
                 return decodeRealtimeBinaryMessage(socket.sent.at(-1)).payload.commandId
             }
             const first = attack(1)
@@ -800,7 +801,7 @@ describe('战斗增量 V2', () => {
         socket.emitMessage({type: 'snapshot', combatV2: true})
         socket.emitBinary(frame([0, 0], [0, 0]))
         socket.emitBinary(frame([64], [0]))
-        expect(transport.sendClick('boss-part:1-2', 3, {roomId: '2', bossId: 'b'})).toBe(false)
+        expect(transport.sendClick('boss-part:1-2', 3, {roomId: '2', bossId: 'b', sessionId: 's'})).toBe(false)
         expect(socket.sent.slice(1)).toEqual([JSON.stringify({type: 'sync_request'})])
         socket.emitMessage({type: 'snapshot', combatV2: true})
         socket.emitBinary(frame([32], [1]))

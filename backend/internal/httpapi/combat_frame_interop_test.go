@@ -74,7 +74,7 @@ func TestCombatBrowserInterop(t *testing.T) {
 		t.Fatalf("前端互操作断言失败 %v\n%s", err, stderr.String())
 	}
 	req, err := decodeRealtimeBinaryClickRequest(out)
-	if err != nil || req.SlotPlusOne != 1 || req.ComboCount != 3 || req.Slug != "" || req.CommandId != command || req.RoomId != boss.RoomID || req.BossId != boss.ID {
+	if err != nil || req.SlotPlusOne != 1 || req.ComboCount != 3 || req.Slug != "" || req.CommandId != command || req.RoomId != boss.RoomID || req.BossId != boss.ID || req.SessionId != "session-2" {
 		t.Fatalf("前端攻击包与房间不符 %+v，错误 %v", req, err)
 	}
 }

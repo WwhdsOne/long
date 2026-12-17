@@ -7,18 +7,19 @@ function windowChanged(before, after) {
 }
 
 // 房间列表和实时通道仅提示状态变化。成员身份、场次及选择只能由权威 API 确认。
-export function createBattleSession({nickname, cycleEnabled, onChange}) {
+export function createBattleSession({nickname, cycleEnabled, onChange, onLoginRequired}) {
     const session = shallowRef(null)
     const ready = ref(false)
     const pending = ref('')
     const choiceError = ref('')
     const syncError = ref('')
+    const loginRequired = ref(false)
     const seconds = ref(0)
     const locked = computed(() => Boolean(nickname.value) && (!ready.value || Boolean(session.value)))
-    const inWindow = computed(() => session.value?.phase === 'intermission' && seconds.value > 0)
+    const inWindow = computed(() => ready.value && session.value?.phase === 'intermission' && seconds.value > 0)
     const canContinue = computed(() => inWindow.value && cycleEnabled.value && session.value.choice !== 'continue')
     const canExit = computed(() => inWindow.value ||
-        (session.value?.phase === 'awaiting_settlement' && session.value.choice === 'continue'))
+        (ready.value && session.value?.phase === 'awaiting_settlement' && session.value.choice === 'continue'))
     const commands = new Map()
     let request = 0
     let loading = false
@@ -32,6 +33,7 @@ export function createBattleSession({nickname, cycleEnabled, onChange}) {
         clearTimeout(tickTimer)
         loading = false
         ready.value = false
+        loginRequired.value = false
         session.value = null
         pending.value = ''
         choiceError.value = ''
@@ -57,6 +59,7 @@ export function createBattleSession({nickname, cycleEnabled, onChange}) {
     }
 
     function restore(payload) {
+        if (loginRequired.value) return false
         const next = payload?.session
         if (!Number.isSafeInteger(payload?.serverTime)) return false
         if (next === null) {
@@ -100,12 +103,24 @@ export function createBattleSession({nickname, cycleEnabled, onChange}) {
 
     async function refresh(stateChanged = false) {
         // 刚击杀或窗口到期时，先前发出的查询可能仍是旧场次，直接用新查询取代。
-        if (!nickname.value || (loading && !stateChanged) || pending.value) return
+        if (!nickname.value || loginRequired.value || (loading && !stateChanged) || pending.value) return
         clearTimeout(pollTimer)
         loading = true
         const token = ++request
         try {
-            const response = await fetch('/api/rooms/session', {signal: AbortSignal.timeout(5000), cache: 'no-store'})
+            const url = `/api/rooms/session?nickname=${encodeURIComponent(nickname.value)}`
+            const response = await fetch(url, {signal: AbortSignal.timeout(5000), cache: 'no-store'})
+            if (token !== request) return
+            if (response.status === 401) {
+                // 认证过期或另一标签页切换账号，不能误把匿名大厅当成自己的离场确认。
+                loading = false
+                ready.value = false
+                loginRequired.value = true
+                choiceError.value = ''
+                syncError.value = '登录状态已变化，请刷新页面并使用原账号登录。'
+                onLoginRequired?.()
+                return
+            }
             if (!response.ok) throw new Error('战斗状态暂时不可用')
             const payload = await response.json()
             if (token === request && !restore(payload)) throw new Error('无效的战斗状态')
@@ -151,5 +166,5 @@ export function createBattleSession({nickname, cycleEnabled, onChange}) {
         await refresh()
     }
 
-    return {session, ready, locked, seconds, pending, canContinue, canExit, choiceError, syncError, restore, reset, choose, refresh}
+    return {session, ready, locked, seconds, pending, canContinue, canExit, choiceError, syncError, loginRequired, restore, reset, choose, refresh}
 }

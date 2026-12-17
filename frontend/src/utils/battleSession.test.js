@@ -3,6 +3,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {createBattleSession} from './battleSession'
 
 const start = 1800000000000
+const sessionUrl = '/api/rooms/session?nickname=' + encodeURIComponent('勇者')
 const active = {sessionId: 'battle-41', membershipVersion: '9007199254740993', roomId: '3', bossId: 'boss-1', phase: 'fighting', choice: ''}
 const windowState = {...active, phase: 'intermission', windowId: 'round-1', startedAt: start, deadlineAt: start + 30000}
 
@@ -71,7 +72,7 @@ describe('战斗会话', () => {
         expect(battle.locked.value).toBe(true)
         expect(battle.canContinue.value).toBe(false)
         expect(battle.canExit.value).toBe(false)
-        expect(fetch.mock.calls[0][0]).toBe('/api/rooms/session')
+        expect(fetch.mock.calls[0][0]).toBe(sessionUrl)
         fetch.mockResolvedValueOnce(Response.json(view(null, start + 30900)))
         await battle.refresh()
         expect(battle.session.value).toBeNull()
@@ -107,7 +108,7 @@ describe('战斗会话', () => {
         fetch.mockRejectedValueOnce(new Error('断开')).mockResolvedValueOnce(Response.json(view(windowState)))
         await battle.choose('continue')
         expect(fetch).toHaveBeenCalledTimes(2)
-        expect(fetch.mock.calls[1][0]).toBe('/api/rooms/session')
+        expect(fetch.mock.calls[1][0]).toBe(sessionUrl)
         expect(battle.choiceError.value).toContain('未确认')
         expect(battle.session.value.choice).toBe('')
         fetch.mockResolvedValueOnce(Response.json(view({...windowState, choice: 'continue'})))

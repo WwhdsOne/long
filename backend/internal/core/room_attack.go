@@ -22,7 +22,7 @@ import (
 )
 
 type RoomClick struct {
-	CommandID, RoomID, BossID string
+	CommandID, RoomID, BossID, SessionID string
 }
 
 type combatExecutor interface {
@@ -40,7 +40,7 @@ func (s *Store) ClickRoomButton(ctx context.Context, slug, nickname string, requ
 	// 请求在 60 秒后失效，去重记录保留 120 秒，覆盖时钟偏差与确认丢失。
 	if !ok || len(stamp) != 13 || err != nil || ms < now-60000 || ms > now+10000 ||
 		(len(nonce) != 32 && len(nonce) != 36) || uuid.Validate(nonce) != nil ||
-		request.RoomID != strings.TrimSpace(request.RoomID) || !s.isKnownRoom(request.RoomID) || !validBossInstanceID(request.BossID) || !strings.HasPrefix(slug, bossPartClickSlugPrefix) {
+		!roomCommandValid(request.SessionID) || request.RoomID != strings.TrimSpace(request.RoomID) || !s.isKnownRoom(request.RoomID) || !validBossInstanceID(request.BossID) || !strings.HasPrefix(slug, bossPartClickSlugPrefix) {
 		return ClickResult{}, ErrRoomCommandConflict
 	}
 	return s.roomAttack(ctx, nick, slug, request, false)
@@ -99,6 +99,7 @@ var receiptKinds = [...]PartType{PartTypeSoft, PartTypeHeavy, PartTypeWeak, Part
 type battleCommit struct {
 	nickname, room, sid, digest, receipt string
 	tasks                                []bossGrantTask
+	issued                               int64
 	cmd                                  *roompb.Command
 	reply                                *roompb.Result
 	result                               ClickResult
@@ -138,13 +139,21 @@ func (s *Store) roomAttack(ctx context.Context, nick, slug string, req RoomClick
 		req.CommandID = rand.Text()
 	}
 	commandID := roomDigest(nick, req.CommandID)
-	a := battleCommit{nickname: nick, room: id, digest: roomDigest(id, req.BossID, slug), receipt: s.namespace + "room:ack:" + commandID}
+	a := battleCommit{nickname: nick, room: id, digest: roomDigest(id, req.BossID, req.SessionID, slug), receipt: s.namespace + "room:ack:" + commandID}
+	if req.SessionID != "" {
+		stamp, _, _ := strings.Cut(req.CommandID, ".")
+		a.issued, _ = strconv.ParseInt(stamp, 10, 64)
+		now := s.now().UnixMilli()
+		if a.issued < now-60000 || a.issued > now+10000 {
+			return ClickResult{}, ErrRoomCommandConflict
+		}
+	}
 	pipe := s.client.Pipeline()
 	receipt := pipe.Get(ctx, a.receipt)
 	fields := pipe.HMGet(ctx, s.bossCurrentKeyForRoom(id), bossRuntimeFields...)
 	session := pipe.HMGet(ctx, s.roomSessionKey(nick), "id", "room_id", "generation")
 	ctrl := pipe.HMGet(ctx, s.roomControlKey(id), "desired", "phase", "generation", "boss_id", "seq")
-	combat := pipe.HMGet(ctx, s.talentCombatStateKey(nick, req.BossID), "state", "last_click_ms", "last_combo")
+	combat := pipe.HMGet(ctx, s.talentCombatStateKey(nick, req.BossID), "state", "last_click_ms", "last_combo", "last_session")
 	risk := pipe.Exists(ctx, s.accountRiskEventKey(nick), s.accountRiskBanKey(nick))
 	if _, err = pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		return ClickResult{}, err
@@ -165,7 +174,7 @@ func (s *Store) roomAttack(ctx context.Context, nick, slug string, req RoomClick
 		}
 	}
 	a.sid = stringValue(session.Val(), 0)
-	if a.sid == "" || stringValue(session.Val(), 1) != id || stringValue(session.Val(), 2) != stringValue(ctrl.Val(), 2) ||
+	if a.sid == "" || req.SessionID != "" && req.SessionID != a.sid || stringValue(session.Val(), 1) != id || stringValue(session.Val(), 2) != stringValue(ctrl.Val(), 2) ||
 		stringValue(ctrl.Val(), 0) != "1" || stringValue(ctrl.Val(), 1) != phaseFighting || stringValue(ctrl.Val(), 3) != req.BossID {
 		return ClickResult{}, ErrBattleLocked
 	}
@@ -180,7 +189,8 @@ func (s *Store) roomAttack(ctx context.Context, nick, slug string, req RoomClick
 		return ClickResult{}, ErrBossPartNotFound
 	}
 	state := NewTalentCombatState()
-	if raw := stringValue(combat.Val(), 0); raw != "" {
+	lastSession := stringValue(combat.Val(), 3)
+	if raw := stringValue(combat.Val(), 0); raw != "" && (lastSession == "" || lastSession == a.sid) {
 		state, err = decodeTalentCombatState([]byte(raw))
 		if err != nil {
 			return ClickResult{}, err
@@ -189,6 +199,10 @@ func (s *Store) roomAttack(ctx context.Context, nick, slug string, req RoomClick
 	now := s.now()
 	a.cmd = &roompb.Command{CommandId: commandID, SessionId: a.sid, PreviousSeq: int64Value(ctrl.Val(), 4),
 		LastClickMs: int64Value(combat.Val(), 1), LastCombo: int64Value(combat.Val(), 2)}
+	if lastSession != a.sid {
+		a.cmd.LastClickMs = 0
+		a.cmd.LastCombo = 0
+	}
 	a.result.RoomID = id
 	if tick {
 		if len(state.Bleeds) == 0 {
@@ -316,10 +330,10 @@ func (s *Store) commitBattle(ctx context.Context, a *battleCommit) error {
 	keys := []string{s.roomControlKey(a.room), s.roomSessionKey(nick), s.roomMembersKey(a.room), s.bossCurrentKeyForRoom(a.room),
 		s.talentCombatStateKey(nick, b.ID), s.talentCombatStateIndexKey(b.ID), s.bossDamageKey(b.ID),
 		s.userPrefix + nick, s.leaderboardKey, s.playerIndexKey, s.totalVotesKey, a.receipt,
-		s.namespace + "room:bleeds", s.talentEventQueueKey(nick, b.ID), s.accountRiskBanKey(nick)}
+		s.namespace + "room:bleeds:" + a.room, s.talentEventQueueKey(nick, b.ID), s.accountRiskBanKey(nick)}
 	args := []any{a.room, o.InstanceId, o.Epoch, cmd.PreviousSeq, b.ID, nick, a.sid, cmd.Input.CurrentHp, b.CurrentHP, parts, state,
 		a.result.BossDamage, b.Status, cmd.Input.NowMs, cmd.Input.NowMs / 1000, a.result.Delta, a.reply.Output.ComboCount,
-		a.digest, out, due, a.room + "|" + nick, len(a.tasks)}
+		a.digest, out, due, a.issued, len(a.tasks)}
 	for _, task := range a.tasks {
 		keys = append(keys, s.taskProgressKey(nick, task.ID, task.Cycle), s.taskParticipantsKey(task.ID, task.Cycle))
 		args = append(args, task.Target, task.ExpireAt)
@@ -344,6 +358,8 @@ func (s *Store) commitBattle(ctx context.Context, a *battleCommit) error {
 	case "replay":
 		a.result, err = a.replay(stringValue(answer, 1))
 		return err
+	case "expired":
+		return ErrRoomCommandConflict
 	case "locked":
 		return ErrBattleLocked
 	case "banned":

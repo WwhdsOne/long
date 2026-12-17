@@ -802,11 +802,22 @@ const websocketReady = ref(false)
 const currentRoomId = computed(() => battle.session.value?.roomId || 'hall')
 const currentRoom = computed(() => rooms.value.find((item) => item.id === currentRoomId.value) || null)
 const cycleEnabled = computed(() => currentRoom.value?.cycleEnabled !== false)
-const battle = createBattleSession({nickname, cycleEnabled, onChange: handleBattleChange})
+const battle = createBattleSession({
+    nickname,
+    cycleEnabled,
+    onChange: handleBattleChange,
+    onLoginRequired() {
+        websocketReady.value = false
+        realtimeTransport?.close()
+        realtimeTransport = undefined
+        clearPendingClicks()
+        stopTaskPolling()
+    },
+})
 const battleLocked = computed(() => roomSwitching.value || battle.locked.value)
 const canAttack = computed(() => {
     const session = battle.session.value
-    return websocketReady.value && !roomSwitching.value && session?.phase === 'fighting' &&
+    return websocketReady.value && battle.ready.value && !roomSwitching.value && session?.phase === 'fighting' &&
         boss.value?.status === 'active' && boss.value.id === session.bossId
 })
 let lastBossResourceVersion = ''
@@ -2340,6 +2351,7 @@ function ensureRealtimeTransport() {
 
 function connectRealtime(nextNickname = nickname.value) {
     websocketReady.value = false
+    if (battle.loginRequired.value) return
     syncing.value = true
     if (!realtimeTransport) {
         ensureRealtimeTransport().connect({nickname: nextNickname})
@@ -2708,6 +2720,10 @@ async function loadRooms() {
     try {
         const roomsUrl = nickname.value ? `/api/rooms?nickname=${encodeURIComponent(nickname.value)}` : '/api/rooms'
         const response = await fetch(roomsUrl, {signal: AbortSignal.timeout(5000), cache: 'no-store'})
+        if (response.status === 401 && request === roomRequest) {
+            await battle.refresh(true)
+            return
+        }
         if (!response.ok) throw new Error('房间列表加载失败。')
         const payload = await response.json()
         if (request !== roomRequest || roomSwitching.value) return
@@ -2842,7 +2858,7 @@ async function clickButton(key) {
         const sent = ensureRealtimeTransport().sendClick(
             bossPartKey,
             comboCount.value,
-            {bossId: boss.value?.id, roomId: currentRoomId.value},
+            {bossId: boss.value?.id, roomId: currentRoomId.value, sessionId: battle.session.value?.sessionId},
         )
         if (!sent) {
             throw new Error('实时连接尚未建立，正在重连，请稍后再试。')
@@ -3188,7 +3204,7 @@ function startTalentTick() {
 
 function registerPublicPageLifecycle() {
     const handleVisibilityChange = () => {
-        if (document.visibilityState === 'visible' && nickname.value) {
+        if (document.visibilityState === 'visible' && nickname.value && !battle.loginRequired.value) {
             void battle.refresh()
             if (battle.session.value) realtimeTransport?.requestSync()
             void loadPlayerProfile().catch((error) => {

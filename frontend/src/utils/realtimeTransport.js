@@ -436,7 +436,7 @@ export function createRealtimeTransport(options = {}) {
             closeWebSocket()
             connectWebSocket()
         },
-        sendClick(slug, comboCount = 0, {roomId, bossId} = {}) {
+        sendClick(slug, comboCount = 0, {roomId, bossId, sessionId} = {}) {
             if (!ws || !wsOpen || syncPending || sse) {
                 return false
             }
@@ -444,7 +444,7 @@ export function createRealtimeTransport(options = {}) {
             try {
                 if (combatV2) {
                     const match = /^boss-part:([0-4])-([0-4])$/.exec(slug)
-                    if (!match || !bossId || !roomId || roomId === 'hall') return false
+                    if (!match || !bossId || !roomId || roomId === 'hall' || !sessionId) return false
                     const slotPlusOne = 1 + Number(match[1]) + Number(match[2]) * 5
                     for (const command of pendingCommands.values()) {
                         if (command.slug === slug) return false
@@ -452,7 +452,7 @@ export function createRealtimeTransport(options = {}) {
                     const commandId = `${serverClock + Math.floor(performance.now() - snapshotTick)}.${createCommandId()}`
                     pendingCommands.set(commandId, {slug, deadline: performance.now() + 5000})
                     armAckTimeout()
-                    ws.send(encodeRealtimeClickRequest({slotPlusOne, comboCount, commandId, roomId, bossId}))
+                    ws.send(encodeRealtimeClickRequest({slotPlusOne, comboCount, commandId, roomId, bossId, sessionId}))
                 } else {
                     ws.send(encodeRealtimeClickRequest({slug, comboCount}))
                 }

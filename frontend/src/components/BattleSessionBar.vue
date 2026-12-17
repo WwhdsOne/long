@@ -3,17 +3,22 @@ import {computed} from 'vue'
 import {usePublicPageState} from '../pages/publicPageState'
 
 const {battle, cycleEnabled, currentPublicPage, navigatePublicPage, canAttack} = usePublicPageState()
-const {session, seconds, canExit, canContinue, pending, choiceError, syncError, choose} = battle
+const {session, seconds, canExit, canContinue, pending, choiceError, syncError, loginRequired, choose} = battle
 const phase = computed(() => session.value?.phase)
 const choosing = computed(() => phase.value === 'intermission' || phase.value === 'awaiting_settlement')
 const confirmed = computed(() => session.value?.choice === 'continue')
 const title = computed(() => {
+  if (loginRequired.value) return '需要重新登录'
   if (phase.value === 'awaiting_settlement') return '等待奖励结算'
   if (phase.value === 'intermission') return seconds.value ? 'Boss 已击败' : '正在确认下一场'
   if (phase.value === 'settling') return '正在确认击杀'
   if (phase.value === 'fighting') return canAttack.value ? '战斗中' : '正在同步战斗'
   return '正在确认房间状态'
 })
+
+function reloadForLogin() {
+  window.location.reload()
+}
 </script>
 
 <template>
@@ -23,7 +28,8 @@ const title = computed(() => {
         <span v-if="session">房间 {{ session.roomId }} · </span>{{ title }}
         <span v-if="phase === 'intermission' && seconds > 0" role="timer" class="session-bar__seconds">{{ seconds }} 秒</span>
       </strong>
-      <p v-if="!choosing">装备、天赋和任务领奖已锁定，击败 Boss 后可选择退出。</p>
+      <p v-if="loginRequired">断线不会结束战斗，场间倒计时仍按服务器时间进行。</p>
+      <p v-else-if="!choosing">装备、天赋和任务领奖已锁定，击败 Boss 后可选择退出。</p>
       <p v-else-if="pending" role="status">{{ pending === 'exit' ? '正在确认退出…' : '正在确认继续…' }}</p>
       <p v-else-if="!cycleEnabled">本场未开启循环，选择退出或等待自动返回大厅。</p>
       <p v-else-if="confirmed" role="status">已选择继续，保留当前配置。等待下一场时仍可退出。</p>
@@ -32,7 +38,8 @@ const title = computed(() => {
       <p v-if="session?.settlementPending && phase === 'intermission'">奖励结算中，不影响本轮选择。</p>
       <p v-if="choiceError || syncError" class="session-bar__error" role="alert">{{ choiceError || syncError }}</p>
     </div>
-    <div v-if="choosing" class="session-bar__actions">
+    <button v-if="loginRequired" type="button" @click="reloadForLogin">刷新页面</button>
+    <div v-else-if="choosing" class="session-bar__actions">
       <button type="button" :disabled="!canExit || !!pending" @click="choose('exit')">退出到大厅</button>
       <button v-if="cycleEnabled" type="button" :disabled="!canContinue || !!pending"
               class="session-bar__primary" @click="choose('continue')">

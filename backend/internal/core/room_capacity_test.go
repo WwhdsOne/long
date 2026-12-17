@@ -61,6 +61,7 @@ func TestRoomCapacity(t *testing.T) {
 	})
 	store, bossIDs := prepareRoomLoad(t, db, 9)
 	ids := store.configuredRoomIDs()
+	sessions := make([]string, len(ids))
 	mem := capacityKiB("/proc/meminfo", "MemAvailable:")
 	began := time.Now()
 	m := startRoomLoadManager(t, store)
@@ -69,7 +70,7 @@ func TestRoomCapacity(t *testing.T) {
 		t.Helper()
 		id := ids[i]
 		nick := "玩家" + id
-		got, err := store.ClickRoomButton(ctx, "boss-part:0-0", nick, loadCommand(id, bossIDs[i]))
+		got, err := store.ClickRoomButton(ctx, "boss-part:0-0", nick, loadCommand(id, bossIDs[i], sessions[i]))
 		if err != nil || got.Replayed || got.Delta != 1 || got.BossDamage != loadDamage || got.RoomID != id ||
 			got.UserStats.ClickCount != round || got.MyBossDamage != round*loadDamage || got.Boss == nil ||
 			got.Boss.CurrentHP != 5*loadHP-round*loadDamage {
@@ -81,6 +82,7 @@ func TestRoomCapacity(t *testing.T) {
 		if err != nil || joined.Session == nil || joined.CurrentRoomID != id {
 			t.Fatalf("房间 %s 入场失败 %v", id, err)
 		}
+		sessions[i] = joined.Session.SessionID
 		click(i, 1)
 	}
 	before := capacitySnapshot(t, root, store, m, "ready")

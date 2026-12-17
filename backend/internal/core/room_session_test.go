@@ -208,6 +208,51 @@ func waitClose(t *testing.T, s *Store, room string) {
 	}
 }
 
+func TestRoomSessionChoiceDuringBlockedSettlement(t *testing.T) {
+	s, _, _ := setupSessionStore(t)
+	ctx := t.Context()
+	pendingBoss(t, s)
+	next := roomChoiceFor(t, s, "继续", "continue", "next")
+	exit := roomChoiceFor(t, s, "已退出", "exit", "exit")
+	// 模拟发奖持有房间锁等待任务存储恢复。两种选择都必须能在当前窗口内落盘。
+	defer s.lockRoom("1")()
+	done := make(chan error, 1)
+	go func() {
+		if _, err := s.ChooseRoom(ctx, "继续", next); err != nil {
+			done <- err
+			return
+		}
+		_, err := s.ChooseRoom(ctx, "已退出", exit)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		requireRoomOK(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("结算阻塞了场间选择")
+	}
+	kept, err := s.GetRoomSession(ctx, "继续")
+	requireRoomOK(t, err)
+	left, err := s.GetRoomSession(ctx, "已退出")
+	requireRoomOK(t, err)
+	if kept.Session == nil || !kept.Session.SettlementPending || kept.Session.Choice != "continue" || left.Session != nil {
+		t.Fatal("发奖完成前的场间选择未持久化")
+	}
+}
+
+func TestRoomSessionChoiceDelayedUntilAfterDeadline(t *testing.T) {
+	s, _, now := setupSessionStore(t)
+	ctx := t.Context()
+	*now = time.Now().Add(-31 * time.Second)
+	joinSession(t, s, "迟到")
+	settleSession(t, s)
+	requireRoomOK(t, s.client.HSet(ctx, s.roomControlKey("1"), "epoch", 1).Err())
+	choice := roomChoiceFor(t, s, "迟到", "continue", "delayed")
+	if _, err := s.ChooseRoom(ctx, "迟到", choice); !errors.Is(err, ErrRoomWindowClosed) {
+		t.Fatalf("提交已过期但请求时间更早的选择获得受理 %v", err)
+	}
+}
+
 func TestRoomSessionChoiceExpiryAndFrozenRecovery(t *testing.T) {
 	s, r, now := setupSessionStore(t)
 	ctx := t.Context()

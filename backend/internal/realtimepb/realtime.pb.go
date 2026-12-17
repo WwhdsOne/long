@@ -29,6 +29,7 @@ type ClickRequest struct {
 	CommandId     string                 `protobuf:"bytes,4,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
 	BossId        string                 `protobuf:"bytes,5,opt,name=boss_id,json=bossId,proto3" json:"boss_id,omitempty"`
 	RoomId        string                 `protobuf:"bytes,6,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	SessionId     string                 `protobuf:"bytes,7,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -101,6 +102,13 @@ func (x *ClickRequest) GetBossId() string {
 func (x *ClickRequest) GetRoomId() string {
 	if x != nil {
 		return x.RoomId
+	}
+	return ""
+}
+
+func (x *ClickRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
 	}
 	return ""
 }
@@ -3162,7 +3170,7 @@ var File_internal_realtimepb_realtime_proto protoreflect.FileDescriptor
 
 const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"\n" +
-	"\"internal/realtimepb/realtime.proto\x12\brealtime\"\xb8\x01\n" +
+	"\"internal/realtimepb/realtime.proto\x12\brealtime\"\xd7\x01\n" +
 	"\fClickRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x1f\n" +
 	"\vcombo_count\x18\x02 \x01(\x03R\n" +
@@ -3171,7 +3179,9 @@ const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"\n" +
 	"command_id\x18\x04 \x01(\tR\tcommandId\x12\x17\n" +
 	"\aboss_id\x18\x05 \x01(\tR\x06bossId\x12\x17\n" +
-	"\aroom_id\x18\x06 \x01(\tR\x06roomId\"\xda\x04\n" +
+	"\aroom_id\x18\x06 \x01(\tR\x06roomId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\a \x01(\tR\tsessionId\"\xda\x04\n" +
 	"\bClickAck\x12\x14\n" +
 	"\x05delta\x18\x01 \x01(\x03R\x05delta\x12\x1a\n" +
 	"\bcritical\x18\x02 \x01(\bR\bcritical\x12\x1f\n" +

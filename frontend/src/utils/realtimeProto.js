@@ -169,8 +169,8 @@ function normalizeRoomStateRoomsFromMessage(payload, message) {
     return payload
 }
 
-export function encodeRealtimeClickRequest({slug, comboCount = 0, slotPlusOne, commandId, bossId, roomId}) {
-    const request = slotPlusOne ? {slotPlusOne, commandId, roomId, bossId, comboCount} : {slug, comboCount}
+export function encodeRealtimeClickRequest({slug, comboCount = 0, slotPlusOne, commandId, bossId, roomId, sessionId}) {
+    const request = slotPlusOne ? {slotPlusOne, commandId, roomId, bossId, sessionId, comboCount} : {slug, comboCount}
     const encoded = realtime.ClickRequest.encode(request).finish()
     return packFrame(realtimeBinaryType.clickRequest, encoded)
 }

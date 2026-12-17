@@ -315,17 +315,18 @@ func (s *realtimeSession) handleBinaryMessage(ctx context.Context, payload []byt
 		slot := request.GetSlotPlusOne()
 		room := request.GetRoomId()
 		boss := request.GetBossId()
+		sessionID := request.GetSessionId()
 		command := request.GetCommandId()
 		if slot == 0 || slot > 25 || request.GetSlug() != "" || request.GetComboCount() < 0 ||
 			room == "" || room == "hall" || strings.TrimSpace(room) != room || boss == "" || strings.TrimSpace(boss) != boss ||
-			command == "" || len(command) > 96 {
+			command == "" || len(command) > 96 || sessionID == "" || len(sessionID) > 96 || strings.TrimSpace(sessionID) != sessionID {
 			return send(s.protocolError(realtimeErrorCodeInvalidRequest, "战斗目标或命令标识无效。"))
 		}
 		// 格号从 1 开始，0 保留给旧版缺省字段。
 		slug := "boss-part:" + string(rune('0'+(slot-1)%5)) + "-" + string(rune('0'+(slot-1)/5))
-		return s.executeClick(ctx, slug, request.GetComboCount(), &core.RoomClick{CommandID: command, RoomID: room, BossID: boss}, send)
+		return s.executeClick(ctx, slug, request.GetComboCount(), &core.RoomClick{CommandID: command, RoomID: room, BossID: boss, SessionID: sessionID}, send)
 	}
-	if request.GetSlotPlusOne() != 0 || request.GetCommandId() != "" || request.GetRoomId() != "" || request.GetBossId() != "" {
+	if request.GetSlotPlusOne() != 0 || request.GetCommandId() != "" || request.GetRoomId() != "" || request.GetBossId() != "" || request.GetSessionId() != "" {
 		return send(s.protocolError(realtimeErrorCodeInvalidRequest, "请先协商战斗协议版本。"))
 	}
 	return s.executeClick(ctx, strings.TrimSpace(request.GetSlug()), request.GetComboCount(), nil, send)
