@@ -150,88 +150,102 @@ export function buildBossStateFromSnapshot(payload) {
     })
 }
 
+export function exactCounter(value) {
+    if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : 0
+    if (typeof value !== 'string' || !/^\d{1,19}$/.test(value)) return 0
+    const number = Number(value)
+    if (Number.isSafeInteger(number)) return number
+    return BigInt(value) <= 9223372036854775807n ? normalizeIntegerString(value) : 0
+}
+
+export function incrementCounter(value, delta) {
+    if (typeof value === 'number' && Number.isSafeInteger(delta) && Number.isSafeInteger(value + delta)) {
+        return Math.max(0, value + delta)
+    }
+    const sum = BigInt(value) + BigInt(delta)
+    return sum > BigInt(Number.MAX_SAFE_INTEGER) ? sum.toString() : Math.max(0, Number(sum))
+}
+
+const positionsByLayout = new WeakMap()
+
+function gridSlot(part) {
+    const x = part?.x
+    const y = part?.y
+    return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && x < 5 && y >= 0 && y < 5 ? y * 5 + x : -1
+}
+
+function partPositions(layout, parts) {
+    const cached = positionsByLayout.get(layout)
+    if (cached) return cached
+    const positions = new Int8Array(25).fill(-1)
+    for (let i = 0; i < parts.length; i++) {
+        const slot = gridSlot(parts[i])
+        if (slot < 0 || positions[slot] !== -1) return null
+        positions[slot] = i
+    }
+    positionsByLayout.set(layout, positions)
+    return positions
+}
+
+function incomingHp(current, value, allowIncrease) {
+    const next = typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+        ? String(value) : normalizeIntegerString(value, '')
+    if (!next) return null
+    if (allowIncrease || next.length < current.length || (next.length === current.length && next < current)) return next
+    return current
+}
+
 export function applyBossDeltaMessage(currentState, payload) {
-    const state = currentState && typeof currentState === 'object' ? currentState : {}
-    const bossId = String(payload?.bossId || '').trim()
-    const nextVersion = Number(payload?.bossVersion || 0)
-    const bossStaticById = state.bossStaticById && typeof state.bossStaticById === 'object' ? state.bossStaticById : {}
-    const currentBoss = normalizeBossState(state.boss)
-    const currentVersion = Number(state.bossVersion || 0)
+    const {bossStaticById = {}, boss: rawBoss} = currentState ?? {}
+    const boss = typeof rawBoss?.currentHp === 'string' ? rawBoss : normalizeBossState(rawBoss)
+    const bossVersion = exactCounter(currentState?.bossVersion)
+    const unchanged = (shouldSync) => ({bossStaticById, bossVersion, boss: boss ?? null, shouldSync})
+    const bossId = payload?.bossId
+    const nextVersion = exactCounter(payload?.bossVersion)
+    if (!bossId || !nextVersion) return unchanged(false)
+    const layout = bossStaticById[bossId]
+    if (!boss || boss.id !== bossId || !layout || typeof layout !== 'object') return unchanged(true)
+    if (boss.roomId && payload.roomId && boss.roomId !== payload.roomId) return unchanged(true)
+    const outdated = typeof nextVersion === 'number' && typeof bossVersion === 'number'
+        ? nextVersion <= bossVersion : BigInt(nextVersion) <= BigInt(bossVersion)
+    if (outdated) return unchanged(false)
+    if (bossVersion && incrementCounter(bossVersion, 1) !== nextVersion) return unchanged(true)
 
-    if (!bossId || !Number.isFinite(nextVersion) || nextVersion <= 0) {
-        return {
-            bossStaticById,
-            bossVersion: currentVersion,
-            boss: currentBoss ?? null,
-            shouldSync: false,
-        }
-    }
-    if (!currentBoss || currentBoss.id !== bossId) {
-        return {
-            bossStaticById,
-            bossVersion: currentVersion,
-            boss: currentBoss ?? null,
-            shouldSync: true,
-        }
-    }
-    const bossStatic = normalizeBossStaticPayload(bossStaticById[bossId])
-    if (!bossStatic) {
-        return {
-            bossStaticById,
-            bossVersion: currentVersion,
-            boss: currentBoss,
-            shouldSync: true,
-        }
-    }
-    if (nextVersion <= currentVersion) {
-        return {
-            bossStaticById,
-            bossVersion: currentVersion,
-            boss: currentBoss,
-            shouldSync: false,
-        }
-    }
-    if (currentVersion > 0 && nextVersion !== currentVersion + 1) {
-        return {
-            bossStaticById,
-            bossVersion: currentVersion,
-            boss: currentBoss,
-            shouldSync: true,
-        }
-    }
+    const runtime = payload.bossRuntime
+    if (!runtime || !Array.isArray(runtime.parts) || !Array.isArray(boss.parts)) return unchanged(true)
+    const positions = partPositions(layout, boss.parts)
+    if (!positions) return unchanged(true)
 
-    const runtime = normalizeBossRuntimePayload(payload?.bossRuntime)
-    const staticPartsByKey = new Map()
-    for (const part of bossStatic.parts) {
-        staticPartsByKey.set(bossPartKey(part), part)
+    // 活动中私有回执可能先于广播到达，同场只降血。新基准由权威快照替换。
+    const allowIncrease = boss.status !== 'active' || runtime.status !== 'active'
+    const currentHp = incomingHp(boss.currentHp, runtime.currentHp, allowIncrease)
+    if (currentHp == null) return unchanged(true)
+    let seen = 0
+    let parts = boss.parts
+    for (const part of runtime.parts) {
+        const slot = gridSlot(part)
+        if (slot < 0 || seen & (1 << slot)) return unchanged(true)
+        seen |= 1 << slot
+        const index = positions[slot]
+        const previous = parts[index]
+        if (!previous || previous.x !== part.x || previous.y !== part.y) return unchanged(true)
+        const hp = incomingHp(previous.currentHp, part.currentHp, allowIncrease)
+        if (hp == null) return unchanged(true)
+        const alive = hp !== '0'
+        if (hp === previous.currentHp && alive === previous.alive) continue
+        if (parts === boss.parts) parts = parts.slice()
+        parts[index] = {...previous, currentHp: hp, alive}
     }
-    const incomingParts = Array.isArray(runtime?.parts)
-        ? runtime.parts.map((part) => ({
-            ...(staticPartsByKey.get(bossPartKey(part)) || {}),
-            ...part,
-        }))
-        : []
-    const nextBoss = mergeBossState(currentBoss, {
-        id: bossId,
-        templateId: bossStatic.templateId,
-        roomId: bossStatic.roomId,
-        queueId: bossStatic.queueId,
-        name: bossStatic.name,
-        status: runtime?.status ?? currentBoss.status,
-        maxHp: bossStatic.maxHp,
-        currentHp: runtime?.currentHp ?? currentBoss.currentHp,
-        goldOnKill: bossStatic.goldOnKill,
-        stoneOnKill: bossStatic.stoneOnKill,
-        talentPointsOnKill: bossStatic.talentPointsOnKill,
-        startedAt: bossStatic.startedAt,
-        defeatedAt: runtime?.defeatedAt ?? currentBoss.defeatedAt,
-        parts: incomingParts,
-    })
-
     return {
         bossStaticById,
         bossVersion: nextVersion,
-        boss: nextBoss,
+        boss: {
+            ...boss,
+            status: runtime.status || boss.status,
+            currentHp,
+            defeatedAt: runtime.defeatedAt ?? boss.defeatedAt,
+            parts,
+        },
         shouldSync: false,
     }
 }

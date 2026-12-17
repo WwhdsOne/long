@@ -1,6 +1,6 @@
-import {computed, onBeforeUnmount, onMounted, ref} from 'vue'
+import {computed, onBeforeUnmount, onMounted, ref, shallowRef} from 'vue'
 
-import {applyBossDeltaMessage, applyBossPartStateDeltas, buildBossStateFromSnapshot, mergeBossState} from '../utils/bossState'
+import {applyBossDeltaMessage, applyBossPartStateDeltas, buildBossStateFromSnapshot, exactCounter, incrementCounter, mergeBossState} from '../utils/bossState'
 import {ratioPercent} from '../utils/formatNumber'
 import {formatDropRate} from '../utils/buttonBoard'
 import {mergeClickFallbackState} from '../utils/clickResponse'
@@ -147,8 +147,8 @@ const hallLeaderboardLoading = ref(false)
 const hallLeaderboardError = ref('')
 const hallLeaderboardPage = ref(0)
 const hallLeaderboardLoadedRoomId = ref('')
-const boss = ref(null)
-const bossStaticById = ref({})
+const boss = shallowRef(null)
+const bossStaticById = shallowRef({})
 const bossVersion = ref(0)
 const currentRoomId = ref('1')
 const rooms = ref([])
@@ -868,12 +868,7 @@ const myRank = computed(() => {
     const matched = leaderboard.value.find((entry) => entry.nickname === nickname.value)
     return matched?.rank ?? null
 })
-const myBossDamage = computed(() => {
-    if (Number.isFinite(myBossDamageValue.value)) {
-        return myBossDamageValue.value
-    }
-    return myBossStats.value?.damage ?? 0
-})
+const myBossDamage = computed(() => myBossDamageValue.value ?? myBossStats.value?.damage ?? 0)
 const bossLeaderboardCount = computed(() => {
     if (Number.isFinite(bossLeaderboardCountValue.value) && bossLeaderboardCountValue.value >= 0) {
         return bossLeaderboardCountValue.value
@@ -1574,12 +1569,15 @@ async function submitMessage() {
     }
 }
 
+const updatedTimeFormat = new Intl.DateTimeFormat('zh-CN', {hour: '2-digit', minute: '2-digit', second: '2-digit'})
+let lastUpdatedSecond = 0
+
 function markUpdated() {
-    lastUpdatedAt.value = new Intl.DateTimeFormat('zh-CN', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-    }).format(new Date())
+    const now = Date.now()
+    const second = Math.floor(now / 1000)
+    if (lastUpdatedSecond === second) return
+    lastUpdatedSecond = second
+    lastUpdatedAt.value = updatedTimeFormat.format(now)
 }
 
 function applyState(payload) {
@@ -1597,7 +1595,7 @@ function applyPublicState(payload) {
     }
 
     if ('totalVotes' in payload) {
-        buttonTotalVotes.value = Number(payload.totalVotes ?? buttonTotalVotes.value)
+        buttonTotalVotes.value = exactCounter(payload.totalVotes ?? buttonTotalVotes.value)
     }
     if ('roomId' in payload) {
         currentRoomId.value = String(payload.roomId || currentRoomId.value || '1')
@@ -1608,11 +1606,10 @@ function applyPublicState(payload) {
         boss.value = mergeBossState(boss.value, payload.boss)
     }
     if ('bossVersion' in payload && !usedBossSnapshot) {
-        bossVersion.value = Math.max(0, Number(payload.bossVersion || bossVersion.value || 0))
+        bossVersion.value = exactCounter(payload.bossVersion)
     }
     if (!usedBossSnapshot && boss.value?.id && !bossStaticById.value[boss.value.id]) {
         bossStaticById.value = {
-            ...bossStaticById.value,
             [boss.value.id]: {
                 id: boss.value.id,
                 templateId: boss.value.templateId,
@@ -1729,7 +1726,7 @@ function applyBattleUserState(payload) {
         myBossDamageValue.value = myBossStats.value?.damage ?? 0
     }
     if ('myBossDamage' in payload) {
-        myBossDamageValue.value = Math.max(0, Number(payload.myBossDamage ?? 0))
+        myBossDamageValue.value = exactCounter(payload.myBossDamage)
     }
     if ('combatStats' in payload) {
         combatStats.value = payload.combatStats ?? defaultCombatStats()
@@ -1976,7 +1973,7 @@ function applyClickResult(payload) {
         return
     }
 
-    buttonTotalVotes.value = Math.max(0, buttonTotalVotes.value + Number(payload.delta || 0))
+    buttonTotalVotes.value = incrementCounter(buttonTotalVotes.value, payload.delta ?? 0)
     if (payload.userDelta && typeof payload.userDelta === 'object') {
         if (payload.userDelta.gold !== undefined) {
             gold.value = Number(payload.userDelta.gold)
@@ -2296,10 +2293,7 @@ function cacheBossStaticPayload(payload) {
     if (!bossId || !payload?.bossStatic || typeof payload.bossStatic !== 'object') {
         return
     }
-    bossStaticById.value = {
-        ...bossStaticById.value,
-        [bossId]: payload.bossStatic,
-    }
+    bossStaticById.value = {[bossId]: payload.bossStatic}
 }
 
 function updateBossResourceState(previousBoss) {
@@ -2322,7 +2316,7 @@ function applyBossSnapshotState(payload) {
         return false
     }
     boss.value = nextBoss
-    bossVersion.value = Math.max(0, Number(payload?.bossVersion || 0))
+    bossVersion.value = exactCounter(payload.bossVersion)
     return true
 }
 
@@ -2338,12 +2332,7 @@ function applyBossDeltaState(payload) {
     if (!payload || typeof payload !== 'object') {
         return
     }
-    if ('totalVotes' in payload) {
-        buttonTotalVotes.value = Number(payload.totalVotes ?? buttonTotalVotes.value)
-    }
-    if ('roomId' in payload) {
-        currentRoomId.value = String(payload.roomId || currentRoomId.value || '1')
-    }
+    if (payload.roomId && payload.roomId !== currentRoomId.value) return
     const previousBoss = boss.value
     const result = applyBossDeltaMessage({
         bossStaticById: bossStaticById.value,
@@ -2353,6 +2342,10 @@ function applyBossDeltaState(payload) {
     if (result.shouldSync) {
         requestRealtimeBossSync()
         return
+    }
+    if (result.boss === previousBoss) return
+    if ('totalVotes' in payload) {
+        buttonTotalVotes.value = exactCounter(payload.totalVotes ?? buttonTotalVotes.value)
     }
     bossVersion.value = result.bossVersion
     boss.value = result.boss

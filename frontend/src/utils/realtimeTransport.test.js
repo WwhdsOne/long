@@ -77,6 +77,31 @@ class FakeEventSource {
 }
 
 describe('realtimeTransport', () => {
+    it('Boss 大数与私有回执在解码时保留精度，省略的死亡字段解码为零', () => {
+        const high = '9007199254740993'
+        const frame = (id, type, value) => Uint8Array.from([id, ...type.encode(value).finish()])
+        const delta = decodeRealtimeBinaryMessage(frame(realtimeBinaryType.bossDelta, realtime.BossDelta, {
+            bossVersion: high, totalVotes: high, runtime: {status: 'active', currentHp: high, parts: [
+                {}, {x: 4, y: 4, currentHp: high, alive: true},
+            ]},
+        }))
+        expect(delta.payload).toMatchObject({
+            bossVersion: high, totalVotes: high, bossRuntime: {currentHp: high, parts: [
+                {x: 0, y: 0, currentHp: 0, alive: false},
+                {x: 4, y: 4, currentHp: high, alive: true},
+            ]},
+        })
+        const killed = decodeRealtimeBinaryMessage(frame(realtimeBinaryType.bossDelta, realtime.BossDelta, {
+            runtime: {status: 'defeated'},
+        }))
+        expect(killed.payload.bossRuntime.currentHp).toBe(0)
+        const ack = decodeRealtimeBinaryMessage(frame(realtimeBinaryType.clickAck, realtime.ClickAck, {
+            myBossDamage: high, partStateDeltas: [{beforeHp: high, afterHp: 0}],
+        }))
+        expect(ack.payload.myBossDamage).toBe(high)
+        expect(ack.payload.partStateDeltas[0]).toMatchObject({beforeHp: high, afterHp: 0})
+    })
+
     it('WebSocket snapshot 会初始化页面状态并更新连接状态', () => {
         const snapshots = []
         const states = []

@@ -266,6 +266,50 @@ describe('applyBossPartStateDeltas', () => {
 })
 
 describe('Boss Delta 状态机', () => {
+    function initialState() {
+        const bossStatic = {
+            roomId: '1', maxHp: '9007199254740999',
+            parts: [{x: 4, y: 4, maxHp: '6'}, {x: 0, y: 0, maxHp: '9007199254740993'}],
+        }
+        const boss = buildBossStateFromSnapshot({
+            bossId: 'a', bossStatic, bossRuntime: {status: 'active', currentHp: bossStatic.maxHp},
+        })
+        return {bossStaticById: {a: bossStatic}, bossVersion: '9007199254740992', boss}
+    }
+
+    it('跨安全整数边界按版本逐个接收，只复制有变化的格子且不修改旧状态', () => {
+        const current = initialState()
+        const frame = {
+            roomId: '1', bossId: 'a', bossVersion: '9007199254740993',
+            bossRuntime: {status: 'active', currentHp: '9007199254740998', parts: [
+                {x: 0, y: 0, currentHp: '9007199254740992', alive: true},
+            ]},
+        }
+        const next = applyBossDeltaMessage(current, frame)
+        expect(next.shouldSync).toBe(false)
+        expect(next.bossVersion).toBe(frame.bossVersion)
+        expect(next.boss.currentHp).toBe(frame.bossRuntime.currentHp)
+        expect(next.boss.parts[0]).toBe(current.boss.parts[0])
+        expect(next.boss.parts[1].currentHp).toBe('9007199254740992')
+        expect(current.boss.parts[1].currentHp).toBe('9007199254740993')
+        expect(applyBossDeltaMessage(next, frame).boss).toBe(next.boss)
+        expect(applyBossDeltaMessage(current, {...frame, bossVersion: '9007199254740994'}).shouldSync).toBe(true)
+        expect(applyBossDeltaMessage(current, {...frame, roomId: '2'}).boss).toBe(current.boss)
+    })
+
+    it('0 版本可建立基准，击杀状态与零血量覆盖活动状态', () => {
+        const current = {...initialState(), bossVersion: 0}
+        const next = applyBossDeltaMessage(current, {
+            roomId: '1', bossId: 'a', bossVersion: 1,
+            bossRuntime: {status: 'defeated', currentHp: 0, defeatedAt: 123, parts: [
+                {x: 4, y: 4, currentHp: 0, alive: false},
+                {x: 0, y: 0, currentHp: 0, alive: false},
+            ]},
+        })
+        expect(next.boss).toMatchObject({status: 'defeated', currentHp: '0', defeatedAt: 123})
+        expect(next.boss.parts.every((part) => !part.alive && part.currentHp === '0')).toBe(true)
+    })
+
     it('snapshot 会把静态态与运行态合并成完整 Boss 基线', () => {
         expect(buildBossStateFromSnapshot({
             bossId: 'boss-1',

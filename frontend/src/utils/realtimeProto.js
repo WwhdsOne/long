@@ -11,19 +11,16 @@ export const realtimeBinaryType = {
 }
 
 const decodeOptions = {
-    longs: Number,
     arrays: true,
     objects: true,
 }
 
 const sparseDecodeOptions = {
-    longs: Number,
     arrays: false,
     objects: true,
 }
 
 const nestedDecodeOptions = {
-    longs: Number,
     defaults: true,
     arrays: true,
     objects: true,
@@ -48,8 +45,25 @@ function unpackFrame(frame) {
     }
 }
 
+function int64(value) {
+    if (typeof value === 'number') return value
+    const number = value.toNumber()
+    return Number.isSafeInteger(number) ? number : value.toString()
+}
+
+// 保留 protobufjs 的 Long，避免转换成 Number 后再转字符串时丢失低位。
+function mapLongs(object) {
+    for (const key of Object.keys(object)) {
+        const value = object[key]
+        if (value && typeof value === 'object') {
+            object[key] = typeof value.toNumber === 'function' ? int64(value) : mapLongs(value)
+        }
+    }
+    return object
+}
+
 function toPlain(messageType, message, options = decodeOptions) {
-    return messageType.toObject(message, options)
+    return mapLongs(messageType.toObject(message, options))
 }
 
 function normalizeBossPartsFromMessage(payload, message) {
@@ -57,7 +71,7 @@ function normalizeBossPartsFromMessage(payload, message) {
         return payload
     }
     payload.boss.parts = message.boss.parts.map((part) => (
-        realtime.BossPart.toObject(part, nestedDecodeOptions)
+        toPlain(realtime.BossPart, part, nestedDecodeOptions)
     ))
     return payload
 }
@@ -67,19 +81,33 @@ function normalizePartStateDeltasFromMessage(payload, message) {
         return payload
     }
     payload.partStateDeltas = message.partStateDeltas.map((delta) => (
-        realtime.BossPartStateDelta.toObject(delta, nestedDecodeOptions)
+        toPlain(realtime.BossPartStateDelta, delta, nestedDecodeOptions)
     ))
     return payload
 }
 
-function normalizeBossRuntimePartsFromMessage(payload, message) {
-    if (!payload?.bossRuntime || !message?.runtime?.parts) {
-        return payload
+function bossDelta(message) {
+    const runtime = message.runtime
+    return {
+        type: 'boss_delta',
+        payload: {
+            totalVotes: int64(message.totalVotes),
+            roomId: message.roomId,
+            bossId: message.bossId,
+            bossVersion: int64(message.bossVersion),
+            bossRuntime: runtime ? {
+                status: runtime.status,
+                currentHp: int64(runtime.currentHp),
+                defeatedAt: int64(runtime.defeatedAt),
+                parts: runtime.parts.map((part) => ({
+                    x: part.x,
+                    y: part.y,
+                    currentHp: int64(part.currentHp),
+                    alive: part.alive,
+                })),
+            } : null,
+        },
     }
-    payload.bossRuntime.parts = message.runtime.parts.map((part) => (
-        realtime.BossPartRuntime.toObject(part, nestedDecodeOptions)
-    ))
-    return payload
 }
 
 function normalizeRoomStateRoomsFromMessage(payload, message) {
@@ -87,7 +115,7 @@ function normalizeRoomStateRoomsFromMessage(payload, message) {
         return payload
     }
     payload.rooms = message.rooms.map((room) => (
-        realtime.RoomInfo.toObject(room, nestedDecodeOptions)
+        toPlain(realtime.RoomInfo, room, nestedDecodeOptions)
     ))
     return payload
 }
@@ -149,19 +177,8 @@ export function decodeRealtimeBinaryMessage(frame) {
                 type: 'public_meta',
                 payload: toPlain(realtime.PublicMeta, realtime.PublicMeta.decode(body), sparseDecodeOptions),
             }
-        case realtimeBinaryType.bossDelta: {
-            const message = realtime.BossDelta.decode(body)
-            return {
-                type: 'boss_delta',
-                payload: normalizeBossRuntimePartsFromMessage({
-                    totalVotes: Number(message.totalVotes || 0),
-                    roomId: message.roomId || '',
-                    bossId: message.bossId || '',
-                    bossVersion: Number(message.bossVersion || 0),
-                    bossRuntime: message.runtime ? realtime.BossRuntime.toObject(message.runtime, sparseDecodeOptions) : null,
-                }, message),
-            }
-        }
+        case realtimeBinaryType.bossDelta:
+            return bossDelta(realtime.BossDelta.decode(body))
         default:
             throw new Error('unsupported realtime binary message')
     }
