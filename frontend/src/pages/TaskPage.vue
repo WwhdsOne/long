@@ -1,4 +1,5 @@
 <script setup>
+import './TaskPage.css'
 import {computed, ref} from 'vue'
 
 import {getRarityClassName} from '../utils/rarity'

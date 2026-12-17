@@ -9,7 +9,7 @@ const pageSource = readFileSync(path.resolve(currentDir, './PublicPage.vue'), 'u
 const shopPageSource = readFileSync(path.resolve(currentDir, './ShopPage.vue'), 'utf8')
 const stateSource = readFileSync(path.resolve(currentDir, './publicPageState.js'), 'utf8')
 const battleSource = readFileSync(path.resolve(currentDir, './BattlePage.vue'), 'utf8')
-const styleSource = readFileSync(path.resolve(currentDir, '../style.css'), 'utf8')
+const styleSource = readFileSync(path.resolve(currentDir, './ShopPage.css'), 'utf8')
 
 describe('PublicPage 商店接线', () => {
     it('商店和战斗页不再请求体力接口、显示体力入口或挂起体力弹窗', () => {
@@ -19,7 +19,7 @@ describe('PublicPage 商店接线', () => {
     })
 
     it('前台导航新增独立商店页并挂载 ShopPage 组件', () => {
-        expect(pageSource).toContain("import ShopPage from './ShopPage.vue'")
+        expect(pageSource).toContain("const ShopPage = lazyPage(() => import('./ShopPage.vue'))")
         expect(pageSource).toContain("currentPublicPage === 'shop'")
         expect(stateSource).toContain("id: 'shop'")
         expect(stateSource).toContain("path: '/shop'")

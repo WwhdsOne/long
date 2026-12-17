@@ -182,7 +182,7 @@ const passwordDraft = ref('')
 const loading = ref(true)
 const syncing = ref(false)
 const errorMessage = ref('')
-const pendingKeys = ref(new Set())
+const pendingKeys = shallowRef(new Set())
 const actioningItemId = ref('')
 const inscriptionStones = ref(0)
 const lastUpdatedAt = ref('')
@@ -207,10 +207,11 @@ function defaultTalentVisualState() {
     }
 }
 
-const damageBursts = ref({})
-const bleedBursts = ref({})
-const talentTriggerFeed = ref([])
-const bleedTriggerFeed = ref([])
+// 浮字、粒子和触发记录始终整批替换，无需为每个粒子创建响应式代理。
+const damageBursts = shallowRef({})
+const bleedBursts = shallowRef({})
+const talentTriggerFeed = shallowRef([])
+const bleedTriggerFeed = shallowRef([])
 const damageStageFx = ref({
     shake: false,
     flash: false,

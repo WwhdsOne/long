@@ -19,9 +19,9 @@ const pageSource = [
 describe('PublicPage 三合一边界', () => {
     it('提供战斗、天赋、三合一资料分区和消息导航，并默认进入战斗页', () => {
         expect(pageSource).toContain("import BattlePage from './BattlePage.vue'")
-        expect(pageSource).toContain("import ArmoryPage from './ArmoryPage.vue'")
-        expect(pageSource).toContain("import TaskPage from './TaskPage.vue'")
-        expect(pageSource).toContain("import MessagesPage from './MessagesPage.vue'")
+        for (const page of ['ArmoryPage', 'TaskPage', 'MessagesPage', 'TalentsPage']) {
+            expect(pageSource).toContain(`const ${page} = lazyPage(() => import('./${page}.vue'))`)
+        }
         expect(pageSource).toContain("id: 'battle'")
         expect(pageSource).toContain("id: 'talents'")
         expect(pageSource).toContain("id: 'resources'")

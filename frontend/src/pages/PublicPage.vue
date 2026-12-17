@@ -1,15 +1,26 @@
 <script setup>
-import {computed, nextTick, onBeforeUnmount, ref} from 'vue'
+import {computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, ref} from 'vue'
 import BattlePage from './BattlePage.vue'
-import ArmoryPage from './ArmoryPage.vue'
-import MessagesPage from './MessagesPage.vue'
-import ShopPage from './ShopPage.vue'
-import TaskPage from './TaskPage.vue'
-import TalentsPage from './TalentsPage.vue'
+import AssetRetry from '../components/AssetRetry.vue'
 import BattleSessionBar from '../components/BattleSessionBar.vue'
 import {usePublicPageState} from './publicPageState'
 import {formatCompact} from '../utils/formatNumber.js'
-import wechatGroupImage from '../assets/community/wechat-group.png'
+import CommunityCard from '../components/CommunityCard.vue'
+
+function lazyPage(loader) {
+  return defineAsyncComponent({
+    loader,
+    loadingComponent: () => h('p', {role: 'status'}, '正在加载页面…'),
+    errorComponent: AssetRetry,
+    timeout: 15000,
+  })
+}
+
+const ArmoryPage = lazyPage(() => import('./ArmoryPage.vue'))
+const MessagesPage = lazyPage(() => import('./MessagesPage.vue'))
+const ShopPage = lazyPage(() => import('./ShopPage.vue'))
+const TaskPage = lazyPage(() => import('./TaskPage.vue'))
+const TalentsPage = lazyPage(() => import('./TalentsPage.vue'))
 
 let loginTurnstileScriptPromise = null
 
@@ -294,13 +305,7 @@ onBeforeUnmount(() => {
             <strong class="power-glory-card__value">{{ heroBattlePowerLabel }}</strong>
           </article>
           <div class="hero__link-grid" aria-label="项目相关入口">
-            <article class="hero-info-card hero-info-card--community" aria-label="游戏交流群">
-              <span class="hero-info-card__eyebrow">游戏交流群</span>
-              <strong class="hero-info-card__value">鼠标悬停查看微信群</strong>
-              <div class="hero-info-card__preview" role="img" aria-label="微信群二维码预览">
-                <img :src="wechatGroupImage" alt="Hai-World 微信群二维码"/>
-              </div>
-            </article>
+            <CommunityCard/>
             <a
                 class="hero-info-card hero-info-card--github"
                 href="https://github.com/WwhdsOne/long"

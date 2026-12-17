@@ -8,7 +8,7 @@ import {gzipSync} from 'node:zlib'
 import {expect, it, onTestFinished} from 'vitest'
 
 // 独立生产构建避免继承 Vitest 的 Vue 编译器缓存，不覆盖后端嵌入的静态产物。
-it('首页只加载公共入口，后台和演示页各自按需下载脚本及样式', () => {
+it('大厅保留同步入口，非首页功能的脚本和样式按需下载', () => {
     const out = mkdtempSync(join(tmpdir(), 'long-entry-'))
     onTestFinished(() => rmSync(out, {recursive: true, force: true}))
     const vite = dirname(createRequire(import.meta.url).resolve('vite/package.json'))
@@ -38,7 +38,11 @@ it('首页只加载公共入口，后台和演示页各自按需下载脚本及�
     for (const suffix of ['.js', '.css', '']) {
         const group = sizes.filter(file => file.name.endsWith(suffix))
         expect(group.length).toBeGreaterThan(0)
+        if (suffix === '.js') expect(sum(group, 'bytes')).toBeLessThan(500_000)
         console.info('玩家首页', suffix || '合计', group.length, '个文件', sum(group, 'bytes'), '字节，gzip', sum(group, 'gzip'), '字节')
+    }
+    for (const {file} of Object.values(manifest)) {
+        if (file.endsWith('.js')) expect(Buffer.byteLength(read(file)), file).toBeLessThan(500_000)
     }
     const home = [...initial].map(read).join('\n')
     expect(home).toContain('battle-page-hud__title-part')
@@ -47,8 +51,14 @@ it('首页只加载公共入口，后台和演示页各自按需下载脚本及�
         ['AdminPage', '.admin-grid', 'admin-shell'],
         ['BattleFxGalleryPage', '.bfxg__gallery', 'battle-fx-gallery-page'],
         ['TalentBuffDemoPage', '.talent-buff-demo', 'talent-buff-demo-page'],
+        ['ArmoryPage', '.armory-backpack-grid', 'armory-backpack-grid'],
+        ['MessagesPage', '.player-hud__message-form', 'messages-page__grid'],
+        ['ShopPage', '.shop-cursor-grid', 'shop-cursor-grid'],
+        ['TaskPage', '.task-card__grid', 'task-card__grid'],
+        ['TalentsPage', '.talent-page', 'talent-page'],
+        ['PixelEffectCanvas', '.pixel-canvas', 'pixel-canvas'],
     ]) {
-        const key = 'src/pages/' + page + '.vue'
+        const key = (page === 'PixelEffectCanvas' ? 'src/components/' : 'src/pages/') + page + '.vue'
         const chunk = manifest[key]
         expect(chunk?.isDynamicEntry, key).toBe(true)
         expect(initial.has(chunk.file)).toBe(false)

@@ -1,10 +1,11 @@
 <script setup>
-import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {computed, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue'
 import {usePublicPageState} from './publicPageState'
-import PixelEffectCanvas from '../components/PixelEffectCanvas.vue'
+import AssetRetry from '../components/AssetRetry.vue'
 import RoomSelector from '../components/RoomSelector.vue'
-import {formatCompact, formatIntegerExact, ratioPercent} from '../utils/formatNumber.js'
-import wechatGroupImage from '../assets/community/wechat-group.png'
+import {formatCompact, formatIntegerExact} from '../utils/formatNumber.js'
+import {buildBossGrid} from '../utils/battleGrid.js'
+import CommunityCard from '../components/CommunityCard.vue'
 
 const {
   boss,
@@ -90,6 +91,21 @@ const HALL_LEADERBOARD_PAGE_SIZE = 40
 const HALL_LEADERBOARD_COLUMN_COUNT = 4
 const bossSwordCursorUrl = computed(() => equippedBattleClickCursorImagePath.value || DEFAULT_BOSS_SWORD_CURSOR_URL)
 const isHallRoom = computed(() => String(currentRoomId.value || '') === HALL_ROOM_ID)
+// 入房时预载一次，特效触发时直接挂载组件。画布不可用也不阻断战斗输入。
+const PixelEffectCanvas = shallowRef(null)
+const effectsUnavailable = ref(false)
+watch(isHallRoom, async (hall, _, onCleanup) => {
+  if (hall || PixelEffectCanvas.value) return
+  let active = true
+  onCleanup(() => { active = false })
+  effectsUnavailable.value = false
+  try {
+    const page = await import('../components/PixelEffectCanvas.vue')
+    if (active) PixelEffectCanvas.value = page.default
+  } catch {
+    if (active) effectsUnavailable.value = true
+  }
+}, {immediate: true})
 const currentRoomDisplay = computed(() => {
   if (isHallRoom.value) return '大厅'
   const displayName = String(currentRoom.value?.displayName || '').trim()
@@ -345,22 +361,23 @@ function detectCellType(el) {
 }
 
 const sparks = []
+const fadedSparks = []
 let sparksRunning = false
 let particleRaf = 0
 
 function spawnSparks(cx, cy, cellType) {
   const preset = sparkPresets[cellType] || sparkPresets.soft
   for (let i = 0; i < preset.count; i++) {
-    const el = document.createElement('div')
+    const el = fadedSparks.pop() || document.createElement('div')
     el.className = 'sword-spark'
     const angle = Math.PI * 0.1 + Math.random() * Math.PI * 0.5
     const speed = 4 + Math.random() * 10
     const sz = 4 + Math.floor(Math.random() * 8)
     el.style.width = el.style.height = sz + 'px'
     el.style.background = preset.colors[Math.floor(Math.random() * preset.colors.length)]
-    el.style.left = cx + 'px';
-    el.style.top = cy + 'px'
-    document.body.appendChild(el)
+    el.style.opacity = '1'
+    el.style.transform = `translate(${cx}px, ${cy}px) translate(-50%, -50%)`
+    if (!el.isConnected) document.body.appendChild(el)
     sparks.push({
       el,
       x: cx,
@@ -385,17 +402,21 @@ function updateSparks() {
     s.y += s.vy;
     s.vy += s.gravity;
     s.life -= s.decay
-    s.el.style.left = s.x + 'px';
-    s.el.style.top = s.y + 'px';
-    s.el.style.opacity = s.life
     if (s.life <= 0) {
-      s.el.remove();
+      // 连击期间复用隐形粒子，整轮动画结束后统一移除，避免逐帧触发布局。
+      s.el.style.opacity = '0'
+      fadedSparks.push(s.el)
       sparks.splice(i, 1)
+      continue
     }
+    s.el.style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -50%)`
+    s.el.style.opacity = s.life
   }
   if (sparks.length > 0) {
     particleRaf = requestAnimationFrame(updateSparks)
   } else {
+    fadedSparks.forEach(el => el.remove())
+    fadedSparks.length = 0
     sparksRunning = false;
     particleRaf = 0
   }
@@ -407,21 +428,10 @@ function doCursorAttack(e) {
   if (now - lastAttackTime < 16) return
   lastAttackTime = now
   e.preventDefault()
-  const swordCursorImage = swordCursorImageRef.value
-  if (!swordCursorImage) return
-
+  if (!swordCursorImageRef.value) return
   clearTimeout(recoverTimer)
-  swordCursorImage.classList.remove('swinging', 'recovering')
-  void swordCursorImage.offsetWidth // 强制重排，连续点击动画重新触发
   setBossCursorRotation(60)
-  swordCursorImage.classList.add('swinging')
-
-  recoverTimer = setTimeout(() => {
-    if (!swordCursorImage) return
-    swordCursorImage.classList.remove('swinging')
-    swordCursorImage.classList.add('recovering')
-    setBossCursorRotation(0)
-  }, 50)
+  recoverTimer = setTimeout(() => setBossCursorRotation(0), 50)
 
   spawnSparks(e.clientX, e.clientY, detectCellType(e.target))
 }
@@ -482,22 +492,17 @@ onBeforeUnmount(() => {
   clearTimeout(comboMilestoneTimer)
   sparks.forEach(s => s.el.remove())
   sparks.length = 0
+  fadedSparks.forEach(el => el.remove())
+  fadedSparks.length = 0
 })
 
-const bossZones = computed(() => {
-  if (!boss.value?.parts || !Array.isArray(boss.value.parts)) return []
-  const grid = Array.from({length: 5}, () => Array(5).fill(null))
-  boss.value.parts.forEach((part) => {
-    if (part.x >= 0 && part.x < 5 && part.y >= 0 && part.y < 5) {
-      grid[part.y][part.x] = {
-        ...part,
-        healthPercent: getPartHealthPercent(part),
-        zoneKey: `${part.x}-${part.y}`,
-      }
-    }
-  })
-  return grid
-})
+const bossZones = computed((previous) => buildBossGrid(boss.value?.parts, {
+  pendingKeys: pendingKeys.value,
+  damageBursts: damageBursts.value,
+  bleedBursts: bleedBursts.value,
+  collapsePartKeys: talentVisualState.value.collapsePartKeys,
+  doomMarks: talentVisualState.value.doomMarks,
+}, previous))
 
 const partTypeLabels = {
   soft: '软组织',
@@ -530,51 +535,26 @@ function closeBossDropPool() {
   bossDropModalOpen.value = false
 }
 
-function getPartHealthPercent(part) {
-  if (!part?.maxHp) return 0
-  return ratioPercent(part.currentHp, part.maxHp)
-}
-
-function getBossZoneButtonKey(zone) {
-  if (!zone) return ''
-  return `boss-part:${zone.x}-${zone.y}`
-}
-
-// 纯点击
 function clickBossZone(zone) {
-  if (!canAttack.value) return
-  const key = getBossZoneButtonKey(zone)
-  if (!key) return
-  const el = findBossZoneElement(zone.x, zone.y)
-  if (el) {
-    el.classList.remove('hit-flash')
-    void el.offsetWidth
-    el.classList.add('hit-flash')
-  }
-  clickButton(key)
+  if (canAttack.value && zone?.buttonKey) clickButton(zone.buttonKey)
 }
 
 function isBossZoneDisabled(zone) {
-  const key = getBossZoneButtonKey(zone)
-  return !key || !canAttack.value || !zone?.alive || pendingKeys.value.has(key)
+  return !canAttack.value || !zone?.alive || zone.pending
 }
 
 function bossZoneAriaLabel(zone) {
   if (!zone) return '空 Boss 分区'
   const label = zone.displayName || partTypeLabels[zone.type] || zone.type
-  return `${label} 分区，血量 ${formatIntegerExact(zone.currentHp)}/${formatIntegerExact(zone.maxHp)}`
+  return `${label} 分区，血量 ${zone.healthText}`
 }
 
 function zoneDamageBursts(zone) {
-  const key = getBossZoneButtonKey(zone)
-  if (!key) return []
-  return damageBursts.value?.[key] || []
+  return zone?.damage || []
 }
 
 function zoneBleedBursts(zone) {
-  const key = getBossZoneButtonKey(zone)
-  if (!key) return []
-  return bleedBursts.value?.[key] || []
+  return zone?.bleed || []
 }
 
 // 天赋视觉状态
@@ -616,10 +596,10 @@ function recentBleedTriggers(windowMs = BLEED_EFFECT_WINDOW_MS) {
 }
 
 function isTriggerFresh(entry, windowMs = TALENT_EFFECT_WINDOW_MS) {
-  void nowTick.value
   if (!entry) return false
   const at = Number(entry.triggeredAt || 0)
   if (!Number.isFinite(at) || at <= 0) return false
+  void nowTick.value
   return Date.now() - at <= windowMs
 }
 
@@ -701,16 +681,6 @@ function isPartFractured(zone) {
   return hpRatio < 0.25 && hpRatio > 0
 }
 
-function isPartCollapsed(zone) {
-  if (!zone) return false
-  return talentVisualState.value.collapsePartKeys.includes(`${zone.x}-${zone.y}`)
-}
-
-function isPartDoomMarked(zone) {
-  if (!zone) return false
-  return talentVisualState.value.doomMarks.includes(`${zone.x}-${zone.y}`)
-}
-
 const silverStormCountdown = computed(() => {
   void nowTick.value
   const endsAt = talentVisualState.value.silverStormEndsAt
@@ -752,13 +722,7 @@ const silverStormActive = computed(() => {
           <strong class="power-glory-card__value">{{ battlePowerLabel }}</strong>
         </article>
         <div class="hero__link-grid battle-page-hud__link-grid" aria-label="项目相关入口">
-          <article class="hero-info-card hero-info-card--community" aria-label="游戏交流群">
-            <span class="hero-info-card__eyebrow">游戏交流群</span>
-            <strong class="hero-info-card__value">鼠标悬停查看微信群</strong>
-            <div class="hero-info-card__preview" role="img" aria-label="微信群二维码预览">
-              <img :src="wechatGroupImage" alt="Hai-World 微信群二维码"/>
-            </div>
-          </article>
+          <CommunityCard/>
           <a
               class="hero-info-card hero-info-card--github"
               href="https://github.com/WwhdsOne/long"
@@ -797,6 +761,7 @@ const silverStormActive = computed(() => {
 
         <p v-if="errorMessage" class="feedback feedback--error">{{ errorMessage }}</p>
 
+        <AssetRetry v-if="!isHallRoom && effectsUnavailable" label="战斗特效"/>
         <RoomSelector
             v-if="isHallRoom"
             :rooms="rooms"
@@ -997,12 +962,12 @@ const silverStormActive = computed(() => {
                   @pointerdown="handleBossGridPointerDown"
                   @click="handleBossGridClick"
               >
-                <div v-for="(row, yi) in bossZones" :key="yi" class="boss-part-grid__row">
+                <div v-for="(row, yi) in bossZones" :key="yi" v-memo="[row, canAttack]" class="boss-part-grid__row">
                   <button
                       v-for="(zone, xi) in row"
                       :key="yi + '-' + xi"
                       class="boss-part-cell boss-zone-button"
-                      :data-zone-key="zone ? `${zone.x}-${zone.y}` : ''"
+                      :data-zone-key="zone?.zoneKey || ''"
                       :class="{
             'boss-part-cell--alive': zone?.alive,
             'boss-part-cell--dead': zone && !zone.alive,
@@ -1012,11 +977,11 @@ const silverStormActive = computed(() => {
             'boss-part-cell--arcane': zone?.type === 'arcane',
             'boss-part-cell--low': zone?.alive && zone.healthPercent < 25,
             'boss-zone-button--empty': !zone,
-            'boss-zone-button--pending': pendingKeys.has(getBossZoneButtonKey(zone)),
+            'boss-zone-button--pending': zone?.pending,
             'boss-zone-button--damage': zoneDamageBursts(zone).length > 0,
             'boss-part-cell--fracture': zone && isPartFractured(zone),
             'boss-part-cell--center': xi === 2 && yi === 2,
-            'talent-hammer-strike': zone && isPartCollapsed(zone),
+            'talent-hammer-strike': zone?.collapsed,
           }"
                       :style="zone ? { '--part-color': partTypeColors[zone.type] || '#64748b' } : {}"
                       type="button"
@@ -1098,7 +1063,7 @@ const silverStormActive = computed(() => {
                         </template>
                       </div>
                       <span
-                          v-if="isPartDoomMarked(zone)"
+                          v-if="zone.marked"
                           class="boss-part-cell__doom-mark"
                           aria-label="末日审判标记"
                       ></span>
@@ -1113,10 +1078,8 @@ const silverStormActive = computed(() => {
               ></span>
                       </div>
                       <div class="boss-zone-button__meta">
-                        <span>血量 : {{ formatIntegerExact(zone.currentHp) }}/{{
-                            formatIntegerExact(zone.maxHp)
-                          }}</span><br>
-                        <span>护甲 : {{ isPartCollapsed(zone) ? '0' : formatCompact(zone.armor) }}</span>
+                        <span>血量 : {{ zone.healthText }}</span><br>
+                        <span>护甲 : {{ zone.collapsed ? '0' : zone.armorText }}</span>
                       </div>
                     </template>
                     <span v-else class="boss-part-cell__empty"></span>
@@ -1201,7 +1164,7 @@ const silverStormActive = computed(() => {
 
           </div>
           <!-- 天赋瞬发特效覆盖层（Canvas 像素粒子） -->
-          <div ref="talentEffectOverlayRef" class="talent-effect-overlay" aria-hidden="true">
+          <div v-if="PixelEffectCanvas" ref="talentEffectOverlayRef" class="talent-effect-overlay" aria-hidden="true">
             <div v-if="hasRecentTrigger('storm_combo')"
                  :key="triggerKey('storm_combo')"
                  class="talent-canvas-fx"

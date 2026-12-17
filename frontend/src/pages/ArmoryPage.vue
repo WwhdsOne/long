@@ -1,4 +1,5 @@
 <script setup>
+import './ArmoryPage.css'
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 
 import {usePublicPageState} from './publicPageState'

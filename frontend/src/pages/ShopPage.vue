@@ -1,4 +1,5 @@
 <script setup>
+import './ShopPage.css'
 import {computed} from 'vue'
 
 import {usePublicPageState} from './publicPageState'

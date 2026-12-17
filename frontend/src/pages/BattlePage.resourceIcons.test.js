@@ -8,6 +8,7 @@ const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const pageSource = readFileSync(path.resolve(currentDir, './BattlePage.vue'), 'utf8')
 const stateSource = readFileSync(path.resolve(currentDir, './publicPageState.js'), 'utf8')
 const styleSource = readFileSync(path.resolve(currentDir, '../style.css'), 'utf8')
+const armoryStyles = readFileSync(path.resolve(currentDir, './ArmoryPage.css'), 'utf8')
 
 describe('BattlePage 资源掉落图标', () => {
     it('Boss 掉落池资源卡显示金币强化石刻印石和天赋点图标', () => {
@@ -28,8 +29,8 @@ describe('BattlePage 资源掉落图标', () => {
     })
 
     it('图标样式在装备页和 Boss 掉落池里都放大显示', () => {
-        expect(styleSource).toContain('.armory-backpack-resources__icon')
-        expect(styleSource).toContain('width: 40px;')
+        expect(armoryStyles).toContain('.armory-backpack-resources__icon')
+        expect(armoryStyles).toContain('width: 40px;')
         expect(styleSource).toContain('.boss-drop-card__resource-icon')
         expect(styleSource).toContain('width: 28px;')
     })

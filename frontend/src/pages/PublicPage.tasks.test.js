@@ -8,6 +8,7 @@ const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const taskPageSource = readFileSync(path.resolve(currentDir, './TaskPage.vue'), 'utf8')
 const stateSource = readFileSync(path.resolve(currentDir, './publicPageState.js'), 'utf8')
 const styleSource = readFileSync(path.resolve(currentDir, '../style.css'), 'utf8')
+const taskStyles = readFileSync(path.resolve(currentDir, './TaskPage.css'), 'utf8')
 
 describe('PublicPage 任务面板', () => {
     it('任务作为独立资料页签展示，并在可领取时显示红点提示', () => {
@@ -42,10 +43,10 @@ describe('PublicPage 任务面板', () => {
         expect(taskPageSource).toContain("task.status === 'claimed'")
         expect(taskPageSource).toContain("'已领取'")
         expect(taskPageSource).toContain("'nickname-form__submit--claimed': task.status === 'claimed'")
-        expect(styleSource).toContain('.nickname-form__submit--claimed {')
+        expect(taskStyles).toContain('.nickname-form__submit--claimed {')
         expect(taskPageSource).not.toContain('style="margin-bottom: 0.75rem;"')
-        expect(styleSource).toContain('.task-card__grid {')
-        expect(styleSource).toContain('grid-template-columns: repeat(4, minmax(0, 1fr));')
+        expect(taskStyles).toContain('.task-card__grid {')
+        expect(taskStyles).toContain('grid-template-columns: repeat(4, minmax(0, 1fr));')
     })
 
     it('个人资料态会承接任务列表并提供领取动作', () => {
