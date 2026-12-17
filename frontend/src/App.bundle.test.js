@@ -4,7 +4,7 @@ import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {gzipSync} from 'node:zlib'
+import {brotliDecompressSync, gunzipSync, gzipSync} from 'node:zlib'
 import {expect, it, onTestFinished} from 'vitest'
 
 // 独立生产构建避免继承 Vitest 的 Vue 编译器缓存，不覆盖后端嵌入的静态产物。
@@ -43,6 +43,13 @@ it('大厅保留同步入口，非首页功能的脚本和样式按需下载', (
     }
     for (const {file} of Object.values(manifest)) {
         if (file.endsWith('.js')) expect(Buffer.byteLength(read(file)), file).toBeLessThan(500_000)
+    }
+    const assets = new Set(Object.values(manifest).flatMap(chunk => [chunk.file, ...(chunk.css ?? [])]))
+    for (const file of assets) {
+        if (!/\.(js|css)$/.test(file)) continue
+        const raw = readFileSync(join(out, file))
+        expect(gunzipSync(readFileSync(join(out, file + '.gz'))).equals(raw), file).toBe(true)
+        expect(brotliDecompressSync(readFileSync(join(out, file + '.br'))).equals(raw), file).toBe(true)
     }
     const home = [...initial].map(read).join('\n')
     expect(home).toContain('battle-page-hud__title-part')

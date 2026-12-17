@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
+	"context"
 	"crypto/tls"
 	"net"
 	"os"
 
+	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/config"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -26,7 +29,13 @@ func NewHertzServer(addr string, options Options, tlsConfig *tls.Config) *server
 
 	engine := server.Default(serverOptions...)
 	engine.Use(AccessLogMiddleware(options.AccessLogQueue, options.PlayerAuthenticator))
-	engine.Use(gzip.Gzip(gzip.DefaultCompression))
+	compress := gzip.Gzip(gzip.DefaultCompression)
+	engine.Use(func(ctx context.Context, c *app.RequestContext) {
+		// 与静态路由使用同一份规范化路径，避免代理或 URL 转义引发二次压缩。
+		if !bytes.HasPrefix(c.Path(), []byte("/assets/")) {
+			compress(ctx, c)
+		}
+	})
 	// 采样可能长时间占用 CPU，主动启用时也只允许在回环地址上调试。
 	host, _, _ := net.SplitHostPort(addr)
 	if os.Getenv("LONG_PPROF") == "1" && net.ParseIP(host).IsLoopback() {
