@@ -15,6 +15,7 @@ scripts/__pycache__/
 backend/reports
 backend/server
 backend/long
+backend/long-room
 backend/roomrunner
 room-worker/target/
 # 依赖

@@ -450,3 +450,20 @@ func (s *Store) RoomEpoch(ctx context.Context, id string) uint64 {
 	}
 	return 0
 }
+
+// RoomsReady 用于发布验收。单个房间故障不会让存活探针或其他房间不可用。
+func (s *Store) RoomsReady(ctx context.Context) bool {
+	if s.roomLifecycle == nil {
+		return false
+	}
+	ids, err := s.OpenRoomIDs(ctx)
+	if err != nil {
+		return false
+	}
+	for _, id := range ids {
+		if !s.roomLifecycle.Ready(ctx, id) {
+			return false
+		}
+	}
+	return true
+}

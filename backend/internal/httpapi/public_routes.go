@@ -33,6 +33,15 @@ func registerPublicRoutes(router route.IRouter, options Options, stateView State
 		writeJSON(c, consts.StatusOK, map[string]bool{"ok": true})
 	})
 
+	router.GET("/api/ready", func(ctx context.Context, c *app.RequestContext) {
+		reader, ok := options.Store.(interface{ RoomsReady(context.Context) bool })
+		if !ok || !reader.RoomsReady(ctx) {
+			writeJSON(c, consts.StatusServiceUnavailable, map[string]bool{"ok": false})
+			return
+		}
+		writeJSON(c, consts.StatusOK, map[string]bool{"ok": true})
+	})
+
 	router.GET("/api/online-count", func(_ context.Context, c *app.RequestContext) {
 		count := 0
 		if options.RealtimeHub != nil {
