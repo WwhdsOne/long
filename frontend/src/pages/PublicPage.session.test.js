@@ -17,7 +17,7 @@ vi.mock('../utils/realtimeTransport', () => ({
 
 beforeEach(async () => {
     vi.useFakeTimers()
-    vi.stubGlobal('window', {location: {pathname: '/'}, clearTimeout})
+    vi.stubGlobal('window', {location: {pathname: '/'}, clearTimeout, setTimeout})
     vi.stubGlobal('fetch', vi.fn())
     const {usePublicPageState} = await import('./publicPageState')
     state = usePublicPageState()
@@ -63,6 +63,34 @@ describe('公共页战斗锁', () => {
         expect(fetch.mock.calls[1][0]).toBe(sessionUrl)
         await vi.advanceTimersByTimeAsync(1)
         expect(state.battle.session.value).toEqual(session)
+    })
+
+    it('其他房间点击时本房版本不变，总数仍更新，伤害和击杀数保留精度', async () => {
+        const large = '9007199254740993'
+        const joined = {currentRoomId: '2', rooms, session, serverTime: Date.now()}
+        fetch.mockImplementation(async url => Response.json(url.includes('/rooms/') ? joined : {}))
+        await state.joinRoom('2')
+        const room = {roomId: '2', bossId: session.bossId, bossVersion: 12, epoch: 4}
+        handlers.onSnapshot({
+            ...room, totalVotes: 123, bossStatic: {roomId: '2', parts: [{x: 0, y: 0, maxHp: large}]},
+            bossRuntime: {status: 'active', currentHp: large, parts: [{x: 0, y: 0, currentHp: large, alive: true}]},
+        }, {myBossKills: large, totalBossKills: large})
+        handlers.onBossDelta({...room, baseVersion: 12, totalVotes: large})
+        handlers.onBossDelta({...room, baseVersion: 12, epoch: 3, totalVotes: 33})
+        expect(state.totalVotes.value).toBe(large)
+        expect(state.myBossKills.value).toBe(large)
+        expect(state.totalBossKills.value).toBe(large)
+        handlers.onClickAck({
+            button: {key: 'boss-part:0-0'}, delta: 1, bossDamage: large,
+            talentEvents: [
+                {partX: 0, partY: 0, effectType: 'bleed', extraDamage: large},
+                {partX: 0, partY: 0, effectType: 'pursuit', extraDamage: large},
+            ],
+        })
+        expect(state.totalVotes.value).toBe('9007199254740994')
+        expect(state.damageBursts.value['boss-part:0-0'][0].value).toBe(large)
+        expect(state.bleedBursts.value['boss-part:0-0'][0].value).toBe(large)
+        expect(state.talentTriggerFeed.value[0].extraDamage).toBe(large)
     })
 
     it('断线和登录过期都不能将原战斗更改为大厅或放开受限操作', async () => {

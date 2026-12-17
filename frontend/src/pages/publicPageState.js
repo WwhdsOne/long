@@ -1223,6 +1223,7 @@ function formatTime(timestamp) {
 }
 
 function formatNumber(value, digits = 0) {
+    if (digits === 0 && typeof value === 'string' && /^\d+$/.test(value)) return value
     const normalized = Number(value ?? 0)
     return digits > 0 ? normalized.toFixed(digits) : `${normalized}`
 }
@@ -1704,10 +1705,10 @@ function applyBattleUserState(payload) {
         userStats.value = payload.userStats ?? null
     }
     if ('myBossKills' in payload) {
-        myBossKills.value = Math.max(0, Number(payload.myBossKills ?? 0))
+        myBossKills.value = exactCounter(payload.myBossKills)
     }
     if ('totalBossKills' in payload) {
-        totalBossKills.value = Math.max(0, Number(payload.totalBossKills ?? 0))
+        totalBossKills.value = exactCounter(payload.totalBossKills)
     }
     if ('myBossStats' in payload) {
         myBossStats.value = payload.myBossStats ?? null
@@ -2039,7 +2040,7 @@ function appendBleedTriggerEvents(events) {
             id: `${now}-${index}-${event.talentId || 'talent'}`,
             name: event.name || event.talentId || '天赋',
             message: event.message || '天赋触发',
-            extraDamage: Number(event.extraDamage || 0),
+            extraDamage: exactCounter(event.extraDamage),
             triggeredAt: Number(event.triggeredAt || now),
             effectType: event.effectType || '',
             partX: event.partX,
@@ -2065,7 +2066,7 @@ function appendTalentTriggerEvents(events) {
         id: `${now}-${index}-${event.talentId || 'talent'}`,
         name: event.name || event.talentId || '天赋',
         message: event.message || '天赋触发',
-        extraDamage: Number(event.extraDamage || 0),
+        extraDamage: exactCounter(event.extraDamage),
         triggeredAt: Number(event.triggeredAt || now),
         effectType: event.effectType || '',
         partX: event.partX,
@@ -2105,7 +2106,8 @@ function triggerTalentEventDamageBursts(events) {
     }
     for (const event of events) {
         const effectType = String(event.effectType || '')
-        if (Number(event.extraDamage || 0) <= 0) {
+        const extraDamage = exactCounter(event.extraDamage)
+        if (!extraDamage) {
             continue
         }
         if (event.partX === undefined || event.partY === undefined) {
@@ -2113,7 +2115,7 @@ function triggerTalentEventDamageBursts(events) {
         }
         if (effectType === 'bleed') {
             triggerBleedBurst(`boss-part:${event.partX}-${event.partY}`, {
-                bossDamage: Number(event.extraDamage || 0),
+                bossDamage: extraDamage,
                 damageType: 'bleed',
                 effectType: 'bleed',
             })
@@ -2121,7 +2123,7 @@ function triggerTalentEventDamageBursts(events) {
         }
         if (effectType === 'magic_burst' || effectType === 'magic_starfall') {
             triggerDamageBurst(`boss-part:${event.partX}-${event.partY}`, {
-                bossDamage: Number(event.extraDamage || 0),
+                bossDamage: extraDamage,
                 damageType: 'magic',
                 effectType,
             })
@@ -2266,7 +2268,14 @@ function applyBossDeltaState(payload) {
         requestRealtimeBossSync()
         return
     }
-    if (result.boss === previousBoss) return
+    if (result.boss === previousBoss) {
+        // 其他房间也计入全服点击数，本房 Boss 版本不一定随之推进。
+        if ('totalVotes' in payload && exactCounter(payload.bossVersion) === bossVersion.value &&
+            (payload.epoch == null || exactCounter(payload.epoch) === bossEpoch)) {
+            buttonTotalVotes.value = exactCounter(payload.totalVotes)
+        }
+        return
+    }
     if ('totalVotes' in payload) {
         buttonTotalVotes.value = exactCounter(payload.totalVotes ?? buttonTotalVotes.value)
     }
@@ -2539,10 +2548,8 @@ function resolveDamageVariant(payload, part, damageValue) {
 }
 
 function estimateBossDamage(payload, part) {
-    const fromPayload = Number(payload?.bossDamage)
-    if (Number.isFinite(fromPayload) && fromPayload > 0) {
-        return Math.round(fromPayload)
-    }
+    const fromPayload = exactCounter(payload?.bossDamage)
+    if (fromPayload) return fromPayload
     const base = payload?.critical ? criticalDamage.value : normalDamage.value
     const partRatio = part?.type === 'weak' ? 2 : part?.type === 'heavy' ? 0.55 : 1
     return Math.max(1, Math.round((Number(base) || 1) * partRatio))
