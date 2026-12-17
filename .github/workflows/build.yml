@@ -4,10 +4,15 @@ on:
   push:
     branches:
       - main
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: deploy-main
-  cancel-in-progress: true
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
@@ -16,12 +21,12 @@ jobs:
       IMAGE_NAME: long
       CONTAINER_NAME: long
       DEPLOY_PATH: /home/docker-images/long
-      CONSUL_ADDR: ${{ secrets.CONSUL_ADDR }}
-      CONSUL_CONFIG_KEY: ${{ secrets.CONSUL_CONFIG_KEY }}
 
     steps:
-      - name: Check out repository code
+      - name: 检出源码
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: 按后端模块配置安装 Go
         uses: actions/setup-go@v5
@@ -30,23 +35,32 @@ jobs:
           cache: true
           cache-dependency-path: backend/go.sum
 
-      - name: 按 package.json 安装 pnpm
-        uses: pnpm/action-setup@v4
-
       - name: 按 .nvmrc 安装 Node.js
         uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
 
-      - name: Install dependencies
+      - name: 安装前端指定的 Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: frontend/package.json
+
+      - name: 按 bun.lock 冻结安装
         run: make deps-ci
 
-      - name: Build frontend release assets
-        run: make build
+      - name: 构建前端并校验脚本
+        run: make build frontend-lint frontend-test
 
-      - name: Build backend release binary
+      - name: 验证 Rust 战斗公式和跨语言回放
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y protobuf-compiler
+          cargo test --locked --manifest-path room-worker/Cargo.toml
+          cargo clippy --locked --manifest-path room-worker/Cargo.toml --all-targets -- -D warnings
+          LONG_COMBAT_RUST_TEST=1 go -C backend test -count=1 ./...
+          go -C backend vet ./...
+
+      - name: 构建 Go 发布程序
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
             go -C backend build \
@@ -56,7 +70,7 @@ jobs:
               -o long \
               ./cmd/server
 
-      - name: Prepare release bundle
+      - name: 打包发布文件
         run: |
           rm -rf release release.tar.gz
           mkdir -p release
@@ -66,7 +80,8 @@ jobs:
 
           tar -C release -czf release.tar.gz .
 
-      - name: Upload to server
+      - name: 上传发布文件
+        if: github.ref == 'refs/heads/main'
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.SERVER_IP }}
@@ -76,7 +91,8 @@ jobs:
           source: "release.tar.gz"
           target: ${{ env.DEPLOY_PATH }}
 
-      - name: Deploy on server
+      - name: 部署主分支
+        if: github.ref == 'refs/heads/main'
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SERVER_IP }}
