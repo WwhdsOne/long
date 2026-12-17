@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 	"testing"
@@ -190,5 +191,51 @@ func TestRoomSettlementOldLockAndBossReuse(t *testing.T) {
 	requireRoomOK(t, err)
 	if other.ID == boss.ID || !validBossInstanceID(other.ID) {
 		t.Fatal("跨房间复用 Boss 实例")
+	}
+}
+
+func TestRoomSettlementLargeRosterAndDelayedCleanup(t *testing.T) {
+	ctx := t.Context()
+	s, _, now := setupSessionStore(t)
+	boss := pendingBoss(t, s)
+	pipe := s.client.Pipeline()
+	const extra = 130
+	for i := range extra {
+		name := fmt.Sprintf("多人%d", i)
+		sid := fmt.Sprintf("sid-%d", i)
+		pipe.HSet(ctx, s.roomMembersKey("1"), name, sid)
+		pipe.HSet(ctx, s.roomSessionKey(name), "id", sid, "generation", "1", "room_id", "1")
+		pipe.ZAdd(ctx, s.bossDamageKey(boss.ID), redis.Z{Member: name, Score: 1})
+		s.frozenStats.Store(sid, cachedRoomStats{nickname: name})
+	}
+	_, err := pipe.Exec(ctx)
+	requireRoomOK(t, err)
+	requireRoomOK(t, s.TickRoomSessions(ctx))
+	if receipts := s.client.HLen(ctx, s.settlementKey(boss)).Val(); receipts != extra+3+1 {
+		t.Fatalf("批处理入账数不对 %d", receipts)
+	}
+	_, err = s.ChooseRoom(ctx, "继续", roomChoiceFor(t, s, "继续", "continue", "retain"))
+	requireRoomOK(t, err)
+	*now = now.Add(roomChoicePeriod)
+	requireRoomOK(t, s.TickRoomSessions(ctx))
+	if count := s.client.HLen(ctx, s.roomMembersKey("1")).Val(); count != 1 {
+		t.Fatalf("保留的成员数 %d", count)
+	}
+	for i := range extra {
+		name := fmt.Sprintf("多人%d", i)
+		if s.client.Exists(ctx, s.roomSessionKey(name)).Val() != 0 || s.client.HGet(ctx, s.resourceKey(name), "boss_kills").Val() != "1" {
+			t.Fatalf("玩家 %s 批量处理不完整", name)
+		}
+		if _, exists := s.frozenStats.Load(fmt.Sprintf("sid-%d", i)); exists {
+			t.Fatalf("玩家 %s 缓存未清理", name)
+		}
+	}
+	if _, err = s.releaseMembers(ctx, "1", "1", boss.ID, ""); !errors.Is(err, ErrRoomGenerationConflict) {
+		t.Fatalf("延迟清退仍可操作下一场的成员 %v", err)
+	}
+	view, err := s.GetRoomSession(ctx, "继续")
+	requireRoomOK(t, err)
+	if view.Session == nil || view.Session.BossID == boss.ID {
+		t.Fatal("续场成员被延迟清退")
 	}
 }

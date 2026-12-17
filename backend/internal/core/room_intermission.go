@@ -188,45 +188,78 @@ func (s *Store) ChooseRoom(ctx context.Context, nickname string, choice RoomChoi
 	return s.GetRoomSession(ctx, nickname)
 }
 
-// 先检查旧成员编号再删除会话。跨房后迟到的清退不能删除新会话。
-const releaseMemberLua = `
-if redis.call('HGET',KEYS[1],ARGV[1])~=ARGV[2] then return 0 end
-local session=redis.call('HMGET',KEYS[2],'id','choice_window')
-if session[1]~=ARGV[2] then
- redis.call('HDEL',KEYS[1],ARGV[1])
- return 0
+// 清退按小批次核对房间代次、窗口和会话。旧回调不能从下一场或重开的房间中踢人。
+var releaseMemberScript = redis.NewScript(`
+local generation,window,keep=unpack(ARGV,1,3)
+local room=redis.call('HMGET',KEYS[1],'desired','generation','phase','window_id')
+if room[2]~=generation then return {'stale'} end
+if window=='' then
+ if room[1]~='0' then return {'stale'} end
+elseif room[1]~='1' or room[3]~='intermission' or room[4]~=window then
+ return {'stale'}
 end
-if ARGV[3]~='' and session[2]==ARGV[3] then return 0 end
-redis.call('HDEL',KEYS[1],ARGV[1])
-redis.call('DEL',KEYS[2])
-redis.call('SET',KEYS[3],'hall')
-return 1`
+local released={'ok'}
+for i=3,#KEYS,2 do
+ local name,id=ARGV[i+1],ARGV[i+2]
+ if redis.call('HGET',KEYS[2],name)==id then
+  local session=redis.call('HMGET',KEYS[i],'id','choice_window','generation')
+  if session[1]~=id then
+   redis.call('HDEL',KEYS[2],name)
+  elseif keep=='' or session[2]~=keep or session[3]~=generation then
+   redis.call('HDEL',KEYS[2],name)
+   redis.call('DEL',KEYS[i])
+   redis.call('SET',KEYS[i+1],'hall')
+   table.insert(released,name)
+  end
+ end
+end
+return released`)
 
-func (s *Store) releaseMembers(ctx context.Context, room, keepWindow string) ([]string, error) {
-	membersKey := s.roomMembersKey(room)
-	members, err := s.client.HGetAll(ctx, membersKey).Result()
+func (s *Store) releaseMembers(ctx context.Context, room, generation, window, keepWindow string) ([]string, error) {
+	key := s.roomMembersKey(room)
+	members, err := s.client.HGetAll(ctx, key).Result()
 	if err != nil {
 		return nil, err
 	}
-	results := make(map[string]*redis.Cmd, len(members))
-	pipe := s.client.Pipeline()
-	for nickname, id := range members {
-		results[nickname] = pipe.Eval(ctx, releaseMemberLua, []string{membersKey, s.roomSessionKey(nickname), s.playerRoomKey(nickname)}, nickname, id, keepWindow)
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		return nil, err
-	}
 	var released []string
-	for nickname, cmd := range results {
-		if value, err := cmd.Int(); err != nil {
-			return nil, err
-		} else if value == 1 {
-			released = append(released, nickname)
-			s.frozenStats.Delete(members[nickname])
+	keys := []string{s.roomControlKey(room), key}
+	args := []any{generation, window, keepWindow}
+	flush := func() error {
+		result, err := releaseMemberScript.Run(ctx, s.client, keys, args...).StringSlice()
+		if err != nil {
+			return err
+		}
+		if len(result) == 0 || result[0] != "ok" {
+			return ErrRoomGenerationConflict
+		}
+		for _, name := range result[1:] {
+			released = append(released, name)
+			s.frozenStats.Delete(members[name])
+		}
+		keys, args = keys[:2], args[:3]
+		return nil
+	}
+	for nickname, id := range members {
+		keys = append(keys, s.roomSessionKey(nickname), s.playerRoomKey(nickname))
+		args = append(args, nickname, id)
+		if len(keys) == 2+2*64 {
+			if err = flush(); err != nil {
+				return released, err
+			}
 		}
 	}
-	return released, nil
+	if len(keys) > 2 {
+		err = flush()
+	}
+	return released, err
 }
+
+var finishRosterScript = redis.NewScript(`
+local room=redis.call('HMGET',KEYS[1],'desired','generation','phase','window_id','deadline_at')
+if room[1]~='1' or room[2]~=ARGV[1] or room[3]~='intermission' or room[4]~=ARGV[2] or
+   tonumber(room[5] or 0)>tonumber(ARGV[3]) then return 0 end
+redis.call('HSET',KEYS[1],'phase','awaiting_settlement')
+return 1`)
 
 // 只检查有截止时间的房间。即使所有标签页都关闭也会执行，进程重启不延长窗口。
 func (s *Store) TickRoomSessions(ctx context.Context, notify ...func(StateChange)) error {
@@ -301,28 +334,33 @@ func (s *Store) advanceIntermission(ctx context.Context, room string) ([]string,
 		err := s.recoverRoomSettlement(ctx, room, r["boss_id"])
 		return nil, err == nil, err
 	}
-	cycle, err := s.bossCycleEnabledForRoom(ctx, room)
-	if err != nil {
-		return nil, false, err
-	}
-	keep := r["window_id"]
-	if !cycle {
-		keep = ""
-	}
-	released, err := s.releaseMembers(ctx, room, keep)
-	if err != nil {
-		return nil, false, err
+	var released []string
+	if r["phase"] == phaseIntermission {
+		cycle, err := s.bossCycleEnabledForRoom(ctx, room)
+		if err != nil {
+			return nil, false, err
+		}
+		keep := r["window_id"]
+		if !cycle {
+			keep = ""
+		}
+		released, err = s.releaseMembers(ctx, room, r["generation"], r["window_id"], keep)
+		if err != nil {
+			return released, false, err
+		}
+		ok, err := finishRosterScript.Run(ctx, s.client, []string{key}, r["generation"], r["window_id"], s.now().UnixMilli()).Int()
+		if err != nil {
+			return released, false, err
+		}
+		if ok != 1 {
+			return released, false, ErrRoomGenerationConflict
+		}
 	}
 	count, err := s.client.HLen(ctx, s.roomMembersKey(room)).Result()
 	if err != nil {
 		return released, false, err
 	}
 	changed := r["phase"] == phaseIntermission || len(released) > 0
-	if r["phase"] == phaseIntermission {
-		if err = s.client.HSet(ctx, key, "phase", phaseAwaiting).Err(); err != nil {
-			return released, false, err
-		}
-	}
 	if r["settled_boss"] != r["boss_id"] {
 		if err = s.recoverRoomSettlement(ctx, room, r["boss_id"]); err != nil {
 			return released, changed, err

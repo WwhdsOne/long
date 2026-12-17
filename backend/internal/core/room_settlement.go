@@ -282,6 +282,8 @@ end
 redis.call('HSET',KEYS[1],receipt,'1')
 return 1`
 
+var applyBossGrantScript = redis.NewScript(applyBossGrantLua)
+
 func (s *Store) queueBossGrant(ctx context.Context, pipe redis.Pipeliner, key string, plan *bossSettlement, grant bossGrant) {
 	nickname := grant.Nickname
 	keys := []string{key, s.bossRewardLockKey(plan.BossID), s.resourceKey(nickname), s.playerInstancesKey(nickname), s.lastRewardKey(nickname)}
@@ -299,7 +301,12 @@ func (s *Store) queueBossGrant(ctx context.Context, pipe redis.Pipeliner, key st
 		keys = append(keys, s.taskProgressKey(nickname, task.ID, task.Cycle), s.taskParticipantsKey(task.ID, task.Cycle))
 		args = append(args, task.Target, task.ExpireAt)
 	}
-	pipe.Eval(ctx, applyBossGrantLua, keys, args...)
+	// 同一管线首条 EVAL 预热脚本，其余按摘要执行，避免为每个获奖人重复传输整段 Lua。
+	if pipe.Len() == 0 {
+		applyBossGrantScript.Eval(ctx, pipe, keys, args...)
+	} else {
+		applyBossGrantScript.EvalSha(ctx, pipe, keys, args...)
+	}
 }
 
 // 首次完成时增加一次全服计数。旧版永久锁不能证明资产是否已入账，保留原状等待核查。

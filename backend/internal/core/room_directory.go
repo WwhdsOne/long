@@ -306,16 +306,29 @@ func (s *Store) resumeRoomClose(ctx context.Context, room string) error {
 
 func (s *Store) drainRoom(ctx context.Context, room string) error {
 	key := s.roomControlKey(room)
+	fields, err := s.client.HMGet(ctx, key, "desired", "generation").Result()
+	if err != nil {
+		return err
+	}
+	if stringValue(fields, 0) != "0" {
+		return ErrRoomGenerationConflict
+	}
+	generation := stringValue(fields, 1)
 	if err := s.roomLifecycle.CloseRoom(ctx, room); err != nil {
 		return s.roomFailed(ctx, key, errors.New("房间进程未关闭"))
 	}
-	if _, err := s.releaseMembers(ctx, room, ""); err != nil {
+	if _, err := s.releaseMembers(ctx, room, generation, "", ""); err != nil {
 		return err
 	}
-	pipe := s.client.TxPipeline()
-	pipe.HSet(ctx, key, "phase", phaseIdle, "state", "closed", "closed_at", s.now().UnixMilli())
-	pipe.HDel(ctx, key, "error", "window_id", "started_at", "deadline_at", "settled_boss")
-	_, err := pipe.Exec(ctx)
+	ok, err := s.client.Eval(ctx, `
+if redis.call('HGET',KEYS[1],'desired')~='0' or redis.call('HGET',KEYS[1],'generation')~=ARGV[1] or
+   redis.call('HLEN',KEYS[2])~=0 then return 0 end
+redis.call('HSET',KEYS[1],'phase','idle','state','closed','closed_at',ARGV[2])
+redis.call('HDEL',KEYS[1],'error','window_id','started_at','deadline_at','settled_boss')
+return 1`, []string{key, s.roomMembersKey(room)}, generation, s.now().UnixMilli()).Int()
+	if err == nil && ok != 1 {
+		return ErrRoomGenerationConflict
+	}
 	return err
 }
 
