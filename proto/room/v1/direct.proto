@@ -1,0 +1,127 @@
+syntax = "proto3";
+
+package room.v1;
+option go_package = "long/internal/roompb;roompb";
+
+import "room/v1/room.proto";
+import "room/v1/combat.proto";
+
+// Go 只做准入、租约、状态同步与结算。浏览器战斗流由 Rust 独立运行。
+service Direct {
+  rpc Install(BattleInstall) returns (BattleProgress);
+  rpc Invite(BattleInvite) returns (BattleProgress);
+  rpc Renew(BattleLease) returns (BattleProgress);
+  rpc Next(CheckpointRequest) returns (Checkpoint);
+  rpc Confirm(CheckpointAck) returns (BattleProgress);
+}
+
+message BattleProgress {
+  string boss_id = 1;
+  int64 accepted_seq = 2;
+  int64 committed_seq = 3;
+  bool frozen = 4;
+}
+
+message RateRule {
+  int64 limit = 1;
+  int64 window_ms = 2;
+}
+
+message BattleLease {
+  Owner owner = 1;
+  int64 until_ms = 2;
+  repeated RateRule rules = 3;
+  int64 debounce_ms = 4;
+}
+
+message BattleInstall {
+  Owner owner = 1;
+  string boss_id = 2;
+  int64 committed_seq = 3;
+  int64 current_hp = 4;
+  int64 max_hp = 5;
+  repeated CombatPart parts = 6;
+  // 已序列化的 realtime.BossStatic。
+  bytes boss_static = 7;
+  repeated BattleMember members = 8;
+  int64 leaderboard_count = 9;
+  int64 checkpoint_ms = 10;
+}
+
+message BattleMember {
+  string nickname = 1;
+  string session_id = 2;
+  string membership_version = 3;
+  CombatStats stats = 4;
+  CombatRules rules = 5;
+  double critical_rate = 6;
+  CombatState state = 7;
+  int64 last_click_ms = 8;
+  int64 last_combo = 9;
+  int64 click_count = 10;
+  int64 damage = 11;
+  repeated Receipt receipts = 12;
+  int64 banned_until_ms = 13;
+  bool rate_exempt = 14;
+}
+
+message BattleInvite {
+  Owner owner = 1;
+  string boss_id = 2;
+  // 重连不能覆盖房间内现有状态。空票据仅用于更新成员及封禁。
+  BattleMember member = 3;
+  string ticket = 4;
+  int64 expires_ms = 5;
+  string client_id = 6;
+}
+
+message CheckpointRequest {
+  Owner owner = 1;
+  string boss_id = 2;
+  // 等待 5 秒、有击杀或达到上限即返回。停机和关房先冻结输入，再取最终批。
+  bool freeze = 3;
+}
+
+message CheckpointAck {
+  Owner owner = 1;
+  string boss_id = 2;
+  int64 seq = 3;
+}
+
+message Checkpoint {
+  Owner owner = 1;
+  string boss_id = 2;
+  int64 previous_seq = 3;
+  int64 seq = 4;
+  int64 previous_hp = 5;
+  int64 current_hp = 6;
+  int64 defeated_at_ms = 7;
+  repeated CombatPart parts = 8;
+  repeated DirtyPlayer players = 9;
+  int64 timestamp_ms = 10;
+}
+
+message DirtyPlayer {
+  string nickname = 1;
+  string session_id = 2;
+  int64 damage = 3;
+  int64 clicks = 4;
+  int64 last_click_ms = 5;
+  int64 last_combo = 6;
+  CombatState state = 7;
+  repeated CombatEvent bleed_events = 8;
+  repeated Receipt receipts = 9;
+  int64 bleed_ticks = 10;
+  string membership_version = 11;
+  int64 rate_hits = 12;
+}
+
+message Receipt {
+  string command_id = 1;
+  int64 accepted_at_ms = 2;
+  int32 x = 3;
+  int32 y = 4;
+  int64 seq = 5;
+  // 已序列化的 realtime.ClickAck。
+  bytes result = 6;
+}

@@ -17,6 +17,1221 @@ export const realtime = $root.realtime = (() => {
      */
     const realtime = {};
 
+    realtime.Battle = (function() {
+
+        /**
+         * Constructs a new Battle service.
+         * @memberof realtime
+         * @classdesc Represents a Battle
+         * @extends $protobuf.rpc.Service
+         * @constructor
+         * @param {$protobuf.RPCImpl} rpcImpl RPC implementation
+         * @param {boolean} [requestDelimited=false] Whether requests are length-delimited
+         * @param {boolean} [responseDelimited=false] Whether responses are length-delimited
+         */
+        const Battle = function(rpcImpl, requestDelimited, responseDelimited) {
+            $protobuf.rpc.Service.call(this, rpcImpl, requestDelimited, responseDelimited);
+        };
+
+        $Object.defineProperty(Battle.prototype = $Object.create($protobuf.rpc.Service.prototype), "constructor", { value: Battle, writable: true, enumerable: false, configurable: true });
+
+        /**
+         * Creates new Battle service using the specified rpc implementation.
+         * @function create
+         * @memberof realtime.Battle
+         * @static
+         * @param {$protobuf.RPCImpl} rpcImpl RPC implementation
+         * @param {boolean} [requestDelimited=false] Whether requests are length-delimited
+         * @param {boolean} [responseDelimited=false] Whether responses are length-delimited
+         * @returns {Battle} RPC service. Useful where requests and/or responses are streamed.
+         */
+        Battle.create = function(rpcImpl, requestDelimited, responseDelimited) {
+            return new this(rpcImpl, requestDelimited, responseDelimited);
+        };
+
+        /**
+         * Callback as used by {@link realtime.Battle#play}.
+         * @memberof realtime.Battle
+         * @typedef PlayCallback
+         * @type {function}
+         * @param {Error|null} error Error, if any
+         * @param {realtime.BattleOutput} [response] BattleOutput
+         */
+
+        /**
+         * Calls Play.
+         * @memberof realtime.Battle
+         * @typedef Play
+         * @type {{
+         *   (request: realtime.IBattleInput, callback: realtime.Battle.PlayCallback): void;
+         *   (request: realtime.IBattleInput): Promise<realtime.BattleOutput>;
+         *   readonly name: "Play";
+         *   readonly path: "/realtime.Battle/Play";
+         *   readonly requestType: "BattleInput";
+         *   readonly responseType: "BattleOutput";
+         *   readonly requestStream: true;
+         *   readonly responseStream: true;
+         * }}
+         */
+
+        /**
+         * Calls Play.
+         * @name realtime.Battle#play
+         * @type {realtime.Battle.Play}
+         */
+        $Object.defineProperties(Battle.prototype.play = function(request, callback) {
+            return $protobuf.rpc.Service.prototype.rpcCall.call(this, Battle.prototype.play, $root.realtime.BattleInput, $root.realtime.BattleOutput, request, callback);
+        }, {
+            name: { value: "Play" },
+            path: { value: "/realtime.Battle/Play" },
+            requestType: { value: "BattleInput" },
+            responseType: { value: "BattleOutput" },
+            requestStream: { value: true },
+            responseStream: { value: true }
+        });
+
+        return Battle;
+    })();
+
+    realtime.BattleInput = (function() {
+
+        /**
+         * Properties of a BattleInput.
+         * @typedef {Object} realtime.BattleInput.$Properties
+         * @property {string|null} [ticket] BattleInput ticket
+         * @property {realtime.ClickRequest.$Properties|null} [click] BattleInput click
+         * @property {boolean|null} [sync] BattleInput sync
+         * @property {"ticket"|"click"|"sync"} [body] BattleInput body
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of a BattleInput.
+         * @memberof realtime
+         * @interface IBattleInput
+         * @augments realtime.BattleInput.$Properties
+         * @deprecated Use realtime.BattleInput.$Properties instead.
+         */
+
+        /**
+         * Narrowed shape of a BattleInput.
+         * @typedef {{
+         *   ticket?: string|null;
+         *   click?: realtime.ClickRequest.$Shape|null;
+         *   sync?: boolean|null;
+         *   $unknowns?: Array.<Uint8Array>;
+         * } & (
+         *   ({ body?: undefined; ticket?: null; click?: null; sync?: null }|{ body?: "ticket"; ticket: string; click?: null; sync?: null }|{ body?: "click"; ticket?: null; click: realtime.ClickRequest.$Shape; sync?: null }|{ body?: "sync"; ticket?: null; click?: null; sync: boolean })
+         * )} realtime.BattleInput.$Shape
+         */
+
+        /**
+         * Constructs a new BattleInput.
+         * @memberof realtime
+         * @classdesc Represents a BattleInput.
+         * @constructor
+         * @param {realtime.BattleInput.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const BattleInput = function (properties) {
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * BattleInput ticket.
+         * @member {string|null|undefined} ticket
+         * @memberof realtime.BattleInput
+         * @instance
+         */
+        BattleInput.prototype.ticket = null;
+
+        /**
+         * BattleInput click.
+         * @member {realtime.ClickRequest.$Properties|null|undefined} click
+         * @memberof realtime.BattleInput
+         * @instance
+         */
+        BattleInput.prototype.click = null;
+
+        /**
+         * BattleInput sync.
+         * @member {boolean|null|undefined} sync
+         * @memberof realtime.BattleInput
+         * @instance
+         */
+        BattleInput.prototype.sync = null;
+
+        // OneOf field names bound to virtual getters and setters
+        let $oneOfFields;
+
+        /**
+         * BattleInput body.
+         * @member {"ticket"|"click"|"sync"|undefined} body
+         * @memberof realtime.BattleInput
+         * @instance
+         */
+        $Object.defineProperty(BattleInput.prototype, "body", {
+            get: $util.oneOfGetter($oneOfFields = ["ticket", "click", "sync"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        /**
+         * Creates a new BattleInput instance using the specified properties.
+         * @function create
+         * @memberof realtime.BattleInput
+         * @static
+         * @param {realtime.BattleInput.$Properties=} [properties] Properties to set
+         * @returns {realtime.BattleInput} BattleInput instance
+         * @type {{
+         *   (properties: realtime.BattleInput.$Shape): realtime.BattleInput & realtime.BattleInput.$Shape;
+         *   (properties?: realtime.BattleInput.$Properties): realtime.BattleInput;
+         * }}
+         */
+        BattleInput.create = function(properties) {
+            return new BattleInput(properties);
+        };
+
+        /**
+         * Encodes the specified BattleInput message. Does not implicitly {@link realtime.BattleInput.verify|verify} messages.
+         * @function encode
+         * @memberof realtime.BattleInput
+         * @static
+         * @param {realtime.BattleInput.$Properties} message BattleInput message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        BattleInput.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.ticket != null && $Object.hasOwnProperty.call(message, "ticket"))
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.ticket);
+            if (message.click != null && $Object.hasOwnProperty.call(message, "click"))
+                $root.realtime.ClickRequest.encode(message.click, writer.uint32(/* id 2, wireType 2 =*/18).fork(), _depth + 1).ldelim();
+            if (message.sync != null && $Object.hasOwnProperty.call(message, "sync"))
+                writer.uint32(/* id 3, wireType 0 =*/24).bool(message.sync);
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Decodes a BattleInput message from the specified reader or buffer.
+         * @function decode
+         * @memberof realtime.BattleInput
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {realtime.BattleInput & realtime.BattleInput.$Shape} BattleInput
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        BattleInput.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.realtime.BattleInput();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 2)
+                            break;
+                        message.ticket = reader.stringVerify();
+                        message.body = "ticket";
+                        continue;
+                    }
+                case 2: {
+                        if (wireType !== 2)
+                            break;
+                        message.click = $root.realtime.ClickRequest.decode(reader, reader.size(), $undefined, _depth + 1, message.click);
+                        message.body = "click";
+                        continue;
+                    }
+                case 3: {
+                        if (wireType !== 0)
+                            break;
+                        message.sync = reader.bool();
+                        message.body = "sync";
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        return BattleInput;
+    })();
+
+    realtime.BattleOutput = (function() {
+
+        /**
+         * Properties of a BattleOutput.
+         * @typedef {Object} realtime.BattleOutput.$Properties
+         * @property {realtime.BattleSnapshot.$Properties|null} [snapshot] BattleOutput snapshot
+         * @property {realtime.ClickAck.$Properties|null} [ack] BattleOutput ack
+         * @property {realtime.BossDeltaV2.$Properties|null} [delta] BattleOutput delta
+         * @property {realtime.BattleError.$Properties|null} [error] BattleOutput error
+         * @property {realtime.BattleRank.$Properties|null} [rank] BattleOutput rank
+         * @property {"snapshot"|"ack"|"delta"|"error"|"rank"} [body] BattleOutput body
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of a BattleOutput.
+         * @memberof realtime
+         * @interface IBattleOutput
+         * @augments realtime.BattleOutput.$Properties
+         * @deprecated Use realtime.BattleOutput.$Properties instead.
+         */
+
+        /**
+         * Narrowed shape of a BattleOutput.
+         * @typedef {{
+         *   snapshot?: realtime.BattleSnapshot.$Shape|null;
+         *   ack?: realtime.ClickAck.$Shape|null;
+         *   delta?: realtime.BossDeltaV2.$Shape|null;
+         *   error?: realtime.BattleError.$Shape|null;
+         *   rank?: realtime.BattleRank.$Shape|null;
+         *   $unknowns?: Array.<Uint8Array>;
+         * } & (
+         *   ({ body?: undefined; snapshot?: null; ack?: null; delta?: null; error?: null; rank?: null }|{ body?: "snapshot"; snapshot: realtime.BattleSnapshot.$Shape; ack?: null; delta?: null; error?: null; rank?: null }|{ body?: "ack"; snapshot?: null; ack: realtime.ClickAck.$Shape; delta?: null; error?: null; rank?: null }|{ body?: "delta"; snapshot?: null; ack?: null; delta: realtime.BossDeltaV2.$Shape; error?: null; rank?: null }|{ body?: "error"; snapshot?: null; ack?: null; delta?: null; error: realtime.BattleError.$Shape; rank?: null }|{ body?: "rank"; snapshot?: null; ack?: null; delta?: null; error?: null; rank: realtime.BattleRank.$Shape })
+         * )} realtime.BattleOutput.$Shape
+         */
+
+        /**
+         * Constructs a new BattleOutput.
+         * @memberof realtime
+         * @classdesc Represents a BattleOutput.
+         * @constructor
+         * @param {realtime.BattleOutput.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const BattleOutput = function (properties) {
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * BattleOutput snapshot.
+         * @member {realtime.BattleSnapshot.$Properties|null|undefined} snapshot
+         * @memberof realtime.BattleOutput
+         * @instance
+         */
+        BattleOutput.prototype.snapshot = null;
+
+        /**
+         * BattleOutput ack.
+         * @member {realtime.ClickAck.$Properties|null|undefined} ack
+         * @memberof realtime.BattleOutput
+         * @instance
+         */
+        BattleOutput.prototype.ack = null;
+
+        /**
+         * BattleOutput delta.
+         * @member {realtime.BossDeltaV2.$Properties|null|undefined} delta
+         * @memberof realtime.BattleOutput
+         * @instance
+         */
+        BattleOutput.prototype.delta = null;
+
+        /**
+         * BattleOutput error.
+         * @member {realtime.BattleError.$Properties|null|undefined} error
+         * @memberof realtime.BattleOutput
+         * @instance
+         */
+        BattleOutput.prototype.error = null;
+
+        /**
+         * BattleOutput rank.
+         * @member {realtime.BattleRank.$Properties|null|undefined} rank
+         * @memberof realtime.BattleOutput
+         * @instance
+         */
+        BattleOutput.prototype.rank = null;
+
+        // OneOf field names bound to virtual getters and setters
+        let $oneOfFields;
+
+        /**
+         * BattleOutput body.
+         * @member {"snapshot"|"ack"|"delta"|"error"|"rank"|undefined} body
+         * @memberof realtime.BattleOutput
+         * @instance
+         */
+        $Object.defineProperty(BattleOutput.prototype, "body", {
+            get: $util.oneOfGetter($oneOfFields = ["snapshot", "ack", "delta", "error", "rank"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        /**
+         * Creates a new BattleOutput instance using the specified properties.
+         * @function create
+         * @memberof realtime.BattleOutput
+         * @static
+         * @param {realtime.BattleOutput.$Properties=} [properties] Properties to set
+         * @returns {realtime.BattleOutput} BattleOutput instance
+         * @type {{
+         *   (properties: realtime.BattleOutput.$Shape): realtime.BattleOutput & realtime.BattleOutput.$Shape;
+         *   (properties?: realtime.BattleOutput.$Properties): realtime.BattleOutput;
+         * }}
+         */
+        BattleOutput.create = function(properties) {
+            return new BattleOutput(properties);
+        };
+
+        /**
+         * Encodes the specified BattleOutput message. Does not implicitly {@link realtime.BattleOutput.verify|verify} messages.
+         * @function encode
+         * @memberof realtime.BattleOutput
+         * @static
+         * @param {realtime.BattleOutput.$Properties} message BattleOutput message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        BattleOutput.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.snapshot != null && $Object.hasOwnProperty.call(message, "snapshot"))
+                $root.realtime.BattleSnapshot.encode(message.snapshot, writer.uint32(/* id 1, wireType 2 =*/10).fork(), _depth + 1).ldelim();
+            if (message.ack != null && $Object.hasOwnProperty.call(message, "ack"))
+                $root.realtime.ClickAck.encode(message.ack, writer.uint32(/* id 2, wireType 2 =*/18).fork(), _depth + 1).ldelim();
+            if (message.delta != null && $Object.hasOwnProperty.call(message, "delta"))
+                $root.realtime.BossDeltaV2.encode(message.delta, writer.uint32(/* id 3, wireType 2 =*/26).fork(), _depth + 1).ldelim();
+            if (message.error != null && $Object.hasOwnProperty.call(message, "error"))
+                $root.realtime.BattleError.encode(message.error, writer.uint32(/* id 4, wireType 2 =*/34).fork(), _depth + 1).ldelim();
+            if (message.rank != null && $Object.hasOwnProperty.call(message, "rank"))
+                $root.realtime.BattleRank.encode(message.rank, writer.uint32(/* id 5, wireType 2 =*/42).fork(), _depth + 1).ldelim();
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Decodes a BattleOutput message from the specified reader or buffer.
+         * @function decode
+         * @memberof realtime.BattleOutput
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {realtime.BattleOutput & realtime.BattleOutput.$Shape} BattleOutput
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        BattleOutput.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.realtime.BattleOutput();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 2)
+                            break;
+                        message.snapshot = $root.realtime.BattleSnapshot.decode(reader, reader.size(), $undefined, _depth + 1, message.snapshot);
+                        message.body = "snapshot";
+                        continue;
+                    }
+                case 2: {
+                        if (wireType !== 2)
+                            break;
+                        message.ack = $root.realtime.ClickAck.decode(reader, reader.size(), $undefined, _depth + 1, message.ack);
+                        message.body = "ack";
+                        continue;
+                    }
+                case 3: {
+                        if (wireType !== 2)
+                            break;
+                        message.delta = $root.realtime.BossDeltaV2.decode(reader, reader.size(), $undefined, _depth + 1, message.delta);
+                        message.body = "delta";
+                        continue;
+                    }
+                case 4: {
+                        if (wireType !== 2)
+                            break;
+                        message.error = $root.realtime.BattleError.decode(reader, reader.size(), $undefined, _depth + 1, message.error);
+                        message.body = "error";
+                        continue;
+                    }
+                case 5: {
+                        if (wireType !== 2)
+                            break;
+                        message.rank = $root.realtime.BattleRank.decode(reader, reader.size(), $undefined, _depth + 1, message.rank);
+                        message.body = "rank";
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        return BattleOutput;
+    })();
+
+    realtime.BattleRank = (function() {
+
+        /**
+         * Properties of a BattleRank.
+         * @typedef {Object} realtime.BattleRank.$Properties
+         * @property {Array.<realtime.BossLeaderboardEntry.$Properties>|null} [entries] BattleRank entries
+         * @property {number|null} [count] BattleRank count
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of a BattleRank.
+         * @memberof realtime
+         * @interface IBattleRank
+         * @augments realtime.BattleRank.$Properties
+         * @deprecated Use realtime.BattleRank.$Properties instead.
+         */
+
+        /**
+         * Shape of a BattleRank.
+         * @typedef {realtime.BattleRank.$Properties} realtime.BattleRank.$Shape
+         */
+
+        /**
+         * Constructs a new BattleRank.
+         * @memberof realtime
+         * @classdesc Represents a BattleRank.
+         * @constructor
+         * @param {realtime.BattleRank.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const BattleRank = function (properties) {
+            this.entries = [];
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * BattleRank entries.
+         * @member {Array.<realtime.BossLeaderboardEntry.$Properties>} entries
+         * @memberof realtime.BattleRank
+         * @instance
+         */
+        BattleRank.prototype.entries = $util.emptyArray;
+
+        /**
+         * BattleRank count.
+         * @member {number} count
+         * @memberof realtime.BattleRank
+         * @instance
+         */
+        BattleRank.prototype.count = 0;
+
+        /**
+         * Creates a new BattleRank instance using the specified properties.
+         * @function create
+         * @memberof realtime.BattleRank
+         * @static
+         * @param {realtime.BattleRank.$Properties=} [properties] Properties to set
+         * @returns {realtime.BattleRank} BattleRank instance
+         * @type {{
+         *   (properties: realtime.BattleRank.$Shape): realtime.BattleRank & realtime.BattleRank.$Shape;
+         *   (properties?: realtime.BattleRank.$Properties): realtime.BattleRank;
+         * }}
+         */
+        BattleRank.create = function(properties) {
+            return new BattleRank(properties);
+        };
+
+        /**
+         * Encodes the specified BattleRank message. Does not implicitly {@link realtime.BattleRank.verify|verify} messages.
+         * @function encode
+         * @memberof realtime.BattleRank
+         * @static
+         * @param {realtime.BattleRank.$Properties} message BattleRank message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        BattleRank.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.entries != null && message.entries.length)
+                for (let i = 0; i < message.entries.length; ++i)
+                    $root.realtime.BossLeaderboardEntry.encode(message.entries[i], writer.uint32(/* id 1, wireType 2 =*/10).fork(), _depth + 1).ldelim();
+            if (message.count != null && $Object.hasOwnProperty.call(message, "count") && message.count !== 0)
+                writer.uint32(/* id 2, wireType 0 =*/16).int32(message.count);
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Decodes a BattleRank message from the specified reader or buffer.
+         * @function decode
+         * @memberof realtime.BattleRank
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {realtime.BattleRank & realtime.BattleRank.$Shape} BattleRank
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        BattleRank.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message, value;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.realtime.BattleRank();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 2)
+                            break;
+                        if (!(message.entries && message.entries.length))
+                            message.entries = [];
+                        message.entries.push($root.realtime.BossLeaderboardEntry.decode(reader, reader.size(), $undefined, _depth + 1));
+                        continue;
+                    }
+                case 2: {
+                        if (wireType !== 0)
+                            break;
+                        if (value = reader.int32())
+                            message.count = value;
+                        else
+                            delete message.count;
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        return BattleRank;
+    })();
+
+    realtime.BattleSnapshot = (function() {
+
+        /**
+         * Properties of a BattleSnapshot.
+         * @typedef {Object} realtime.BattleSnapshot.$Properties
+         * @property {string|null} [sessionId] BattleSnapshot sessionId
+         * @property {number|Long|null} [serverTime] BattleSnapshot serverTime
+         * @property {number|Long|null} [bossVersion] BattleSnapshot bossVersion
+         * @property {number|Long|null} [acceptedSeq] BattleSnapshot acceptedSeq
+         * @property {number|Long|null} [committedSeq] BattleSnapshot committedSeq
+         * @property {number|Long|null} [epoch] BattleSnapshot epoch
+         * @property {realtime.BossStatic.$Properties|null} [bossStatic] BattleSnapshot bossStatic
+         * @property {realtime.BossRuntime.$Properties|null} [bossRuntime] BattleSnapshot bossRuntime
+         * @property {realtime.UserStats.$Properties|null} [userStats] BattleSnapshot userStats
+         * @property {realtime.BossUserStats.$Properties|null} [myBossStats] BattleSnapshot myBossStats
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of a BattleSnapshot.
+         * @memberof realtime
+         * @interface IBattleSnapshot
+         * @augments realtime.BattleSnapshot.$Properties
+         * @deprecated Use realtime.BattleSnapshot.$Properties instead.
+         */
+
+        /**
+         * Shape of a BattleSnapshot.
+         * @typedef {realtime.BattleSnapshot.$Properties} realtime.BattleSnapshot.$Shape
+         */
+
+        /**
+         * Constructs a new BattleSnapshot.
+         * @memberof realtime
+         * @classdesc Represents a BattleSnapshot.
+         * @constructor
+         * @param {realtime.BattleSnapshot.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const BattleSnapshot = function (properties) {
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * BattleSnapshot sessionId.
+         * @member {string} sessionId
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.sessionId = "";
+
+        /**
+         * BattleSnapshot serverTime.
+         * @member {number|Long} serverTime
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.serverTime = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+        /**
+         * BattleSnapshot bossVersion.
+         * @member {number|Long} bossVersion
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.bossVersion = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+        /**
+         * BattleSnapshot acceptedSeq.
+         * @member {number|Long} acceptedSeq
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.acceptedSeq = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+        /**
+         * BattleSnapshot committedSeq.
+         * @member {number|Long} committedSeq
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.committedSeq = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+        /**
+         * BattleSnapshot epoch.
+         * @member {number|Long} epoch
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.epoch = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+        /**
+         * BattleSnapshot bossStatic.
+         * @member {realtime.BossStatic.$Properties|null|undefined} bossStatic
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.bossStatic = null;
+
+        /**
+         * BattleSnapshot bossRuntime.
+         * @member {realtime.BossRuntime.$Properties|null|undefined} bossRuntime
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.bossRuntime = null;
+
+        /**
+         * BattleSnapshot userStats.
+         * @member {realtime.UserStats.$Properties|null|undefined} userStats
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.userStats = null;
+
+        /**
+         * BattleSnapshot myBossStats.
+         * @member {realtime.BossUserStats.$Properties|null|undefined} myBossStats
+         * @memberof realtime.BattleSnapshot
+         * @instance
+         */
+        BattleSnapshot.prototype.myBossStats = null;
+
+        /**
+         * Creates a new BattleSnapshot instance using the specified properties.
+         * @function create
+         * @memberof realtime.BattleSnapshot
+         * @static
+         * @param {realtime.BattleSnapshot.$Properties=} [properties] Properties to set
+         * @returns {realtime.BattleSnapshot} BattleSnapshot instance
+         * @type {{
+         *   (properties: realtime.BattleSnapshot.$Shape): realtime.BattleSnapshot & realtime.BattleSnapshot.$Shape;
+         *   (properties?: realtime.BattleSnapshot.$Properties): realtime.BattleSnapshot;
+         * }}
+         */
+        BattleSnapshot.create = function(properties) {
+            return new BattleSnapshot(properties);
+        };
+
+        /**
+         * Encodes the specified BattleSnapshot message. Does not implicitly {@link realtime.BattleSnapshot.verify|verify} messages.
+         * @function encode
+         * @memberof realtime.BattleSnapshot
+         * @static
+         * @param {realtime.BattleSnapshot.$Properties} message BattleSnapshot message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        BattleSnapshot.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.sessionId != null && $Object.hasOwnProperty.call(message, "sessionId") && message.sessionId !== "")
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.sessionId);
+            if (message.serverTime != null && $Object.hasOwnProperty.call(message, "serverTime") && (typeof message.serverTime === "object" ? message.serverTime.low || message.serverTime.high : message.serverTime !== 0))
+                writer.uint32(/* id 2, wireType 0 =*/16).int64(message.serverTime);
+            if (message.bossVersion != null && $Object.hasOwnProperty.call(message, "bossVersion") && (typeof message.bossVersion === "object" ? message.bossVersion.low || message.bossVersion.high : message.bossVersion !== 0))
+                writer.uint32(/* id 3, wireType 0 =*/24).int64(message.bossVersion);
+            if (message.acceptedSeq != null && $Object.hasOwnProperty.call(message, "acceptedSeq") && (typeof message.acceptedSeq === "object" ? message.acceptedSeq.low || message.acceptedSeq.high : message.acceptedSeq !== 0))
+                writer.uint32(/* id 4, wireType 0 =*/32).int64(message.acceptedSeq);
+            if (message.committedSeq != null && $Object.hasOwnProperty.call(message, "committedSeq") && (typeof message.committedSeq === "object" ? message.committedSeq.low || message.committedSeq.high : message.committedSeq !== 0))
+                writer.uint32(/* id 5, wireType 0 =*/40).int64(message.committedSeq);
+            if (message.epoch != null && $Object.hasOwnProperty.call(message, "epoch") && (typeof message.epoch === "object" ? message.epoch.low || message.epoch.high : message.epoch !== 0))
+                writer.uint32(/* id 6, wireType 0 =*/48).int64(message.epoch);
+            if (message.bossStatic != null && $Object.hasOwnProperty.call(message, "bossStatic"))
+                $root.realtime.BossStatic.encode(message.bossStatic, writer.uint32(/* id 7, wireType 2 =*/58).fork(), _depth + 1).ldelim();
+            if (message.bossRuntime != null && $Object.hasOwnProperty.call(message, "bossRuntime"))
+                $root.realtime.BossRuntime.encode(message.bossRuntime, writer.uint32(/* id 8, wireType 2 =*/66).fork(), _depth + 1).ldelim();
+            if (message.userStats != null && $Object.hasOwnProperty.call(message, "userStats"))
+                $root.realtime.UserStats.encode(message.userStats, writer.uint32(/* id 9, wireType 2 =*/74).fork(), _depth + 1).ldelim();
+            if (message.myBossStats != null && $Object.hasOwnProperty.call(message, "myBossStats"))
+                $root.realtime.BossUserStats.encode(message.myBossStats, writer.uint32(/* id 10, wireType 2 =*/82).fork(), _depth + 1).ldelim();
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Decodes a BattleSnapshot message from the specified reader or buffer.
+         * @function decode
+         * @memberof realtime.BattleSnapshot
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {realtime.BattleSnapshot & realtime.BattleSnapshot.$Shape} BattleSnapshot
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        BattleSnapshot.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message, value;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.realtime.BattleSnapshot();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 2)
+                            break;
+                        if ((value = reader.stringVerify()).length)
+                            message.sessionId = value;
+                        else
+                            delete message.sessionId;
+                        continue;
+                    }
+                case 2: {
+                        if (wireType !== 0)
+                            break;
+                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
+                            message.serverTime = value;
+                        else
+                            delete message.serverTime;
+                        continue;
+                    }
+                case 3: {
+                        if (wireType !== 0)
+                            break;
+                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
+                            message.bossVersion = value;
+                        else
+                            delete message.bossVersion;
+                        continue;
+                    }
+                case 4: {
+                        if (wireType !== 0)
+                            break;
+                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
+                            message.acceptedSeq = value;
+                        else
+                            delete message.acceptedSeq;
+                        continue;
+                    }
+                case 5: {
+                        if (wireType !== 0)
+                            break;
+                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
+                            message.committedSeq = value;
+                        else
+                            delete message.committedSeq;
+                        continue;
+                    }
+                case 6: {
+                        if (wireType !== 0)
+                            break;
+                        if (typeof (value = reader.int64()) === "object" ? value.low || value.high : value !== 0)
+                            message.epoch = value;
+                        else
+                            delete message.epoch;
+                        continue;
+                    }
+                case 7: {
+                        if (wireType !== 2)
+                            break;
+                        message.bossStatic = $root.realtime.BossStatic.decode(reader, reader.size(), $undefined, _depth + 1, message.bossStatic);
+                        continue;
+                    }
+                case 8: {
+                        if (wireType !== 2)
+                            break;
+                        message.bossRuntime = $root.realtime.BossRuntime.decode(reader, reader.size(), $undefined, _depth + 1, message.bossRuntime);
+                        continue;
+                    }
+                case 9: {
+                        if (wireType !== 2)
+                            break;
+                        message.userStats = $root.realtime.UserStats.decode(reader, reader.size(), $undefined, _depth + 1, message.userStats);
+                        continue;
+                    }
+                case 10: {
+                        if (wireType !== 2)
+                            break;
+                        message.myBossStats = $root.realtime.BossUserStats.decode(reader, reader.size(), $undefined, _depth + 1, message.myBossStats);
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        return BattleSnapshot;
+    })();
+
+    realtime.BattleError = (function() {
+
+        /**
+         * Properties of a BattleError.
+         * @typedef {Object} realtime.BattleError.$Properties
+         * @property {string|null} [commandId] BattleError commandId
+         * @property {string|null} [code] BattleError code
+         * @property {string|null} [message] BattleError message
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+
+        /**
+         * Properties of a BattleError.
+         * @memberof realtime
+         * @interface IBattleError
+         * @augments realtime.BattleError.$Properties
+         * @deprecated Use realtime.BattleError.$Properties instead.
+         */
+
+        /**
+         * Shape of a BattleError.
+         * @typedef {realtime.BattleError.$Properties} realtime.BattleError.$Shape
+         */
+
+        /**
+         * Constructs a new BattleError.
+         * @memberof realtime
+         * @classdesc Represents a BattleError.
+         * @constructor
+         * @param {realtime.BattleError.$Properties=} [properties] Properties to set
+         * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
+         */
+        const BattleError = function (properties) {
+            if (properties)
+                for (let keys = $Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        };
+
+        /**
+         * BattleError commandId.
+         * @member {string} commandId
+         * @memberof realtime.BattleError
+         * @instance
+         */
+        BattleError.prototype.commandId = "";
+
+        /**
+         * BattleError code.
+         * @member {string} code
+         * @memberof realtime.BattleError
+         * @instance
+         */
+        BattleError.prototype.code = "";
+
+        /**
+         * BattleError message.
+         * @member {string} message
+         * @memberof realtime.BattleError
+         * @instance
+         */
+        BattleError.prototype.message = "";
+
+        /**
+         * Creates a new BattleError instance using the specified properties.
+         * @function create
+         * @memberof realtime.BattleError
+         * @static
+         * @param {realtime.BattleError.$Properties=} [properties] Properties to set
+         * @returns {realtime.BattleError} BattleError instance
+         * @type {{
+         *   (properties: realtime.BattleError.$Shape): realtime.BattleError & realtime.BattleError.$Shape;
+         *   (properties?: realtime.BattleError.$Properties): realtime.BattleError;
+         * }}
+         */
+        BattleError.create = function(properties) {
+            return new BattleError(properties);
+        };
+
+        /**
+         * Encodes the specified BattleError message. Does not implicitly {@link realtime.BattleError.verify|verify} messages.
+         * @function encode
+         * @memberof realtime.BattleError
+         * @static
+         * @param {realtime.BattleError.$Properties} message BattleError message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        BattleError.encode = function (message, writer, _depth) {
+            if (!writer)
+                writer = $Writer.create();
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $util.recursionLimit)
+                throw $Error("max depth exceeded");
+            if (message.commandId != null && $Object.hasOwnProperty.call(message, "commandId") && message.commandId !== "")
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.commandId);
+            if (message.code != null && $Object.hasOwnProperty.call(message, "code") && message.code !== "")
+                writer.uint32(/* id 2, wireType 2 =*/18).string(message.code);
+            if (message.message != null && $Object.hasOwnProperty.call(message, "message") && message.message !== "")
+                writer.uint32(/* id 3, wireType 2 =*/26).string(message.message);
+            if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
+                for (let i = 0; i < message.$unknowns.length; ++i)
+                    writer.raw(message.$unknowns[i]);
+            return writer;
+        };
+
+        /**
+         * Decodes a BattleError message from the specified reader or buffer.
+         * @function decode
+         * @memberof realtime.BattleError
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {realtime.BattleError & realtime.BattleError.$Shape} BattleError
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        BattleError.decode = function (reader, length, _end, _depth, _target) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (_depth === $undefined)
+                _depth = 0;
+            if (_depth > $Reader.recursionLimit)
+                throw $Error("max depth exceeded");
+            let end, message, value;
+            if (length === $undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw $RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = _target || new $root.realtime.BattleError();
+            while (reader.pos < end) {
+                let start = reader.pos;
+                let tag = reader.tag();
+                if (tag === _end) {
+                    _end = $undefined;
+                    break;
+                }
+                let wireType = tag & 7;
+                switch (tag >>>= 3) {
+                case 1: {
+                        if (wireType !== 2)
+                            break;
+                        if ((value = reader.stringVerify()).length)
+                            message.commandId = value;
+                        else
+                            delete message.commandId;
+                        continue;
+                    }
+                case 2: {
+                        if (wireType !== 2)
+                            break;
+                        if ((value = reader.stringVerify()).length)
+                            message.code = value;
+                        else
+                            delete message.code;
+                        continue;
+                    }
+                case 3: {
+                        if (wireType !== 2)
+                            break;
+                        if ((value = reader.stringVerify()).length)
+                            message.message = value;
+                        else
+                            delete message.message;
+                        continue;
+                    }
+                }
+                reader.skipType(wireType, _depth, tag);
+                if (!reader.discardUnknown) {
+                    $util.makeProp(message, "$unknowns", false);
+                    (message.$unknowns || (message.$unknowns = [])).push(reader.raw(start, reader.pos));
+                }
+            }
+            if (length !== $undefined) {
+                if (reader.pos !== end)
+                    throw $RangeError("index out of range");
+                reader.len = length;
+            }
+            if (_end !== $undefined)
+                throw $Error("missing end group");
+            return message;
+        };
+
+        return BattleError;
+    })();
+
     realtime.ClickRequest = (function() {
 
         /**
@@ -307,6 +1522,9 @@ export const realtime = $root.realtime = (() => {
          * @property {realtime.ButtonRef.$Properties|null} [button] ClickAck button
          * @property {string|null} [commandId] ClickAck commandId
          * @property {number|Long|null} [clickCount] ClickAck clickCount
+         * @property {number|Long|null} [acceptedSeq] ClickAck acceptedSeq
+         * @property {number|Long|null} [committedSeq] ClickAck committedSeq
+         * @property {number|Long|null} [epoch] ClickAck epoch
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -445,6 +1663,51 @@ export const realtime = $root.realtime = (() => {
         ClickAck.prototype.clickCount = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
         /**
+         * ClickAck acceptedSeq.
+         * @member {number|Long|null|undefined} acceptedSeq
+         * @memberof realtime.ClickAck
+         * @instance
+         */
+        ClickAck.prototype.acceptedSeq = null;
+
+        /**
+         * ClickAck committedSeq.
+         * @member {number|Long|null|undefined} committedSeq
+         * @memberof realtime.ClickAck
+         * @instance
+         */
+        ClickAck.prototype.committedSeq = null;
+
+        /**
+         * ClickAck epoch.
+         * @member {number|Long|null|undefined} epoch
+         * @memberof realtime.ClickAck
+         * @instance
+         */
+        ClickAck.prototype.epoch = null;
+
+        // OneOf field names bound to virtual getters and setters
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        $Object.defineProperty(ClickAck.prototype, "_acceptedSeq", {
+            get: $util.oneOfGetter($oneOfFields = ["acceptedSeq"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        $Object.defineProperty(ClickAck.prototype, "_committedSeq", {
+            get: $util.oneOfGetter($oneOfFields = ["committedSeq"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        $Object.defineProperty(ClickAck.prototype, "_epoch", {
+            get: $util.oneOfGetter($oneOfFields = ["epoch"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        /**
          * Creates a new ClickAck instance using the specified properties.
          * @function create
          * @memberof realtime.ClickAck
@@ -504,6 +1767,12 @@ export const realtime = $root.realtime = (() => {
                 writer.uint32(/* id 12, wireType 2 =*/98).string(message.commandId);
             if (message.clickCount != null && $Object.hasOwnProperty.call(message, "clickCount") && (typeof message.clickCount === "object" ? message.clickCount.low || message.clickCount.high : message.clickCount !== 0))
                 writer.uint32(/* id 13, wireType 0 =*/104).int64(message.clickCount);
+            if (message.acceptedSeq != null && $Object.hasOwnProperty.call(message, "acceptedSeq"))
+                writer.uint32(/* id 14, wireType 0 =*/112).int64(message.acceptedSeq);
+            if (message.committedSeq != null && $Object.hasOwnProperty.call(message, "committedSeq"))
+                writer.uint32(/* id 15, wireType 0 =*/120).int64(message.committedSeq);
+            if (message.epoch != null && $Object.hasOwnProperty.call(message, "epoch"))
+                writer.uint32(/* id 16, wireType 0 =*/128).int64(message.epoch);
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -652,6 +1921,27 @@ export const realtime = $root.realtime = (() => {
                             message.clickCount = value;
                         else
                             delete message.clickCount;
+                        continue;
+                    }
+                case 14: {
+                        if (wireType !== 0)
+                            break;
+                        message.acceptedSeq = reader.int64();
+                        message._acceptedSeq = "acceptedSeq";
+                        continue;
+                    }
+                case 15: {
+                        if (wireType !== 0)
+                            break;
+                        message.committedSeq = reader.int64();
+                        message._committedSeq = "committedSeq";
+                        continue;
+                    }
+                case 16: {
+                        if (wireType !== 0)
+                            break;
+                        message.epoch = reader.int64();
+                        message._epoch = "epoch";
                         continue;
                     }
                 }
@@ -3013,6 +4303,8 @@ export const realtime = $root.realtime = (() => {
          * @property {number|Long|null} [baseVersion] BossDeltaV2 baseVersion
          * @property {boolean|null} [full] BossDeltaV2 full
          * @property {number|Long|null} [epoch] BossDeltaV2 epoch
+         * @property {number|Long|null} [acceptedSeq] BossDeltaV2 acceptedSeq
+         * @property {number|Long|null} [committedSeq] BossDeltaV2 committedSeq
          * @property {Array.<Uint8Array>} [$unknowns] Unknown fields preserved while decoding when enabled
          */
 
@@ -3109,6 +4401,37 @@ export const realtime = $root.realtime = (() => {
         BossDeltaV2.prototype.epoch = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
 
         /**
+         * BossDeltaV2 acceptedSeq.
+         * @member {number|Long|null|undefined} acceptedSeq
+         * @memberof realtime.BossDeltaV2
+         * @instance
+         */
+        BossDeltaV2.prototype.acceptedSeq = null;
+
+        /**
+         * BossDeltaV2 committedSeq.
+         * @member {number|Long|null|undefined} committedSeq
+         * @memberof realtime.BossDeltaV2
+         * @instance
+         */
+        BossDeltaV2.prototype.committedSeq = null;
+
+        // OneOf field names bound to virtual getters and setters
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        $Object.defineProperty(BossDeltaV2.prototype, "_acceptedSeq", {
+            get: $util.oneOfGetter($oneOfFields = ["acceptedSeq"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        $Object.defineProperty(BossDeltaV2.prototype, "_committedSeq", {
+            get: $util.oneOfGetter($oneOfFields = ["committedSeq"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        /**
          * Creates a new BossDeltaV2 instance using the specified properties.
          * @function create
          * @memberof realtime.BossDeltaV2
@@ -3156,6 +4479,10 @@ export const realtime = $root.realtime = (() => {
                 writer.uint32(/* id 7, wireType 0 =*/56).bool(message.full);
             if (message.epoch != null && $Object.hasOwnProperty.call(message, "epoch") && (typeof message.epoch === "object" ? message.epoch.low || message.epoch.high : message.epoch !== 0))
                 writer.uint32(/* id 8, wireType 0 =*/64).int64(message.epoch);
+            if (message.acceptedSeq != null && $Object.hasOwnProperty.call(message, "acceptedSeq"))
+                writer.uint32(/* id 9, wireType 0 =*/72).int64(message.acceptedSeq);
+            if (message.committedSeq != null && $Object.hasOwnProperty.call(message, "committedSeq"))
+                writer.uint32(/* id 10, wireType 0 =*/80).int64(message.committedSeq);
             if (message.$unknowns != null && $Object.hasOwnProperty.call(message, "$unknowns"))
                 for (let i = 0; i < message.$unknowns.length; ++i)
                     writer.raw(message.$unknowns[i]);
@@ -3267,6 +4594,20 @@ export const realtime = $root.realtime = (() => {
                             message.epoch = value;
                         else
                             delete message.epoch;
+                        continue;
+                    }
+                case 9: {
+                        if (wireType !== 0)
+                            break;
+                        message.acceptedSeq = reader.int64();
+                        message._acceptedSeq = "acceptedSeq";
+                        continue;
+                    }
+                case 10: {
+                        if (wireType !== 0)
+                            break;
+                        message.committedSeq = reader.int64();
+                        message._committedSeq = "committedSeq";
                         continue;
                     }
                 }

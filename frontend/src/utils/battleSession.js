@@ -85,17 +85,18 @@ export function createBattleSession({nickname, cycleEnabled, onChange, onLoginRe
             choiceError.value = ''
         }
         if (next) {
-            // 战斗中由击杀推送触发即时查询，低频轮询兜底。倒计时期间本地逐秒更新。
+            // 战斗期间的快照和计时由房间负责，仅在击杀、断流或场间才向后台核对。
             const remaining = next.phase === 'intermission' ? next.deadlineAt - payload.serverTime : 0
             if (remaining > 0) {
                 deadline = performance.now() + remaining
                 tick()
                 schedule(5000)
-            } else {
-                schedule(next.phase === 'fighting' ? 15000 : 1500)
+            } else if (next.phase !== 'fighting') {
+                schedule(1500)
             }
         }
-        if (windowChanged(previous, next) || previous?.phase !== next?.phase || previous?.bossId !== next?.bossId) {
+        if (windowChanged(previous, next) || previous?.phase !== next?.phase || previous?.bossId !== next?.bossId ||
+            previous?.roomId !== next?.roomId || previous?.settlementPending !== next?.settlementPending) {
             onChange(next, previous)
         }
         return true

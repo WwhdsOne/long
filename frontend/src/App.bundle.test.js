@@ -32,6 +32,8 @@ it('大厅保留同步入口，非首页功能的脚本和样式按需下载', (
     // 递归计入静态依赖和公共分包，按 HTTP 文件分别压缩后求和。
     const sizes = [...initial].map(name => {
         const data = read(name)
+        // 浏览器会把外部 @import 的网络错误报在入口样式上，导致换版保护误判。
+        if (name.endsWith('.css')) expect(data).not.toMatch(/@import\s*(?:url\()?['"]?https?:/i)
         return {name, bytes: Buffer.byteLength(data), gzip: gzipSync(data).length}
     })
     const sum = (list, field) => list.reduce((total, item) => total + item[field], 0)
@@ -52,6 +54,11 @@ it('大厅保留同步入口，非首页功能的脚本和样式按需下载', (
         expect(brotliDecompressSync(readFileSync(join(out, file + '.br'))).equals(raw), file).toBe(true)
     }
     const home = [...initial].map(read).join('\n')
+    const battle = manifest['src/utils/battleGrpc.js']
+    expect(battle.isDynamicEntry).toBe(true)
+    expect(initial.has(battle.file)).toBe(false)
+    expect(home).not.toContain('grpc-websockets')
+    expect(read(battle.file)).toContain('grpc-websockets')
     expect(home).toContain('battle-page-hud__title-part')
     expect(home).toContain('.nickname-form__submit--ghost')
     for (const [page, marker, rootClass] of [

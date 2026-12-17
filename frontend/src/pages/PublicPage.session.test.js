@@ -7,17 +7,19 @@ const sessionUrl = '/api/rooms/session?nickname=' + encodeURIComponent('勇者')
 const rooms = [{id: '2', joinable: true, cycleEnabled: true}, {id: '3', joinable: true}]
 let state
 let handlers
+let transport
 
 vi.mock('../utils/realtimeTransport', () => ({
     createRealtimeTransport: (options) => {
         handlers = options
-        return {connect: vi.fn(), reconnect: vi.fn(), close: vi.fn(), sendClick: vi.fn()}
+        transport = {connect: vi.fn(), reconnect: vi.fn(), close: vi.fn(), sendClick: vi.fn(), requestSync: vi.fn(() => true)}
+        return transport
     },
 }))
 
 beforeEach(async () => {
     vi.useFakeTimers()
-    vi.stubGlobal('window', {location: {pathname: '/'}, clearTimeout, setTimeout})
+    vi.stubGlobal('window', {location: {pathname: '/'}, clearTimeout, setTimeout, clearInterval, setInterval})
     vi.stubGlobal('fetch', vi.fn())
     const {usePublicPageState} = await import('./publicPageState')
     state = usePublicPageState()
@@ -38,6 +40,7 @@ describe('公共页战斗锁', () => {
     it('入房后禁止换房、进大厅、换装、强化、刻印、分解已穿戴装备和主动领奖', async () => {
         fetch.mockResolvedValueOnce(Response.json({currentRoomId: '2', rooms, session, serverTime: Date.now()}))
         expect((await state.joinRoom('2')).ok).toBe(true)
+        expect(transport.connect).toHaveBeenCalledWith({nickname: '勇者', session})
         state.loadout.value[state.loadoutSlots[0].value] = {instanceId: 'item1'}
         expect(state.currentRoomId.value).toBe('2')
         expect(state.battleLocked.value).toBe(true)
@@ -65,7 +68,7 @@ describe('公共页战斗锁', () => {
         expect(state.battle.session.value).toEqual(session)
     })
 
-    it('其他房间点击时本房版本不变，总数仍更新，伤害和击杀数保留精度', async () => {
+    it('全服点击保留后台上次同步值，个人伤害和击杀数保留精度', async () => {
         const large = '9007199254740993'
         const joined = {currentRoomId: '2', rooms, session, serverTime: Date.now()}
         fetch.mockImplementation(async url => Response.json(url.includes('/rooms/') ? joined : {}))
@@ -87,10 +90,51 @@ describe('公共页战斗锁', () => {
                 {partX: 0, partY: 0, effectType: 'pursuit', extraDamage: large},
             ],
         })
-        expect(state.totalVotes.value).toBe('9007199254740994')
+        expect(state.totalVotes.value).toBe(large)
         expect(state.damageBursts.value['boss-part:0-0'][0].value).toBe(large)
         expect(state.bleedBursts.value['boss-part:0-0'][0].value).toBe(large)
         expect(state.talentTriggerFeed.value[0].extraDamage).toBe(large)
+    })
+
+    it('战斗中不例行查询后台，回退以房间全量恢复，击杀转场后才拉奖励并重连下一场', async () => {
+        const joined = {currentRoomId: '2', rooms, session, serverTime: Date.now()}
+        fetch.mockImplementation(async url => Response.json(url.includes('/rooms/') ? joined : {}))
+        await state.joinRoom('2')
+        const sendSnapshot = (hp, clickCount) => handlers.onSnapshot({
+            roomId: '2', bossId: session.bossId, bossVersion: 3, epoch: hp,
+            bossStatic: {roomId: '2', parts: [{x: 0, y: 0, maxHp: 10}]},
+            bossRuntime: {status: 'active', currentHp: hp, parts: [{x: 0, y: 0, currentHp: hp, alive: true}]},
+        }, {userStats: {clickCount}, myBossStats: {damage: 10 - hp}})
+        sendSnapshot(7, 3)
+        handlers.onBattleSync('pending')
+        expect(state.canAttack.value).toBe(true)
+        handlers.onTransportState({connected: false, degraded: false, mode: 'battle'})
+        expect(state.canAttack.value).toBe(false)
+        handlers.onBattleRollback()
+        sendSnapshot(9, 1)
+        expect(state.battleRollback.value).toBe(true)
+        expect(state.boss.value.currentHp).toBe('9')
+        expect(state.myClicks.value).toBe(1)
+        expect(state.myBossDamage.value).toBe(1)
+        await vi.advanceTimersByTimeAsync(120000)
+        expect(fetch.mock.calls.filter(([url]) => url.includes('/rooms/session') || url.includes('/tasks'))).toEqual([])
+        const window = {...session, phase: 'intermission', windowId: 'w', deadlineAt: Date.now() + 30000}
+        fetch.mockImplementation(async url => Response.json(url.includes('/rooms/') ? {...joined, session: window, serverTime: Date.now()} :
+            url.includes('/battle/state') ? {roomId: '2', gold: 70, myBossKills: 1} : {}))
+        handlers.onBossDelta({
+            roomId: '2', bossId: session.bossId, epoch: 9, baseVersion: 0, bossVersion: 4, full: true,
+            bossRuntime: {status: 'defeated', currentHp: 0, parts: [{x: 0, y: 0, currentHp: 0, alive: false}]},
+        })
+        await vi.advanceTimersByTimeAsync(1)
+        expect(transport.close).toHaveBeenCalledOnce()
+        expect(state.battle.seconds.value).toBe(30)
+        expect(state.myBossKills.value).toBe(1)
+        expect(state.canAttack.value).toBe(false)
+        const next = {...session, bossId: 'boss-2'}
+        state.battle.restore({...joined, session: next})
+        expect(transport.reconnect).toHaveBeenCalledWith({nickname: '勇者', session: next})
+        expect(state.battleRollback.value).toBe(false)
+        expect(state.battleSync.value).toBe('')
     })
 
     it('断线和登录过期都不能将原战斗更改为大厅或放开受限操作', async () => {

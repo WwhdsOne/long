@@ -21,6 +21,463 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type BattleInput struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Body:
+	//
+	//	*BattleInput_Ticket
+	//	*BattleInput_Click
+	//	*BattleInput_Sync
+	Body          isBattleInput_Body `protobuf_oneof:"body"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BattleInput) Reset() {
+	*x = BattleInput{}
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BattleInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BattleInput) ProtoMessage() {}
+
+func (x *BattleInput) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BattleInput.ProtoReflect.Descriptor instead.
+func (*BattleInput) Descriptor() ([]byte, []int) {
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *BattleInput) GetBody() isBattleInput_Body {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *BattleInput) GetTicket() string {
+	if x != nil {
+		if x, ok := x.Body.(*BattleInput_Ticket); ok {
+			return x.Ticket
+		}
+	}
+	return ""
+}
+
+func (x *BattleInput) GetClick() *ClickRequest {
+	if x != nil {
+		if x, ok := x.Body.(*BattleInput_Click); ok {
+			return x.Click
+		}
+	}
+	return nil
+}
+
+func (x *BattleInput) GetSync() bool {
+	if x != nil {
+		if x, ok := x.Body.(*BattleInput_Sync); ok {
+			return x.Sync
+		}
+	}
+	return false
+}
+
+type isBattleInput_Body interface {
+	isBattleInput_Body()
+}
+
+type BattleInput_Ticket struct {
+	Ticket string `protobuf:"bytes,1,opt,name=ticket,proto3,oneof"` // 首条消息，票据不放在访问路径或请求头中。
+}
+
+type BattleInput_Click struct {
+	Click *ClickRequest `protobuf:"bytes,2,opt,name=click,proto3,oneof"`
+}
+
+type BattleInput_Sync struct {
+	Sync bool `protobuf:"varint,3,opt,name=sync,proto3,oneof"`
+}
+
+func (*BattleInput_Ticket) isBattleInput_Body() {}
+
+func (*BattleInput_Click) isBattleInput_Body() {}
+
+func (*BattleInput_Sync) isBattleInput_Body() {}
+
+type BattleOutput struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Body:
+	//
+	//	*BattleOutput_Snapshot
+	//	*BattleOutput_Ack
+	//	*BattleOutput_Delta
+	//	*BattleOutput_Error
+	//	*BattleOutput_Rank
+	Body          isBattleOutput_Body `protobuf_oneof:"body"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BattleOutput) Reset() {
+	*x = BattleOutput{}
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BattleOutput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BattleOutput) ProtoMessage() {}
+
+func (x *BattleOutput) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BattleOutput.ProtoReflect.Descriptor instead.
+func (*BattleOutput) Descriptor() ([]byte, []int) {
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *BattleOutput) GetBody() isBattleOutput_Body {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *BattleOutput) GetSnapshot() *BattleSnapshot {
+	if x != nil {
+		if x, ok := x.Body.(*BattleOutput_Snapshot); ok {
+			return x.Snapshot
+		}
+	}
+	return nil
+}
+
+func (x *BattleOutput) GetAck() *ClickAck {
+	if x != nil {
+		if x, ok := x.Body.(*BattleOutput_Ack); ok {
+			return x.Ack
+		}
+	}
+	return nil
+}
+
+func (x *BattleOutput) GetDelta() *BossDeltaV2 {
+	if x != nil {
+		if x, ok := x.Body.(*BattleOutput_Delta); ok {
+			return x.Delta
+		}
+	}
+	return nil
+}
+
+func (x *BattleOutput) GetError() *BattleError {
+	if x != nil {
+		if x, ok := x.Body.(*BattleOutput_Error); ok {
+			return x.Error
+		}
+	}
+	return nil
+}
+
+func (x *BattleOutput) GetRank() *BattleRank {
+	if x != nil {
+		if x, ok := x.Body.(*BattleOutput_Rank); ok {
+			return x.Rank
+		}
+	}
+	return nil
+}
+
+type isBattleOutput_Body interface {
+	isBattleOutput_Body()
+}
+
+type BattleOutput_Snapshot struct {
+	Snapshot *BattleSnapshot `protobuf:"bytes,1,opt,name=snapshot,proto3,oneof"`
+}
+
+type BattleOutput_Ack struct {
+	Ack *ClickAck `protobuf:"bytes,2,opt,name=ack,proto3,oneof"`
+}
+
+type BattleOutput_Delta struct {
+	Delta *BossDeltaV2 `protobuf:"bytes,3,opt,name=delta,proto3,oneof"`
+}
+
+type BattleOutput_Error struct {
+	Error *BattleError `protobuf:"bytes,4,opt,name=error,proto3,oneof"`
+}
+
+type BattleOutput_Rank struct {
+	Rank *BattleRank `protobuf:"bytes,5,opt,name=rank,proto3,oneof"`
+}
+
+func (*BattleOutput_Snapshot) isBattleOutput_Body() {}
+
+func (*BattleOutput_Ack) isBattleOutput_Body() {}
+
+func (*BattleOutput_Delta) isBattleOutput_Body() {}
+
+func (*BattleOutput_Error) isBattleOutput_Body() {}
+
+func (*BattleOutput_Rank) isBattleOutput_Body() {}
+
+// 同一场次独立低频下发伤害榜，避免每次攻击附带整榜。
+type BattleRank struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Entries       []*BossLeaderboardEntry `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
+	Count         int32                   `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BattleRank) Reset() {
+	*x = BattleRank{}
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BattleRank) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BattleRank) ProtoMessage() {}
+
+func (x *BattleRank) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BattleRank.ProtoReflect.Descriptor instead.
+func (*BattleRank) Descriptor() ([]byte, []int) {
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *BattleRank) GetEntries() []*BossLeaderboardEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *BattleRank) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+type BattleSnapshot struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	ServerTime    int64                  `protobuf:"varint,2,opt,name=server_time,json=serverTime,proto3" json:"server_time,omitempty"`
+	BossVersion   int64                  `protobuf:"varint,3,opt,name=boss_version,json=bossVersion,proto3" json:"boss_version,omitempty"`
+	AcceptedSeq   int64                  `protobuf:"varint,4,opt,name=accepted_seq,json=acceptedSeq,proto3" json:"accepted_seq,omitempty"`
+	CommittedSeq  int64                  `protobuf:"varint,5,opt,name=committed_seq,json=committedSeq,proto3" json:"committed_seq,omitempty"`
+	Epoch         int64                  `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	BossStatic    *BossStatic            `protobuf:"bytes,7,opt,name=boss_static,json=bossStatic,proto3" json:"boss_static,omitempty"`
+	BossRuntime   *BossRuntime           `protobuf:"bytes,8,opt,name=boss_runtime,json=bossRuntime,proto3" json:"boss_runtime,omitempty"`
+	UserStats     *UserStats             `protobuf:"bytes,9,opt,name=user_stats,json=userStats,proto3" json:"user_stats,omitempty"`
+	MyBossStats   *BossUserStats         `protobuf:"bytes,10,opt,name=my_boss_stats,json=myBossStats,proto3" json:"my_boss_stats,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BattleSnapshot) Reset() {
+	*x = BattleSnapshot{}
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BattleSnapshot) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BattleSnapshot) ProtoMessage() {}
+
+func (x *BattleSnapshot) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BattleSnapshot.ProtoReflect.Descriptor instead.
+func (*BattleSnapshot) Descriptor() ([]byte, []int) {
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *BattleSnapshot) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *BattleSnapshot) GetServerTime() int64 {
+	if x != nil {
+		return x.ServerTime
+	}
+	return 0
+}
+
+func (x *BattleSnapshot) GetBossVersion() int64 {
+	if x != nil {
+		return x.BossVersion
+	}
+	return 0
+}
+
+func (x *BattleSnapshot) GetAcceptedSeq() int64 {
+	if x != nil {
+		return x.AcceptedSeq
+	}
+	return 0
+}
+
+func (x *BattleSnapshot) GetCommittedSeq() int64 {
+	if x != nil {
+		return x.CommittedSeq
+	}
+	return 0
+}
+
+func (x *BattleSnapshot) GetEpoch() int64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+func (x *BattleSnapshot) GetBossStatic() *BossStatic {
+	if x != nil {
+		return x.BossStatic
+	}
+	return nil
+}
+
+func (x *BattleSnapshot) GetBossRuntime() *BossRuntime {
+	if x != nil {
+		return x.BossRuntime
+	}
+	return nil
+}
+
+func (x *BattleSnapshot) GetUserStats() *UserStats {
+	if x != nil {
+		return x.UserStats
+	}
+	return nil
+}
+
+func (x *BattleSnapshot) GetMyBossStats() *BossUserStats {
+	if x != nil {
+		return x.MyBossStats
+	}
+	return nil
+}
+
+type BattleError struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CommandId     string                 `protobuf:"bytes,1,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
+	Code          string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	Message       string                 `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BattleError) Reset() {
+	*x = BattleError{}
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BattleError) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BattleError) ProtoMessage() {}
+
+func (x *BattleError) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BattleError.ProtoReflect.Descriptor instead.
+func (*BattleError) Descriptor() ([]byte, []int) {
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *BattleError) GetCommandId() string {
+	if x != nil {
+		return x.CommandId
+	}
+	return ""
+}
+
+func (x *BattleError) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *BattleError) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
 type ClickRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
@@ -36,7 +493,7 @@ type ClickRequest struct {
 
 func (x *ClickRequest) Reset() {
 	*x = ClickRequest{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[0]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -48,7 +505,7 @@ func (x *ClickRequest) String() string {
 func (*ClickRequest) ProtoMessage() {}
 
 func (x *ClickRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[0]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -61,7 +518,7 @@ func (x *ClickRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClickRequest.ProtoReflect.Descriptor instead.
 func (*ClickRequest) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{0}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ClickRequest) GetSlug() string {
@@ -128,13 +585,17 @@ type ClickAck struct {
 	Button               *ButtonRef             `protobuf:"bytes,11,opt,name=button,proto3" json:"button,omitempty"`
 	CommandId            string                 `protobuf:"bytes,12,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
 	ClickCount           int64                  `protobuf:"varint,13,opt,name=click_count,json=clickCount,proto3" json:"click_count,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// 两项均属于当前房间。受理仅表示已在内存执行，只有同步序号之前（含）的攻击已由后台确认。
+	AcceptedSeq   *int64 `protobuf:"varint,14,opt,name=accepted_seq,json=acceptedSeq,proto3,oneof" json:"accepted_seq,omitempty"`
+	CommittedSeq  *int64 `protobuf:"varint,15,opt,name=committed_seq,json=committedSeq,proto3,oneof" json:"committed_seq,omitempty"`
+	Epoch         *int64 `protobuf:"varint,16,opt,name=epoch,proto3,oneof" json:"epoch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ClickAck) Reset() {
 	*x = ClickAck{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[1]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -146,7 +607,7 @@ func (x *ClickAck) String() string {
 func (*ClickAck) ProtoMessage() {}
 
 func (x *ClickAck) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[1]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -159,7 +620,7 @@ func (x *ClickAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClickAck.ProtoReflect.Descriptor instead.
 func (*ClickAck) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{1}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ClickAck) GetDelta() int64 {
@@ -253,6 +714,27 @@ func (x *ClickAck) GetClickCount() int64 {
 	return 0
 }
 
+func (x *ClickAck) GetAcceptedSeq() int64 {
+	if x != nil && x.AcceptedSeq != nil {
+		return *x.AcceptedSeq
+	}
+	return 0
+}
+
+func (x *ClickAck) GetCommittedSeq() int64 {
+	if x != nil && x.CommittedSeq != nil {
+		return *x.CommittedSeq
+	}
+	return 0
+}
+
+func (x *ClickAck) GetEpoch() int64 {
+	if x != nil && x.Epoch != nil {
+		return *x.Epoch
+	}
+	return 0
+}
+
 type UserDeltaPatch struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Gold          int64                  `protobuf:"varint,1,opt,name=gold,proto3" json:"gold,omitempty"`
@@ -264,7 +746,7 @@ type UserDeltaPatch struct {
 
 func (x *UserDeltaPatch) Reset() {
 	*x = UserDeltaPatch{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[2]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -276,7 +758,7 @@ func (x *UserDeltaPatch) String() string {
 func (*UserDeltaPatch) ProtoMessage() {}
 
 func (x *UserDeltaPatch) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[2]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -289,7 +771,7 @@ func (x *UserDeltaPatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UserDeltaPatch.ProtoReflect.Descriptor instead.
 func (*UserDeltaPatch) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{2}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *UserDeltaPatch) GetGold() int64 {
@@ -322,7 +804,7 @@ type ButtonRef struct {
 
 func (x *ButtonRef) Reset() {
 	*x = ButtonRef{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[3]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -334,7 +816,7 @@ func (x *ButtonRef) String() string {
 func (*ButtonRef) ProtoMessage() {}
 
 func (x *ButtonRef) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[3]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -347,7 +829,7 @@ func (x *ButtonRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ButtonRef.ProtoReflect.Descriptor instead.
 func (*ButtonRef) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{3}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ButtonRef) GetKey() string {
@@ -371,7 +853,7 @@ type PublicDelta struct {
 
 func (x *PublicDelta) Reset() {
 	*x = PublicDelta{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[4]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -383,7 +865,7 @@ func (x *PublicDelta) String() string {
 func (*PublicDelta) ProtoMessage() {}
 
 func (x *PublicDelta) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[4]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -396,7 +878,7 @@ func (x *PublicDelta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicDelta.ProtoReflect.Descriptor instead.
 func (*PublicDelta) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{4}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *PublicDelta) GetTotalVotes() int64 {
@@ -452,7 +934,7 @@ type PublicMeta struct {
 
 func (x *PublicMeta) Reset() {
 	*x = PublicMeta{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[5]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -464,7 +946,7 @@ func (x *PublicMeta) String() string {
 func (*PublicMeta) ProtoMessage() {}
 
 func (x *PublicMeta) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[5]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -477,7 +959,7 @@ func (x *PublicMeta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicMeta.ProtoReflect.Descriptor instead.
 func (*PublicMeta) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{5}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *PublicMeta) GetLeaderboard() []*LeaderboardEntry {
@@ -517,7 +999,7 @@ type BossPartStatic struct {
 
 func (x *BossPartStatic) Reset() {
 	*x = BossPartStatic{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[6]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -529,7 +1011,7 @@ func (x *BossPartStatic) String() string {
 func (*BossPartStatic) ProtoMessage() {}
 
 func (x *BossPartStatic) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[6]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -542,7 +1024,7 @@ func (x *BossPartStatic) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossPartStatic.ProtoReflect.Descriptor instead.
 func (*BossPartStatic) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{6}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *BossPartStatic) GetX() int32 {
@@ -620,7 +1102,7 @@ type BossStatic struct {
 
 func (x *BossStatic) Reset() {
 	*x = BossStatic{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[7]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -632,7 +1114,7 @@ func (x *BossStatic) String() string {
 func (*BossStatic) ProtoMessage() {}
 
 func (x *BossStatic) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[7]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -645,7 +1127,7 @@ func (x *BossStatic) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossStatic.ProtoReflect.Descriptor instead.
 func (*BossStatic) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{7}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *BossStatic) GetId() string {
@@ -737,7 +1219,7 @@ type BossPartRuntime struct {
 
 func (x *BossPartRuntime) Reset() {
 	*x = BossPartRuntime{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[8]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -749,7 +1231,7 @@ func (x *BossPartRuntime) String() string {
 func (*BossPartRuntime) ProtoMessage() {}
 
 func (x *BossPartRuntime) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[8]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -762,7 +1244,7 @@ func (x *BossPartRuntime) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossPartRuntime.ProtoReflect.Descriptor instead.
 func (*BossPartRuntime) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{8}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *BossPartRuntime) GetX() int32 {
@@ -805,7 +1287,7 @@ type BossRuntime struct {
 
 func (x *BossRuntime) Reset() {
 	*x = BossRuntime{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[9]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -817,7 +1299,7 @@ func (x *BossRuntime) String() string {
 func (*BossRuntime) ProtoMessage() {}
 
 func (x *BossRuntime) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[9]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -830,7 +1312,7 @@ func (x *BossRuntime) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossRuntime.ProtoReflect.Descriptor instead.
 func (*BossRuntime) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{9}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *BossRuntime) GetStatus() string {
@@ -874,7 +1356,7 @@ type BossDelta struct {
 
 func (x *BossDelta) Reset() {
 	*x = BossDelta{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[10]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -886,7 +1368,7 @@ func (x *BossDelta) String() string {
 func (*BossDelta) ProtoMessage() {}
 
 func (x *BossDelta) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[10]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -899,7 +1381,7 @@ func (x *BossDelta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossDelta.ProtoReflect.Descriptor instead.
 func (*BossDelta) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{10}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *BossDelta) GetTotalVotes() int64 {
@@ -951,7 +1433,7 @@ type BossRuntimeV2 struct {
 
 func (x *BossRuntimeV2) Reset() {
 	*x = BossRuntimeV2{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[11]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -963,7 +1445,7 @@ func (x *BossRuntimeV2) String() string {
 func (*BossRuntimeV2) ProtoMessage() {}
 
 func (x *BossRuntimeV2) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[11]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -976,7 +1458,7 @@ func (x *BossRuntimeV2) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossRuntimeV2.ProtoReflect.Descriptor instead.
 func (*BossRuntimeV2) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{11}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *BossRuntimeV2) GetStatus() string {
@@ -1024,13 +1506,15 @@ type BossDeltaV2 struct {
 	BaseVersion   int64                  `protobuf:"varint,6,opt,name=base_version,json=baseVersion,proto3" json:"base_version,omitempty"`
 	Full          bool                   `protobuf:"varint,7,opt,name=full,proto3" json:"full,omitempty"`
 	Epoch         int64                  `protobuf:"varint,8,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	AcceptedSeq   *int64                 `protobuf:"varint,9,opt,name=accepted_seq,json=acceptedSeq,proto3,oneof" json:"accepted_seq,omitempty"`
+	CommittedSeq  *int64                 `protobuf:"varint,10,opt,name=committed_seq,json=committedSeq,proto3,oneof" json:"committed_seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BossDeltaV2) Reset() {
 	*x = BossDeltaV2{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[12]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1042,7 +1526,7 @@ func (x *BossDeltaV2) String() string {
 func (*BossDeltaV2) ProtoMessage() {}
 
 func (x *BossDeltaV2) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[12]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1055,7 +1539,7 @@ func (x *BossDeltaV2) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossDeltaV2.ProtoReflect.Descriptor instead.
 func (*BossDeltaV2) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{12}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *BossDeltaV2) GetTotalVotes() int64 {
@@ -1114,6 +1598,20 @@ func (x *BossDeltaV2) GetEpoch() int64 {
 	return 0
 }
 
+func (x *BossDeltaV2) GetAcceptedSeq() int64 {
+	if x != nil && x.AcceptedSeq != nil {
+		return *x.AcceptedSeq
+	}
+	return 0
+}
+
+func (x *BossDeltaV2) GetCommittedSeq() int64 {
+	if x != nil && x.CommittedSeq != nil {
+		return *x.CommittedSeq
+	}
+	return 0
+}
+
 type RoomInfo struct {
 	state                    protoimpl.MessageState `protogen:"open.v1"`
 	Id                       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1136,7 +1634,7 @@ type RoomInfo struct {
 
 func (x *RoomInfo) Reset() {
 	*x = RoomInfo{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[13]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1148,7 +1646,7 @@ func (x *RoomInfo) String() string {
 func (*RoomInfo) ProtoMessage() {}
 
 func (x *RoomInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[13]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1161,7 +1659,7 @@ func (x *RoomInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoomInfo.ProtoReflect.Descriptor instead.
 func (*RoomInfo) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{13}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RoomInfo) GetId() string {
@@ -1273,7 +1771,7 @@ type RoomState struct {
 
 func (x *RoomState) Reset() {
 	*x = RoomState{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[14]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1285,7 +1783,7 @@ func (x *RoomState) String() string {
 func (*RoomState) ProtoMessage() {}
 
 func (x *RoomState) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[14]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1298,7 +1796,7 @@ func (x *RoomState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoomState.ProtoReflect.Descriptor instead.
 func (*RoomState) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{14}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *RoomState) GetCurrentRoomId() string {
@@ -1345,7 +1843,7 @@ type UserDelta struct {
 
 func (x *UserDelta) Reset() {
 	*x = UserDelta{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[15]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1357,7 +1855,7 @@ func (x *UserDelta) String() string {
 func (*UserDelta) ProtoMessage() {}
 
 func (x *UserDelta) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[15]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1370,7 +1868,7 @@ func (x *UserDelta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UserDelta.ProtoReflect.Descriptor instead.
 func (*UserDelta) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{15}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *UserDelta) GetUserStats() *UserStats {
@@ -1488,7 +1986,7 @@ type UserStats struct {
 
 func (x *UserStats) Reset() {
 	*x = UserStats{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[16]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1500,7 +1998,7 @@ func (x *UserStats) String() string {
 func (*UserStats) ProtoMessage() {}
 
 func (x *UserStats) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[16]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1513,7 +2011,7 @@ func (x *UserStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UserStats.ProtoReflect.Descriptor instead.
 func (*UserStats) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{16}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *UserStats) GetNickname() string {
@@ -1541,7 +2039,7 @@ type LeaderboardEntry struct {
 
 func (x *LeaderboardEntry) Reset() {
 	*x = LeaderboardEntry{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[17]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1553,7 +2051,7 @@ func (x *LeaderboardEntry) String() string {
 func (*LeaderboardEntry) ProtoMessage() {}
 
 func (x *LeaderboardEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[17]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1566,7 +2064,7 @@ func (x *LeaderboardEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaderboardEntry.ProtoReflect.Descriptor instead.
 func (*LeaderboardEntry) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{17}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *LeaderboardEntry) GetRank() int32 {
@@ -1608,7 +2106,7 @@ type BossPart struct {
 
 func (x *BossPart) Reset() {
 	*x = BossPart{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[18]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1620,7 +2118,7 @@ func (x *BossPart) String() string {
 func (*BossPart) ProtoMessage() {}
 
 func (x *BossPart) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[18]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1633,7 +2131,7 @@ func (x *BossPart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossPart.ProtoReflect.Descriptor instead.
 func (*BossPart) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{18}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *BossPart) GetX() int32 {
@@ -1728,7 +2226,7 @@ type Boss struct {
 
 func (x *Boss) Reset() {
 	*x = Boss{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[19]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1740,7 +2238,7 @@ func (x *Boss) String() string {
 func (*Boss) ProtoMessage() {}
 
 func (x *Boss) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[19]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1753,7 +2251,7 @@ func (x *Boss) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Boss.ProtoReflect.Descriptor instead.
 func (*Boss) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{19}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Boss) GetId() string {
@@ -1865,7 +2363,7 @@ type BossLeaderboardEntry struct {
 
 func (x *BossLeaderboardEntry) Reset() {
 	*x = BossLeaderboardEntry{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[20]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1877,7 +2375,7 @@ func (x *BossLeaderboardEntry) String() string {
 func (*BossLeaderboardEntry) ProtoMessage() {}
 
 func (x *BossLeaderboardEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[20]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1890,7 +2388,7 @@ func (x *BossLeaderboardEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossLeaderboardEntry.ProtoReflect.Descriptor instead.
 func (*BossLeaderboardEntry) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{20}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *BossLeaderboardEntry) GetRank() int32 {
@@ -1925,7 +2423,7 @@ type BossUserStats struct {
 
 func (x *BossUserStats) Reset() {
 	*x = BossUserStats{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[21]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1937,7 +2435,7 @@ func (x *BossUserStats) String() string {
 func (*BossUserStats) ProtoMessage() {}
 
 func (x *BossUserStats) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[21]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1950,7 +2448,7 @@ func (x *BossUserStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossUserStats.ProtoReflect.Descriptor instead.
 func (*BossUserStats) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{21}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *BossUserStats) GetNickname() string {
@@ -2003,7 +2501,7 @@ type InventoryItem struct {
 
 func (x *InventoryItem) Reset() {
 	*x = InventoryItem{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[22]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2015,7 +2513,7 @@ func (x *InventoryItem) String() string {
 func (*InventoryItem) ProtoMessage() {}
 
 func (x *InventoryItem) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[22]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2028,7 +2526,7 @@ func (x *InventoryItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InventoryItem.ProtoReflect.Descriptor instead.
 func (*InventoryItem) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{22}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *InventoryItem) GetItemId() string {
@@ -2192,7 +2690,7 @@ type Loadout struct {
 
 func (x *Loadout) Reset() {
 	*x = Loadout{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[23]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2204,7 +2702,7 @@ func (x *Loadout) String() string {
 func (*Loadout) ProtoMessage() {}
 
 func (x *Loadout) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[23]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2217,7 +2715,7 @@ func (x *Loadout) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Loadout.ProtoReflect.Descriptor instead.
 func (*Loadout) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{23}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Loadout) GetWeapon() *InventoryItem {
@@ -2286,7 +2784,7 @@ type CombatStats struct {
 
 func (x *CombatStats) Reset() {
 	*x = CombatStats{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[24]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2298,7 +2796,7 @@ func (x *CombatStats) String() string {
 func (*CombatStats) ProtoMessage() {}
 
 func (x *CombatStats) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[24]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2311,7 +2809,7 @@ func (x *CombatStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CombatStats.ProtoReflect.Descriptor instead.
 func (*CombatStats) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{24}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *CombatStats) GetEffectiveIncrement() int64 {
@@ -2441,7 +2939,7 @@ type Reward struct {
 
 func (x *Reward) Reset() {
 	*x = Reward{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[25]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2453,7 +2951,7 @@ func (x *Reward) String() string {
 func (*Reward) ProtoMessage() {}
 
 func (x *Reward) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[25]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2466,7 +2964,7 @@ func (x *Reward) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Reward.ProtoReflect.Descriptor instead.
 func (*Reward) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{25}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Reward) GetBossId() string {
@@ -2533,7 +3031,7 @@ type TalentTriggerEvent struct {
 
 func (x *TalentTriggerEvent) Reset() {
 	*x = TalentTriggerEvent{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[26]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2545,7 +3043,7 @@ func (x *TalentTriggerEvent) String() string {
 func (*TalentTriggerEvent) ProtoMessage() {}
 
 func (x *TalentTriggerEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[26]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2558,7 +3056,7 @@ func (x *TalentTriggerEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TalentTriggerEvent.ProtoReflect.Descriptor instead.
 func (*TalentTriggerEvent) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{26}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *TalentTriggerEvent) GetTalentId() string {
@@ -2624,7 +3122,7 @@ type BossPartStateDelta struct {
 
 func (x *BossPartStateDelta) Reset() {
 	*x = BossPartStateDelta{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[27]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2636,7 +3134,7 @@ func (x *BossPartStateDelta) String() string {
 func (*BossPartStateDelta) ProtoMessage() {}
 
 func (x *BossPartStateDelta) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[27]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2649,7 +3147,7 @@ func (x *BossPartStateDelta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossPartStateDelta.ProtoReflect.Descriptor instead.
 func (*BossPartStateDelta) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{27}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *BossPartStateDelta) GetX() int32 {
@@ -2711,7 +3209,7 @@ type TalentBleedState struct {
 
 func (x *TalentBleedState) Reset() {
 	*x = TalentBleedState{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[28]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2723,7 +3221,7 @@ func (x *TalentBleedState) String() string {
 func (*TalentBleedState) ProtoMessage() {}
 
 func (x *TalentBleedState) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[28]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2736,7 +3234,7 @@ func (x *TalentBleedState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TalentBleedState.ProtoReflect.Descriptor instead.
 func (*TalentBleedState) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{28}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *TalentBleedState) GetStartedAtMs() int64 {
@@ -2851,7 +3349,7 @@ type TalentCombatState struct {
 
 func (x *TalentCombatState) Reset() {
 	*x = TalentCombatState{}
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[29]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2863,7 +3361,7 @@ func (x *TalentCombatState) String() string {
 func (*TalentCombatState) ProtoMessage() {}
 
 func (x *TalentCombatState) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_realtimepb_realtime_proto_msgTypes[29]
+	mi := &file_internal_realtimepb_realtime_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2876,7 +3374,7 @@ func (x *TalentCombatState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TalentCombatState.ProtoReflect.Descriptor instead.
 func (*TalentCombatState) Descriptor() ([]byte, []int) {
-	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{29}
+	return file_internal_realtimepb_realtime_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *TalentCombatState) GetOmenStacks() int32 {
@@ -3170,7 +3668,44 @@ var File_internal_realtimepb_realtime_proto protoreflect.FileDescriptor
 
 const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"\n" +
-	"\"internal/realtimepb/realtime.proto\x12\brealtime\"\xd7\x01\n" +
+	"\"internal/realtimepb/realtime.proto\x12\brealtime\"u\n" +
+	"\vBattleInput\x12\x18\n" +
+	"\x06ticket\x18\x01 \x01(\tH\x00R\x06ticket\x12.\n" +
+	"\x05click\x18\x02 \x01(\v2\x16.realtime.ClickRequestH\x00R\x05click\x12\x14\n" +
+	"\x04sync\x18\x03 \x01(\bH\x00R\x04syncB\x06\n" +
+	"\x04body\"\x80\x02\n" +
+	"\fBattleOutput\x126\n" +
+	"\bsnapshot\x18\x01 \x01(\v2\x18.realtime.BattleSnapshotH\x00R\bsnapshot\x12&\n" +
+	"\x03ack\x18\x02 \x01(\v2\x12.realtime.ClickAckH\x00R\x03ack\x12-\n" +
+	"\x05delta\x18\x03 \x01(\v2\x15.realtime.BossDeltaV2H\x00R\x05delta\x12-\n" +
+	"\x05error\x18\x04 \x01(\v2\x15.realtime.BattleErrorH\x00R\x05error\x12*\n" +
+	"\x04rank\x18\x05 \x01(\v2\x14.realtime.BattleRankH\x00R\x04rankB\x06\n" +
+	"\x04body\"\\\n" +
+	"\n" +
+	"BattleRank\x128\n" +
+	"\aentries\x18\x01 \x03(\v2\x1e.realtime.BossLeaderboardEntryR\aentries\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\x05R\x05count\"\xb3\x03\n" +
+	"\x0eBattleSnapshot\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1f\n" +
+	"\vserver_time\x18\x02 \x01(\x03R\n" +
+	"serverTime\x12!\n" +
+	"\fboss_version\x18\x03 \x01(\x03R\vbossVersion\x12!\n" +
+	"\faccepted_seq\x18\x04 \x01(\x03R\vacceptedSeq\x12#\n" +
+	"\rcommitted_seq\x18\x05 \x01(\x03R\fcommittedSeq\x12\x14\n" +
+	"\x05epoch\x18\x06 \x01(\x03R\x05epoch\x125\n" +
+	"\vboss_static\x18\a \x01(\v2\x14.realtime.BossStaticR\n" +
+	"bossStatic\x128\n" +
+	"\fboss_runtime\x18\b \x01(\v2\x15.realtime.BossRuntimeR\vbossRuntime\x122\n" +
+	"\n" +
+	"user_stats\x18\t \x01(\v2\x13.realtime.UserStatsR\tuserStats\x12;\n" +
+	"\rmy_boss_stats\x18\n" +
+	" \x01(\v2\x17.realtime.BossUserStatsR\vmyBossStats\"Z\n" +
+	"\vBattleError\x12\x1d\n" +
+	"\n" +
+	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\"\xd7\x01\n" +
 	"\fClickRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x1f\n" +
 	"\vcombo_count\x18\x02 \x01(\x03R\n" +
@@ -3181,7 +3716,7 @@ const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"\aboss_id\x18\x05 \x01(\tR\x06bossId\x12\x17\n" +
 	"\aroom_id\x18\x06 \x01(\tR\x06roomId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\a \x01(\tR\tsessionId\"\xda\x04\n" +
+	"session_id\x18\a \x01(\tR\tsessionId\"\xf4\x05\n" +
 	"\bClickAck\x12\x14\n" +
 	"\x05delta\x18\x01 \x01(\x03R\x05delta\x12\x1a\n" +
 	"\bcritical\x18\x02 \x01(\bR\bcritical\x12\x1f\n" +
@@ -3201,7 +3736,13 @@ const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"\n" +
 	"command_id\x18\f \x01(\tR\tcommandId\x12\x1f\n" +
 	"\vclick_count\x18\r \x01(\x03R\n" +
-	"clickCount\"g\n" +
+	"clickCount\x12&\n" +
+	"\faccepted_seq\x18\x0e \x01(\x03H\x00R\vacceptedSeq\x88\x01\x01\x12(\n" +
+	"\rcommitted_seq\x18\x0f \x01(\x03H\x01R\fcommittedSeq\x88\x01\x01\x12\x19\n" +
+	"\x05epoch\x18\x10 \x01(\x03H\x02R\x05epoch\x88\x01\x01B\x0f\n" +
+	"\r_accepted_seqB\x10\n" +
+	"\x0e_committed_seqB\b\n" +
+	"\x06_epoch\"g\n" +
 	"\x0eUserDeltaPatch\x12\x12\n" +
 	"\x04gold\x18\x01 \x01(\x03R\x04gold\x12\x16\n" +
 	"\x06stones\x18\x02 \x01(\x03R\x06stones\x12#\n" +
@@ -3275,7 +3816,7 @@ const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"\x05slots\x18\x03 \x01(\fR\x05slots\x12\x1f\n" +
 	"\vdefeated_at\x18\x04 \x01(\x03R\n" +
 	"defeatedAt\x12\x16\n" +
-	"\x04life\x18\x05 \x03(\x03B\x02\x10\x01R\x04life\"\x83\x02\n" +
+	"\x04life\x18\x05 \x03(\x03B\x02\x10\x01R\x04life\"\xf8\x02\n" +
 	"\vBossDeltaV2\x12\x1f\n" +
 	"\vtotal_votes\x18\x01 \x01(\x03R\n" +
 	"totalVotes\x12\x17\n" +
@@ -3285,7 +3826,12 @@ const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"\aruntime\x18\x05 \x01(\v2\x17.realtime.BossRuntimeV2R\aruntime\x12!\n" +
 	"\fbase_version\x18\x06 \x01(\x03R\vbaseVersion\x12\x12\n" +
 	"\x04full\x18\a \x01(\bR\x04full\x12\x14\n" +
-	"\x05epoch\x18\b \x01(\x03R\x05epoch\"\x9e\x04\n" +
+	"\x05epoch\x18\b \x01(\x03R\x05epoch\x12&\n" +
+	"\faccepted_seq\x18\t \x01(\x03H\x00R\vacceptedSeq\x88\x01\x01\x12(\n" +
+	"\rcommitted_seq\x18\n" +
+	" \x01(\x03H\x01R\fcommittedSeq\x88\x01\x01B\x0f\n" +
+	"\r_accepted_seqB\x10\n" +
+	"\x0e_committed_seq\"\x9e\x04\n" +
 	"\bRoomInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x18\n" +
@@ -3539,7 +4085,9 @@ const file_internal_realtimepb_realtime_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\x1aH\n" +
 	"\x1aPartMagicTriggerCountEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01B\x1aZ\x18long/internal/realtimepbb\x06proto3"
+	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x012C\n" +
+	"\x06Battle\x129\n" +
+	"\x04Play\x12\x15.realtime.BattleInput\x1a\x16.realtime.BattleOutput(\x010\x01B\x1aZ\x18long/internal/realtimepbb\x06proto3"
 
 var (
 	file_internal_realtimepb_realtime_proto_rawDescOnce sync.Once
@@ -3553,95 +4101,113 @@ func file_internal_realtimepb_realtime_proto_rawDescGZIP() []byte {
 	return file_internal_realtimepb_realtime_proto_rawDescData
 }
 
-var file_internal_realtimepb_realtime_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
+var file_internal_realtimepb_realtime_proto_msgTypes = make([]protoimpl.MessageInfo, 45)
 var file_internal_realtimepb_realtime_proto_goTypes = []any{
-	(*ClickRequest)(nil),         // 0: realtime.ClickRequest
-	(*ClickAck)(nil),             // 1: realtime.ClickAck
-	(*UserDeltaPatch)(nil),       // 2: realtime.UserDeltaPatch
-	(*ButtonRef)(nil),            // 3: realtime.ButtonRef
-	(*PublicDelta)(nil),          // 4: realtime.PublicDelta
-	(*PublicMeta)(nil),           // 5: realtime.PublicMeta
-	(*BossPartStatic)(nil),       // 6: realtime.BossPartStatic
-	(*BossStatic)(nil),           // 7: realtime.BossStatic
-	(*BossPartRuntime)(nil),      // 8: realtime.BossPartRuntime
-	(*BossRuntime)(nil),          // 9: realtime.BossRuntime
-	(*BossDelta)(nil),            // 10: realtime.BossDelta
-	(*BossRuntimeV2)(nil),        // 11: realtime.BossRuntimeV2
-	(*BossDeltaV2)(nil),          // 12: realtime.BossDeltaV2
-	(*RoomInfo)(nil),             // 13: realtime.RoomInfo
-	(*RoomState)(nil),            // 14: realtime.RoomState
-	(*UserDelta)(nil),            // 15: realtime.UserDelta
-	(*UserStats)(nil),            // 16: realtime.UserStats
-	(*LeaderboardEntry)(nil),     // 17: realtime.LeaderboardEntry
-	(*BossPart)(nil),             // 18: realtime.BossPart
-	(*Boss)(nil),                 // 19: realtime.Boss
-	(*BossLeaderboardEntry)(nil), // 20: realtime.BossLeaderboardEntry
-	(*BossUserStats)(nil),        // 21: realtime.BossUserStats
-	(*InventoryItem)(nil),        // 22: realtime.InventoryItem
-	(*Loadout)(nil),              // 23: realtime.Loadout
-	(*CombatStats)(nil),          // 24: realtime.CombatStats
-	(*Reward)(nil),               // 25: realtime.Reward
-	(*TalentTriggerEvent)(nil),   // 26: realtime.TalentTriggerEvent
-	(*BossPartStateDelta)(nil),   // 27: realtime.BossPartStateDelta
-	(*TalentBleedState)(nil),     // 28: realtime.TalentBleedState
-	(*TalentCombatState)(nil),    // 29: realtime.TalentCombatState
-	nil,                          // 30: realtime.TalentCombatState.BleedsEntry
-	nil,                          // 31: realtime.TalentCombatState.DoomMarkCumDamageEntry
-	nil,                          // 32: realtime.TalentCombatState.JudgmentDayUsedEntry
-	nil,                          // 33: realtime.TalentCombatState.PartHeavyClickCountEntry
-	nil,                          // 34: realtime.TalentCombatState.PartJudgmentDayCountEntry
-	nil,                          // 35: realtime.TalentCombatState.PartRetainedClicksEntry
-	nil,                          // 36: realtime.TalentCombatState.PartStormComboCountEntry
-	nil,                          // 37: realtime.TalentCombatState.SkinnerPartsEntry
-	nil,                          // 38: realtime.TalentCombatState.SkinnerDurationByPartEntry
-	nil,                          // 39: realtime.TalentCombatState.PartMagicTriggerCountEntry
+	(*BattleInput)(nil),          // 0: realtime.BattleInput
+	(*BattleOutput)(nil),         // 1: realtime.BattleOutput
+	(*BattleRank)(nil),           // 2: realtime.BattleRank
+	(*BattleSnapshot)(nil),       // 3: realtime.BattleSnapshot
+	(*BattleError)(nil),          // 4: realtime.BattleError
+	(*ClickRequest)(nil),         // 5: realtime.ClickRequest
+	(*ClickAck)(nil),             // 6: realtime.ClickAck
+	(*UserDeltaPatch)(nil),       // 7: realtime.UserDeltaPatch
+	(*ButtonRef)(nil),            // 8: realtime.ButtonRef
+	(*PublicDelta)(nil),          // 9: realtime.PublicDelta
+	(*PublicMeta)(nil),           // 10: realtime.PublicMeta
+	(*BossPartStatic)(nil),       // 11: realtime.BossPartStatic
+	(*BossStatic)(nil),           // 12: realtime.BossStatic
+	(*BossPartRuntime)(nil),      // 13: realtime.BossPartRuntime
+	(*BossRuntime)(nil),          // 14: realtime.BossRuntime
+	(*BossDelta)(nil),            // 15: realtime.BossDelta
+	(*BossRuntimeV2)(nil),        // 16: realtime.BossRuntimeV2
+	(*BossDeltaV2)(nil),          // 17: realtime.BossDeltaV2
+	(*RoomInfo)(nil),             // 18: realtime.RoomInfo
+	(*RoomState)(nil),            // 19: realtime.RoomState
+	(*UserDelta)(nil),            // 20: realtime.UserDelta
+	(*UserStats)(nil),            // 21: realtime.UserStats
+	(*LeaderboardEntry)(nil),     // 22: realtime.LeaderboardEntry
+	(*BossPart)(nil),             // 23: realtime.BossPart
+	(*Boss)(nil),                 // 24: realtime.Boss
+	(*BossLeaderboardEntry)(nil), // 25: realtime.BossLeaderboardEntry
+	(*BossUserStats)(nil),        // 26: realtime.BossUserStats
+	(*InventoryItem)(nil),        // 27: realtime.InventoryItem
+	(*Loadout)(nil),              // 28: realtime.Loadout
+	(*CombatStats)(nil),          // 29: realtime.CombatStats
+	(*Reward)(nil),               // 30: realtime.Reward
+	(*TalentTriggerEvent)(nil),   // 31: realtime.TalentTriggerEvent
+	(*BossPartStateDelta)(nil),   // 32: realtime.BossPartStateDelta
+	(*TalentBleedState)(nil),     // 33: realtime.TalentBleedState
+	(*TalentCombatState)(nil),    // 34: realtime.TalentCombatState
+	nil,                          // 35: realtime.TalentCombatState.BleedsEntry
+	nil,                          // 36: realtime.TalentCombatState.DoomMarkCumDamageEntry
+	nil,                          // 37: realtime.TalentCombatState.JudgmentDayUsedEntry
+	nil,                          // 38: realtime.TalentCombatState.PartHeavyClickCountEntry
+	nil,                          // 39: realtime.TalentCombatState.PartJudgmentDayCountEntry
+	nil,                          // 40: realtime.TalentCombatState.PartRetainedClicksEntry
+	nil,                          // 41: realtime.TalentCombatState.PartStormComboCountEntry
+	nil,                          // 42: realtime.TalentCombatState.SkinnerPartsEntry
+	nil,                          // 43: realtime.TalentCombatState.SkinnerDurationByPartEntry
+	nil,                          // 44: realtime.TalentCombatState.PartMagicTriggerCountEntry
 }
 var file_internal_realtimepb_realtime_proto_depIdxs = []int32{
-	26, // 0: realtime.ClickAck.talent_events:type_name -> realtime.TalentTriggerEvent
-	27, // 1: realtime.ClickAck.part_state_deltas:type_name -> realtime.BossPartStateDelta
-	29, // 2: realtime.ClickAck.talent_combat_state:type_name -> realtime.TalentCombatState
-	2,  // 3: realtime.ClickAck.user_delta:type_name -> realtime.UserDeltaPatch
-	3,  // 4: realtime.ClickAck.button:type_name -> realtime.ButtonRef
-	17, // 5: realtime.PublicDelta.leaderboard:type_name -> realtime.LeaderboardEntry
-	19, // 6: realtime.PublicDelta.boss:type_name -> realtime.Boss
-	20, // 7: realtime.PublicDelta.boss_leaderboard:type_name -> realtime.BossLeaderboardEntry
-	17, // 8: realtime.PublicMeta.leaderboard:type_name -> realtime.LeaderboardEntry
-	20, // 9: realtime.PublicMeta.boss_leaderboard:type_name -> realtime.BossLeaderboardEntry
-	6,  // 10: realtime.BossStatic.parts:type_name -> realtime.BossPartStatic
-	8,  // 11: realtime.BossRuntime.parts:type_name -> realtime.BossPartRuntime
-	9,  // 12: realtime.BossDelta.runtime:type_name -> realtime.BossRuntime
-	11, // 13: realtime.BossDeltaV2.runtime:type_name -> realtime.BossRuntimeV2
-	13, // 14: realtime.RoomState.rooms:type_name -> realtime.RoomInfo
-	16, // 15: realtime.UserDelta.user_stats:type_name -> realtime.UserStats
-	21, // 16: realtime.UserDelta.my_boss_stats:type_name -> realtime.BossUserStats
-	23, // 17: realtime.UserDelta.loadout:type_name -> realtime.Loadout
-	24, // 18: realtime.UserDelta.combat_stats:type_name -> realtime.CombatStats
-	25, // 19: realtime.UserDelta.recent_rewards:type_name -> realtime.Reward
-	26, // 20: realtime.UserDelta.talent_events:type_name -> realtime.TalentTriggerEvent
-	29, // 21: realtime.UserDelta.talent_combat_state:type_name -> realtime.TalentCombatState
-	18, // 22: realtime.Boss.parts:type_name -> realtime.BossPart
-	22, // 23: realtime.Loadout.weapon:type_name -> realtime.InventoryItem
-	22, // 24: realtime.Loadout.helmet:type_name -> realtime.InventoryItem
-	22, // 25: realtime.Loadout.chest:type_name -> realtime.InventoryItem
-	22, // 26: realtime.Loadout.gloves:type_name -> realtime.InventoryItem
-	22, // 27: realtime.Loadout.legs:type_name -> realtime.InventoryItem
-	22, // 28: realtime.Loadout.accessory:type_name -> realtime.InventoryItem
-	30, // 29: realtime.TalentCombatState.bleeds:type_name -> realtime.TalentCombatState.BleedsEntry
-	31, // 30: realtime.TalentCombatState.doom_mark_cum_damage:type_name -> realtime.TalentCombatState.DoomMarkCumDamageEntry
-	32, // 31: realtime.TalentCombatState.judgment_day_used:type_name -> realtime.TalentCombatState.JudgmentDayUsedEntry
-	33, // 32: realtime.TalentCombatState.part_heavy_click_count:type_name -> realtime.TalentCombatState.PartHeavyClickCountEntry
-	34, // 33: realtime.TalentCombatState.part_judgment_day_count:type_name -> realtime.TalentCombatState.PartJudgmentDayCountEntry
-	35, // 34: realtime.TalentCombatState.part_retained_clicks:type_name -> realtime.TalentCombatState.PartRetainedClicksEntry
-	36, // 35: realtime.TalentCombatState.part_storm_combo_count:type_name -> realtime.TalentCombatState.PartStormComboCountEntry
-	37, // 36: realtime.TalentCombatState.skinner_parts:type_name -> realtime.TalentCombatState.SkinnerPartsEntry
-	38, // 37: realtime.TalentCombatState.skinner_duration_by_part:type_name -> realtime.TalentCombatState.SkinnerDurationByPartEntry
-	39, // 38: realtime.TalentCombatState.part_magic_trigger_count:type_name -> realtime.TalentCombatState.PartMagicTriggerCountEntry
-	28, // 39: realtime.TalentCombatState.BleedsEntry.value:type_name -> realtime.TalentBleedState
-	40, // [40:40] is the sub-list for method output_type
-	40, // [40:40] is the sub-list for method input_type
-	40, // [40:40] is the sub-list for extension type_name
-	40, // [40:40] is the sub-list for extension extendee
-	0,  // [0:40] is the sub-list for field type_name
+	5,  // 0: realtime.BattleInput.click:type_name -> realtime.ClickRequest
+	3,  // 1: realtime.BattleOutput.snapshot:type_name -> realtime.BattleSnapshot
+	6,  // 2: realtime.BattleOutput.ack:type_name -> realtime.ClickAck
+	17, // 3: realtime.BattleOutput.delta:type_name -> realtime.BossDeltaV2
+	4,  // 4: realtime.BattleOutput.error:type_name -> realtime.BattleError
+	2,  // 5: realtime.BattleOutput.rank:type_name -> realtime.BattleRank
+	25, // 6: realtime.BattleRank.entries:type_name -> realtime.BossLeaderboardEntry
+	12, // 7: realtime.BattleSnapshot.boss_static:type_name -> realtime.BossStatic
+	14, // 8: realtime.BattleSnapshot.boss_runtime:type_name -> realtime.BossRuntime
+	21, // 9: realtime.BattleSnapshot.user_stats:type_name -> realtime.UserStats
+	26, // 10: realtime.BattleSnapshot.my_boss_stats:type_name -> realtime.BossUserStats
+	31, // 11: realtime.ClickAck.talent_events:type_name -> realtime.TalentTriggerEvent
+	32, // 12: realtime.ClickAck.part_state_deltas:type_name -> realtime.BossPartStateDelta
+	34, // 13: realtime.ClickAck.talent_combat_state:type_name -> realtime.TalentCombatState
+	7,  // 14: realtime.ClickAck.user_delta:type_name -> realtime.UserDeltaPatch
+	8,  // 15: realtime.ClickAck.button:type_name -> realtime.ButtonRef
+	22, // 16: realtime.PublicDelta.leaderboard:type_name -> realtime.LeaderboardEntry
+	24, // 17: realtime.PublicDelta.boss:type_name -> realtime.Boss
+	25, // 18: realtime.PublicDelta.boss_leaderboard:type_name -> realtime.BossLeaderboardEntry
+	22, // 19: realtime.PublicMeta.leaderboard:type_name -> realtime.LeaderboardEntry
+	25, // 20: realtime.PublicMeta.boss_leaderboard:type_name -> realtime.BossLeaderboardEntry
+	11, // 21: realtime.BossStatic.parts:type_name -> realtime.BossPartStatic
+	13, // 22: realtime.BossRuntime.parts:type_name -> realtime.BossPartRuntime
+	14, // 23: realtime.BossDelta.runtime:type_name -> realtime.BossRuntime
+	16, // 24: realtime.BossDeltaV2.runtime:type_name -> realtime.BossRuntimeV2
+	18, // 25: realtime.RoomState.rooms:type_name -> realtime.RoomInfo
+	21, // 26: realtime.UserDelta.user_stats:type_name -> realtime.UserStats
+	26, // 27: realtime.UserDelta.my_boss_stats:type_name -> realtime.BossUserStats
+	28, // 28: realtime.UserDelta.loadout:type_name -> realtime.Loadout
+	29, // 29: realtime.UserDelta.combat_stats:type_name -> realtime.CombatStats
+	30, // 30: realtime.UserDelta.recent_rewards:type_name -> realtime.Reward
+	31, // 31: realtime.UserDelta.talent_events:type_name -> realtime.TalentTriggerEvent
+	34, // 32: realtime.UserDelta.talent_combat_state:type_name -> realtime.TalentCombatState
+	23, // 33: realtime.Boss.parts:type_name -> realtime.BossPart
+	27, // 34: realtime.Loadout.weapon:type_name -> realtime.InventoryItem
+	27, // 35: realtime.Loadout.helmet:type_name -> realtime.InventoryItem
+	27, // 36: realtime.Loadout.chest:type_name -> realtime.InventoryItem
+	27, // 37: realtime.Loadout.gloves:type_name -> realtime.InventoryItem
+	27, // 38: realtime.Loadout.legs:type_name -> realtime.InventoryItem
+	27, // 39: realtime.Loadout.accessory:type_name -> realtime.InventoryItem
+	35, // 40: realtime.TalentCombatState.bleeds:type_name -> realtime.TalentCombatState.BleedsEntry
+	36, // 41: realtime.TalentCombatState.doom_mark_cum_damage:type_name -> realtime.TalentCombatState.DoomMarkCumDamageEntry
+	37, // 42: realtime.TalentCombatState.judgment_day_used:type_name -> realtime.TalentCombatState.JudgmentDayUsedEntry
+	38, // 43: realtime.TalentCombatState.part_heavy_click_count:type_name -> realtime.TalentCombatState.PartHeavyClickCountEntry
+	39, // 44: realtime.TalentCombatState.part_judgment_day_count:type_name -> realtime.TalentCombatState.PartJudgmentDayCountEntry
+	40, // 45: realtime.TalentCombatState.part_retained_clicks:type_name -> realtime.TalentCombatState.PartRetainedClicksEntry
+	41, // 46: realtime.TalentCombatState.part_storm_combo_count:type_name -> realtime.TalentCombatState.PartStormComboCountEntry
+	42, // 47: realtime.TalentCombatState.skinner_parts:type_name -> realtime.TalentCombatState.SkinnerPartsEntry
+	43, // 48: realtime.TalentCombatState.skinner_duration_by_part:type_name -> realtime.TalentCombatState.SkinnerDurationByPartEntry
+	44, // 49: realtime.TalentCombatState.part_magic_trigger_count:type_name -> realtime.TalentCombatState.PartMagicTriggerCountEntry
+	33, // 50: realtime.TalentCombatState.BleedsEntry.value:type_name -> realtime.TalentBleedState
+	0,  // 51: realtime.Battle.Play:input_type -> realtime.BattleInput
+	1,  // 52: realtime.Battle.Play:output_type -> realtime.BattleOutput
+	52, // [52:53] is the sub-list for method output_type
+	51, // [51:52] is the sub-list for method input_type
+	51, // [51:51] is the sub-list for extension type_name
+	51, // [51:51] is the sub-list for extension extendee
+	0,  // [0:51] is the sub-list for field type_name
 }
 
 func init() { file_internal_realtimepb_realtime_proto_init() }
@@ -3649,15 +4215,29 @@ func file_internal_realtimepb_realtime_proto_init() {
 	if File_internal_realtimepb_realtime_proto != nil {
 		return
 	}
+	file_internal_realtimepb_realtime_proto_msgTypes[0].OneofWrappers = []any{
+		(*BattleInput_Ticket)(nil),
+		(*BattleInput_Click)(nil),
+		(*BattleInput_Sync)(nil),
+	}
+	file_internal_realtimepb_realtime_proto_msgTypes[1].OneofWrappers = []any{
+		(*BattleOutput_Snapshot)(nil),
+		(*BattleOutput_Ack)(nil),
+		(*BattleOutput_Delta)(nil),
+		(*BattleOutput_Error)(nil),
+		(*BattleOutput_Rank)(nil),
+	}
+	file_internal_realtimepb_realtime_proto_msgTypes[6].OneofWrappers = []any{}
+	file_internal_realtimepb_realtime_proto_msgTypes[17].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_realtimepb_realtime_proto_rawDesc), len(file_internal_realtimepb_realtime_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   40,
+			NumMessages:   45,
 			NumExtensions: 0,
-			NumServices:   0,
+			NumServices:   1,
 		},
 		GoTypes:           file_internal_realtimepb_realtime_proto_goTypes,
 		DependencyIndexes: file_internal_realtimepb_realtime_proto_depIdxs,
