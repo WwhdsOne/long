@@ -159,6 +159,7 @@ async function run() {
             assert.equal((await session(client)).currentRoomId, 'hall')
             const joined = await join(client)
             assert.equal(joined.session?.phase, 'fighting')
+            assert.equal(joined.cooldownRemainingSeconds ?? 0, 0, '入房不应开始冷却')
             assert.equal(joined.session.bossId, target.id)
             client.initial = joined.session
         }
@@ -209,7 +210,12 @@ async function run() {
             assert.equal((await choice(player, window, 'continue', 200, confirm)).session.choice, 'continue')
         }
         const exitWindow = (await session(quitter)).session
-        assert.equal((await choice(quitter, exitWindow, 'exit')).currentRoomId, 'hall')
+        assert.equal(exitWindow.exitCooldownSeconds, 30)
+        const left = await choice(quitter, exitWindow, 'exit')
+        assert.equal(left.currentRoomId, 'hall')
+        const cooldown = (await api(quitter, 'rooms?nickname=' + encodeURIComponent(quitter.nickname))).switchCooldownRemainingSeconds
+        assert.ok(cooldown > 0 && cooldown <= 30, '主动退出后的冷却时间错误')
+        assert.equal((await join(quitter, roomId, 429)).error, 'ROOM_SWITCH_COOLDOWN')
         const pending = await session(idle)
         assert.equal(pending.session.windowId, window.windowId)
         assert.equal(pending.session.choice, '')
@@ -227,11 +233,14 @@ async function run() {
         assert.equal((await session(idle)).session, null)
         assert.equal((await choice(idle, pending.session, 'continue', 409)).error, 'WINDOW_CLOSED')
         assert.equal((await inspect()).memberCount, 1)
+        assert.equal((await join(idle)).session.bossId, next.bossId, '自动退出后应能立即重新入房')
+        await wait(Math.max(0, left.serverTime + 30000 - (await session(quitter)).serverTime))
+        assert.equal((await join(quitter)).session.bossId, next.bossId, '主动退出 30 秒后应能重新入房')
         const after = await api(player, 'player/profile')
         assert.equal(after.userStats.clickCount, kill.clickCount)
         assert.ok(after.gold > profile.gold, '击杀奖励未到账')
         await connect(player, next)
-        log('自动清退、拒绝旧窗口、奖励到账和下一场重连通过')
+        log('主动退出冷却、自动清退后立即入房、拒绝旧窗口、奖励到账和下一场重连通过')
     } finally {
         for (const stream of streams) stream.close()
         const latest = await inspect()

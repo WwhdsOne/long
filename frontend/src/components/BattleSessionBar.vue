@@ -37,6 +37,9 @@ function reloadForLogin() {
       <p v-else-if="confirmed" role="status">已选择继续，保留当前配置。等待下一场时仍可退出。</p>
       <p v-else-if="canContinue">继续将保留当前配置。未选择将自动返回大厅。</p>
       <p v-else>选择已截止，正在等待服务器确认。</p>
+      <p v-if="canExit && !pending && session.exitCooldownSeconds > 0">
+        主动退出后 {{ session.exitCooldownSeconds }} 秒内不能入房。<span v-if="!confirmed">到期自动退出可立即入房。</span>
+      </p>
       <p v-if="session?.settlementPending && phase === 'intermission'">奖励结算中，不影响本轮选择。</p>
       <p v-if="battleSync === 'recovering' && !loginRequired" class="session-bar__pending" role="status">
         正在恢复连接。未同步的攻击可能丢失，不会自动重发。

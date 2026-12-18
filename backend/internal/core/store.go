@@ -697,7 +697,7 @@ func NewStore(client redis.UniversalClient, namespace string, options StoreOptio
 		bossCycleKey:                  namespace + "boss:cycle",
 		bossInstanceSeqKey:            namespace + "boss:instance:seq",
 		playerRoomPrefix:              namespace + "player:room:",
-		playerRoomCooldownPrefix:      namespace + "player:room:cd:",
+		playerRoomCooldownPrefix:      namespace + "player:room:exit_until_ms:",
 		announcementSeqKey:            namespace + "announcement:seq",
 		announcementKey:               namespace + "announcements",
 		announcementPrefix:            namespace + "announcement:",

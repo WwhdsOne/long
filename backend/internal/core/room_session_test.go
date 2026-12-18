@@ -208,6 +208,57 @@ func waitClose(t *testing.T, s *Store, room string) {
 	}
 }
 
+func TestRoomSessionExitCooldown(t *testing.T) {
+	s, _, now := setupSessionStore(t)
+	s.roomConfig.SwitchCooldown = 30 * time.Second
+	ctx := t.Context()
+	// 上一版在入房时写入的五分钟冷却不能阻止新版本入房。
+	requireRoomOK(t, s.client.Set(ctx, s.namespace+"player:room:cd:手动", now.Unix()+300, 5*time.Minute).Err())
+	joinSession(t, s, "手动")
+	joinSession(t, s, "到期")
+	joinSession(t, s, "继续")
+	check := func(name string, want int64) {
+		t.Helper()
+		list, err := s.ListRooms(ctx, name)
+		requireRoomOK(t, err)
+		broadcast, err := s.GetBroadcastRoomLists(ctx, []string{name})
+		requireRoomOK(t, err)
+		if list.SwitchCooldownRemainingSeconds != want || broadcast[name].Directory.SwitchCooldownRemainingSeconds != want {
+			t.Fatalf("%s 的目录和广播冷却应为 %d 秒，实际为 %d 和 %d", name, want,
+				list.SwitchCooldownRemainingSeconds, broadcast[name].Directory.SwitchCooldownRemainingSeconds)
+		}
+	}
+	check("到期", 0)
+	*now = now.Add(10 * time.Minute)
+	settleSession(t, s)
+	_, err := s.ChooseRoom(ctx, "继续", roomChoiceFor(t, s, "继续", "continue", "next"))
+	requireRoomOK(t, err)
+	*now = now.Add(10 * time.Second)
+	exit := roomChoiceFor(t, s, "手动", "exit", "leave")
+	_, err = s.ChooseRoom(ctx, "手动", exit)
+	requireRoomOK(t, err)
+	check("手动", 30)
+	if _, err = s.SwitchPlayerRoom(ctx, "手动", "1"); !errors.Is(err, ErrRoomSwitchCooldown) {
+		t.Fatalf("主动退出后应拒绝立即重进，得到 %v", err)
+	}
+	*now = now.Add(20 * time.Second)
+	requireRoomOK(t, s.TickRoomSessions(ctx))
+	check("到期", 0)
+	check("继续", 0)
+	joinSession(t, s, "到期")
+	_, err = s.ChooseRoom(ctx, "手动", exit)
+	requireRoomOK(t, err)
+	check("手动", 10)
+	*now = now.Add(10*time.Second - time.Millisecond)
+	check("手动", 1)
+	if _, err = s.SwitchPlayerRoom(ctx, "手动", "1"); !errors.Is(err, ErrRoomSwitchCooldown) {
+		t.Fatalf("冷却结束前 1 毫秒应拒绝入房，得到 %v", err)
+	}
+	*now = now.Add(time.Millisecond)
+	check("手动", 0)
+	joinSession(t, s, "手动")
+}
+
 func TestRoomSessionChoiceDuringBlockedSettlement(t *testing.T) {
 	s, _, _ := setupSessionStore(t)
 	ctx := t.Context()

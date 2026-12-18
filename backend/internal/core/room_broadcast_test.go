@@ -45,7 +45,7 @@ func TestBroadcastRoomListsBatch(t *testing.T) {
 	requireRoomOK(t, s.client.HSet(ctx, s.roomControlKey("1"), "phase", phaseIntermission, "window_id", "window", "deadline_at", now.UnixMilli()+30_000).Err())
 	requireRoomOK(t, s.client.HSet(ctx, s.roomSessionKey(names[0]), "choice_window", "window").Err())
 	requireRoomOK(t, s.client.HSet(ctx, s.roomSessionKey(names[2]), "generation", "old").Err())
-	requireRoomOK(t, s.client.Set(ctx, s.playerRoomCooldownKey(names[3]), now.Unix()+3, 0).Err())
+	requireRoomOK(t, s.client.Set(ctx, s.playerRoomCooldownKey(names[3]), now.UnixMilli()+3000, 0).Err())
 	// 预热 go-redis 单命令和管线连接池，排除连接建立时的额外握手。
 	_, err := s.ListRooms(ctx, names[0])
 	requireRoomOK(t, err)

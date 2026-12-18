@@ -56,6 +56,22 @@ describe('公共页战斗锁', () => {
         expect(state.errorMessage.value).toContain('战斗配置已锁定')
     })
 
+    it.each([['主动退出', 30], ['到期退出', 0]])('%s后按大厅返回的时间显示入房冷却', async (_, cooldown) => {
+        const window = {...session, phase: 'intermission', windowId: 'w', deadlineAt: Date.now() + 30000, exitCooldownSeconds: 30}
+        fetch.mockResolvedValueOnce(Response.json({currentRoomId: '2', rooms, session: window, serverTime: Date.now()}))
+        await state.joinRoom('2')
+        expect(state.roomSwitchCooldownEndsAt.value).toBe(0)
+        const hall = {currentRoomId: 'hall', session: null, serverTime: Date.now()}
+        fetch.mockImplementation(async url => Response.json(url.includes('/rooms?') ?
+            {...hall, rooms, switchCooldownRemainingSeconds: cooldown} : url.includes('/rooms/') ? hall : {}))
+        if (cooldown) await state.battle.choose('exit')
+        else await state.battle.refresh(true)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(state.currentRoomId.value).toBe('hall')
+        expect(state.battleLocked.value).toBe(false)
+        expect(state.roomSwitchCooldownEndsAt.value).toBe(cooldown ? hall.serverTime + 30000 : 0)
+    })
+
     it('实时房间列表不能直接解锁，收到异房状态时查询权威会话', async () => {
         const fighting = {currentRoomId: '2', rooms, session, serverTime: Date.now()}
         fetch.mockResolvedValueOnce(Response.json(fighting)).mockResolvedValueOnce(Response.json(fighting))

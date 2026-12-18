@@ -883,8 +883,8 @@ func TestSwitchPlayerRoomAllowsHall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("switch into room 1: %v", err)
 	}
-	if enterResult.CooldownRemainingSeconds <= 0 {
-		t.Fatalf("expected entering room 1 to start cooldown, got %d", enterResult.CooldownRemainingSeconds)
+	if enterResult.CooldownRemainingSeconds != 0 {
+		t.Fatalf("入房不应开始冷却，实际 %d 秒", enterResult.CooldownRemainingSeconds)
 	}
 	result, err := store.SwitchPlayerRoom(ctx, "阿明", "hall")
 	if err != nil {
@@ -893,8 +893,8 @@ func TestSwitchPlayerRoomAllowsHall(t *testing.T) {
 	if result.CurrentRoomID != "hall" {
 		t.Fatalf("expected current room to be hall, got %q", result.CurrentRoomID)
 	}
-	if result.CooldownRemainingSeconds != enterResult.CooldownRemainingSeconds {
-		t.Fatalf("expected hall to keep cooldown %d, got %d", enterResult.CooldownRemainingSeconds, result.CooldownRemainingSeconds)
+	if result.CooldownRemainingSeconds != int64(store.roomConfig.SwitchCooldown.Seconds()) {
+		t.Fatalf("主动回大厅后应按配置冷却，实际 %d 秒", result.CooldownRemainingSeconds)
 	}
 }
 

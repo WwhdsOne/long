@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/vmihailenco/msgpack/v5"
@@ -22,16 +23,17 @@ const (
 )
 
 type RoomSession struct {
-	SessionID         string `json:"sessionId"`
-	MembershipVersion string `json:"membershipVersion"`
-	RoomID            string `json:"roomId"`
-	BossID            string `json:"bossId"`
-	Phase             string `json:"phase"`
-	WindowID          string `json:"windowId,omitempty"`
-	StartedAt         int64  `json:"startedAt,omitempty"`
-	DeadlineAt        int64  `json:"deadlineAt,omitempty"`
-	Choice            string `json:"choice"`
-	SettlementPending bool   `json:"settlementPending"`
+	SessionID           string `json:"sessionId"`
+	MembershipVersion   string `json:"membershipVersion"`
+	RoomID              string `json:"roomId"`
+	BossID              string `json:"bossId"`
+	Phase               string `json:"phase"`
+	WindowID            string `json:"windowId,omitempty"`
+	StartedAt           int64  `json:"startedAt,omitempty"`
+	DeadlineAt          int64  `json:"deadlineAt,omitempty"`
+	Choice              string `json:"choice"`
+	ExitCooldownSeconds int64  `json:"exitCooldownSeconds,omitempty"`
+	SettlementPending   bool   `json:"settlementPending"`
 }
 
 type RoomSessionView struct {
@@ -229,11 +231,11 @@ func (s *Store) GetRoomSession(ctx context.Context, nickname string) (RoomSessio
 		return view, err
 	}
 	view.CurrentRoomID = room
-	view.Session = roomSessionFromValues(values, control)
+	view.Session = s.roomSessionFromValues(values, control)
 	return view, nil
 }
 
-func roomSessionFromValues(values []any, control map[string]string) *RoomSession {
+func (s *Store) roomSessionFromValues(values []any, control map[string]string) *RoomSession {
 	session := &RoomSession{SessionID: stringValue(values, 0), RoomID: stringValue(values, 1), MembershipVersion: stringValue(values, 2),
 		BossID: control["boss_id"], Phase: control["phase"], WindowID: control["window_id"],
 		StartedAt: int64FromString(control["started_at"]), DeadlineAt: int64FromString(control["deadline_at"])}
@@ -247,6 +249,9 @@ func roomSessionFromValues(values []any, control map[string]string) *RoomSession
 	session.SettlementPending = control["phase"] == phaseSettling || session.WindowID != "" && control["settled_boss"] != session.BossID
 	if session.WindowID != "" && stringValue(values, 4) == session.WindowID {
 		session.Choice = "continue"
+	}
+	if session.Phase == phaseIntermission || session.Phase == phaseAwaiting {
+		session.ExitCooldownSeconds = int64(s.roomConfig.SwitchCooldown / time.Second)
 	}
 	return session
 }
@@ -274,12 +279,15 @@ func (s *Store) enterBattleRoom(ctx context.Context, nickname, roomID string) (R
 	if err != nil {
 		return RoomSwitchResult{}, err
 	}
-	until, err := s.roomSwitchCooldownUntil(ctx, nickname)
-	if err != nil {
-		return RoomSwitchResult{}, err
+	var untilMS int64
+	if list.SwitchCooldownRemainingSeconds > 0 {
+		untilMS, err = s.roomSwitchCooldownUntilMS(ctx, nickname)
+		if err != nil {
+			return RoomSwitchResult{}, err
+		}
 	}
 	return RoomSwitchResult{CurrentRoomID: list.CurrentRoomID, Session: list.Session, ServerTime: list.ServerTime,
-		CooldownUntil: until, CooldownRemainingSeconds: list.SwitchCooldownRemainingSeconds, Rooms: list.Rooms}, nil
+		CooldownUntil: untilMS / 1000, CooldownRemainingSeconds: list.SwitchCooldownRemainingSeconds, Rooms: list.Rooms}, nil
 }
 
 // 检查实际身份、代次、租约和场次，续租只修改到期时间，不能让正在排队的合法玩家误判为已入房。
@@ -295,7 +303,7 @@ end
 local current=redis.call('HMGET',KEYS[2],'id','status')
 if current[1]~=boss or current[2]~=status then return 'stale' end
 if phase=='intermission' then
- if status~='defeated' or control[9]~=ARGV[17] or redis.call('HGET',KEYS[8],'enabled')~='1' then return 'stale' end
+ if status~='defeated' or control[9]~=ARGV[14] or redis.call('HGET',KEYS[8],'enabled')~='1' then return 'stale' end
  if tonumber(control[8] or 0)<=tonumber(ARGV[12]) then return 'expired' end
 elseif status~='active' then return 'stale' end
 local active=redis.call('HMGET',KEYS[3],'id','room_id','generation')
@@ -307,13 +315,12 @@ end
 if member or redis.call('EXISTS',KEYS[3])~=0 then return 'locked' end
 if redis.call('HLEN',KEYS[4])>=` + strconv.Itoa(checkpointMaxPlayers) + ` then return 'full' end
 if (redis.call('GET',KEYS[5]) or '')~=revision then return 'revision' end
-if tonumber(redis.call('GET',KEYS[6]) or 0)>tonumber(ARGV[13]) then return 'cooldown' end
-if tonumber(ARGV[18])>0 then redis.call('ZADD',KEYS[9],'NX',ARGV[18],nick) end
-redis.call('HSET',KEYS[3],'id',sid,'version',version,'room_id',room,'generation',generation,'stats',ARGV[16])
+if tonumber(redis.call('GET',KEYS[6]) or 0)>tonumber(ARGV[12]) then return 'cooldown' end
+if tonumber(ARGV[15])>0 then redis.call('ZADD',KEYS[9],'NX',ARGV[15],nick) end
+redis.call('HSET',KEYS[3],'id',sid,'version',version,'room_id',room,'generation',generation,'stats',ARGV[13])
 redis.call('HSET',KEYS[4],nick,sid)
 if phase=='idle' then redis.call('HSET',KEYS[1],'phase','fighting','boss_id',boss) end
 redis.call('SET',KEYS[7],room)
-if tonumber(ARGV[14])>0 then redis.call('SET',KEYS[6],ARGV[15],'PX',ARGV[14]) end
 return 'joined'`)
 
 func (s *Store) admitRoomMember(ctx context.Context, nickname, room string) error {
@@ -434,10 +441,9 @@ func (s *Store) admitRoomMember(ctx context.Context, nickname, room string) erro
 			strconv.FormatUint(owner.RoomEpoch(ctx, room), 10) != control["epoch"] {
 			return ErrRoomNotJoinable
 		}
-		now, delay := s.now(), s.roomConfig.SwitchCooldown
 		result, err := admitMemberScript.Run(ctx, s.client, keys, room, nickname, sid, version.Val(),
 			control["generation"], phase, boss.ID, boss.Status, before, control["epoch"], control["instance"],
-			now.UnixMilli(), now.Unix(), delay.Milliseconds(), now.Add(delay).Unix(), raw, control["window_id"], due).Text()
+			s.now().UnixMilli(), raw, control["window_id"], due).Text()
 		if err != nil {
 			return err
 		}

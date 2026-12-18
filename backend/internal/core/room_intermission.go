@@ -145,12 +145,12 @@ local session=redis.call('HMGET',KEYS[1],'id','version','generation','choice_win
 local state=redis.call('HMGET',KEYS[2],'desired','phase','generation','window_id','deadline_at','epoch')
 if session[1]~=ARGV[2] or session[2]~=ARGV[3] or session[3]~=state[3] or
    state[1]~='1' or state[4]~=ARGV[4] or redis.call('HGET',KEYS[3],ARGV[1])~=ARGV[2] then return 0 end
+local now=tonumber(ARGV[6])
+if state[6] then
+ local clock=redis.call('TIME')
+ now=math.max(now,clock[1]*1000+math.floor(clock[2]/1000))
+end
 if state[2]=='intermission' then
- local now=tonumber(ARGV[6])
- if state[6] then
-  local clock=redis.call('TIME')
-  now=math.max(now,clock[1]*1000+math.floor(clock[2]/1000))
- end
  if now>=tonumber(state[5] or 0) then return 0 end
 elseif state[2]~='awaiting_settlement' or ARGV[5]~='exit' or session[4]~=ARGV[4] then
  return 0
@@ -159,6 +159,8 @@ if ARGV[5]=='continue' then
  if redis.call('HGET',KEYS[6],'enabled')~='1' then return 0 end
  redis.call('HSET',KEYS[1],'choice_window',ARGV[4])
 else
+ local delay=tonumber(ARGV[8])
+ if delay>0 then redis.call('SET',KEYS[7],now+delay,'PX',delay) end
  redis.call('DEL',KEYS[1])
  redis.call('HDEL',KEYS[3],ARGV[1])
  redis.call('SET',KEYS[4],'hall')
@@ -198,8 +200,9 @@ func (s *Store) ChooseRoom(ctx context.Context, nickname string, choice RoomChoi
 	}
 	// 场间选择与清退、推进在 Redis 原子排序。等待发奖所持的房间锁会占用玩家的选择时间。
 	result, err := s.client.Eval(ctx, roomChoiceLua, []string{s.roomSessionKey(nickname), s.roomControlKey(room),
-		s.roomMembersKey(room), s.playerRoomKey(nickname), receipt, s.bossCycleKeyForRoom(room)}, nickname, choice.SessionID, choice.MembershipVersion,
-		choice.WindowID, choice.Choice, s.now().UnixMilli(), input).Int()
+		s.roomMembersKey(room), s.playerRoomKey(nickname), receipt, s.bossCycleKeyForRoom(room), s.playerRoomCooldownKey(nickname)},
+		nickname, choice.SessionID, choice.MembershipVersion, choice.WindowID, choice.Choice, s.now().UnixMilli(), input,
+		s.roomConfig.SwitchCooldown.Milliseconds()).Int()
 	if err != nil {
 		return empty, err
 	}

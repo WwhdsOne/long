@@ -34,7 +34,7 @@ func (s *Store) SetRoomLifecycle(lifecycle RoomLifecycle) {
 	s.roomLifecycle = lifecycle
 }
 
-// RoomConfig 控制可加入房间列表与切房冷却。
+// RoomConfig 控制可加入房间列表与主动退出后的入房冷却。
 type RoomConfig struct {
 	Enabled        bool
 	Count          int
@@ -272,16 +272,16 @@ func (s *Store) SwitchPlayerRoom(ctx context.Context, nickname string, targetRoo
 		return s.enterBattleRoom(ctx, normalizedNickname, targetRoomID)
 	}
 
-	nowUnix := s.now().Unix()
+	now := s.now().UnixMilli()
 	currentRoomID, err := s.ResolvePlayerRoom(ctx, normalizedNickname)
 	if err != nil {
 		return RoomSwitchResult{}, err
 	}
-	cooldownUntil, err := s.roomSwitchCooldownUntil(ctx, normalizedNickname)
+	cooldownUntil, err := s.roomSwitchCooldownUntilMS(ctx, normalizedNickname)
 	if err != nil {
 		return RoomSwitchResult{}, err
 	}
-	if !isHallRoomID(targetRoomID) && targetRoomID != currentRoomID && cooldownUntil > nowUnix {
+	if !isHallRoomID(targetRoomID) && targetRoomID != currentRoomID && cooldownUntil > now {
 		return RoomSwitchResult{}, ErrRoomSwitchCooldown
 	}
 	if !isHallRoomID(targetRoomID) && targetRoomID != currentRoomID {
@@ -295,41 +295,46 @@ func (s *Store) SwitchPlayerRoom(ctx context.Context, nickname string, targetRoo
 	}
 
 	nextCooldownUntil := cooldownUntil
-	if nextCooldownUntil <= nowUnix {
+	if nextCooldownUntil <= now {
 		nextCooldownUntil = 0
 	}
 	pipe := s.client.TxPipeline()
 	pipe.Set(ctx, s.playerRoomKey(normalizedNickname), targetRoomID, 0)
-	if !isHallRoomID(targetRoomID) && targetRoomID != currentRoomID && s.roomConfig.SwitchCooldown > 0 {
-		nextCooldownUntil = nowUnix + int64(s.roomConfig.SwitchCooldown.Seconds())
-		pipe.Set(ctx, s.playerRoomCooldownKey(normalizedNickname), strconv.FormatInt(nextCooldownUntil, 10), s.roomConfig.SwitchCooldown)
+	if !isHallRoomID(currentRoomID) && targetRoomID != currentRoomID && s.roomConfig.SwitchCooldown > 0 {
+		nextCooldownUntil = now + s.roomConfig.SwitchCooldown.Milliseconds()
+		pipe.Set(ctx, s.playerRoomCooldownKey(normalizedNickname), nextCooldownUntil, s.roomConfig.SwitchCooldown)
 	}
 	if _, err := pipe.Exec(ctx); err != nil {
 		return RoomSwitchResult{}, err
 	}
 
-	remaining := maxInt64(0, nextCooldownUntil-nowUnix)
+	remaining := roomCooldownSeconds(nextCooldownUntil, now)
 	rooms, err := s.roomInfos(ctx, targetRoomID, remaining)
 	if err != nil {
 		return RoomSwitchResult{}, err
 	}
 	return RoomSwitchResult{
 		CurrentRoomID:            targetRoomID,
-		CooldownUntil:            nextCooldownUntil,
+		CooldownUntil:            nextCooldownUntil / 1000,
 		CooldownRemainingSeconds: remaining,
 		Rooms:                    rooms,
 	}, nil
 }
 
+// Redis 和准入脚本均使用毫秒，展示剩余秒数时向上取整。
+func roomCooldownSeconds(untilMS, nowMS int64) int64 {
+	return (max(0, untilMS-nowMS) + 999) / 1000
+}
+
 func (s *Store) roomSwitchCooldownRemaining(ctx context.Context, nickname string) (int64, error) {
-	until, err := s.roomSwitchCooldownUntil(ctx, nickname)
+	until, err := s.roomSwitchCooldownUntilMS(ctx, nickname)
 	if err != nil {
 		return 0, err
 	}
-	return maxInt64(0, until-s.now().Unix()), nil
+	return roomCooldownSeconds(until, s.now().UnixMilli()), nil
 }
 
-func (s *Store) roomSwitchCooldownUntil(ctx context.Context, nickname string) (int64, error) {
+func (s *Store) roomSwitchCooldownUntilMS(ctx context.Context, nickname string) (int64, error) {
 	normalizedNickname, ok := normalizeNickname(nickname)
 	if !ok {
 		return 0, nil

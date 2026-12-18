@@ -47,7 +47,8 @@ room:
   enabled: true
   count: 3
   default_room: "1"
-  switch_cooldown_seconds: 300
+  # 主动退出后重新入房的等待秒数。到期自动离房、管理员关房均无冷却。
+  switch_cooldown_seconds: 30
 log:
   level: "info"
   format: "json"
