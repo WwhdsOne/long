@@ -72,7 +72,7 @@ func (s *Store) GetBroadcastRoomLists(ctx context.Context, names []string) (map[
 				readErr = errors.Join(readErr, err)
 				continue
 			}
-			k.remaining = maxInt64(0, int64FromString(req.cooldown.Val())-now.Unix())
+			k.remaining = roomCooldownSeconds(int64FromString(req.cooldown.Val()), now.UnixMilli())
 		}
 		if req.session != nil {
 			values, err := req.session.Result()
@@ -87,7 +87,7 @@ func (s *Store) GetBroadcastRoomLists(ctx context.Context, names []string) (map[
 					continue
 				}
 				k.current = room
-				session = roomSessionFromValues(values, control.Val())
+				session = s.roomSessionFromValues(values, control.Val())
 			}
 		} else if req.room != nil {
 			if room, err := req.room.Result(); err == nil {

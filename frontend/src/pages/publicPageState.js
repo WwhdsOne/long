@@ -2874,7 +2874,7 @@ async function joinRoom(roomId) {
         if (!response.ok) {
             const payload = await response.json().catch(() => ({}))
             const messages = {
-                ROOM_SWITCH_COOLDOWN: '切房冷却中。',
+                ROOM_SWITCH_COOLDOWN: '主动退出后暂时无法入房，请等待倒计时结束。',
                 ROOM_NOT_JOINABLE: '这个房间暂时不可加入。',
                 BATTLE_LOCKED: '正在战斗，请先在击败 Boss 后选择退出。',
             }

@@ -24,7 +24,7 @@ with open("backend/config.example.yaml") as f:
 cfg["redis"].update(host="long-redis", password="")
 cfg["admin"].update(username=os.environ["LONG_SMOKE_ADMIN"], password=os.environ["LONG_SMOKE_ADMIN_PASSWORD"], session_secret=secrets.token_hex(32))
 cfg["player_auth"]["jwt_secret"] = secrets.token_hex(32)
-cfg["room"].update(count=1, switch_cooldown_seconds=0)
+cfg["room"]["count"] = 1
 cfg["mongo"]["uri"] = "mongodb://long-mongo:27017"
 cfg.pop("oss", None)
 print(yaml.safe_dump(cfg, allow_unicode=True))

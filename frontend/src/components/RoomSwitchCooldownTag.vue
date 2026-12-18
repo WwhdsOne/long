@@ -23,7 +23,7 @@ const formattedCooldown = computed(() => {
       class="room-switch-cooldown-tag"
       :class="{ 'room-switch-cooldown-tag--active': active }"
   >
-    {{ active ? `切房冷却 ${formattedCooldown}` : '可进入战线' }}
+    {{ active ? `再次入房还需 ${formattedCooldown}` : '可进入战线' }}
   </span>
 </template>
 
